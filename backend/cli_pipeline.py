@@ -262,7 +262,7 @@ def main() -> int:
     parser.add_argument("--auto-moderate", default="true")
     parser.add_argument("--bg-category", default="random")
     parser.add_argument("--voice-mode", default="mix_rule")
-    parser.add_argument("--speech-sps", type=float, default=6.8)
+    parser.add_argument("--speech-sps", type=float, default=5.4)
     parser.add_argument("--bgm-volume", type=float, default=0.09)
     parser.add_argument("--out-dir", default="ci_output")
     parser.add_argument("--send-telegram", default="true")

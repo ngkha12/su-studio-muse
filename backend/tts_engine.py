@@ -19,67 +19,45 @@ from gtts import gTTS
 from .config import FFMPEG_BIN, GEMINI_API_KEY, GEMINI_TTS_MODEL
 from .models import StoryCard, VoiceModeType
 
-# 6 Persona giọng đọc hài hước & phổ biến trên TikTok Việt Nam (100% Miễn phí)
-# Tốc độ được nâng nhanh 1.5x (~6.8 chữ/giây) nghe cuốn và khớp tốc độ đọc lướt
+# Preset cứng 3 giọng đọc hài hước & tự nhiên cho TikTok (100% Miễn phí)
+# Tỉ lệ: Chị Google Vô Tri & Thanh Niên Hóng Biến là chủ đạo, Chị Đẹp Kể Phốt xuất hiện với tỉ lệ thấp
+# Tốc độ gốc & chuẩn hoá mặc định đặt ở mức 1.2x (5.4 chữ/giây)
 VOICE_PERSONAS: dict[str, dict[str, Any]] = {
+    "chi_google_speed": {
+        "id": "chi_google_speed",
+        "label": "Chị Google Vô Tri",
+        "engine": "gtts",
+        "tempo": 1.28,
+        "fallback_tempo": 1.28,
+        "fallback_pitch": 1.0,
+    },
     "nam_hong_bien": {
         "id": "nam_hong_bien",
         "label": "Thanh Niên Hóng Biến",
         "engine": "edge",
         "edge_voice": "vi-VN-NamMinhNeural",
-        "rate": "+46%",
-        "pitch": "+3Hz",
-        "fallback_tempo": 1.65,
-        "fallback_pitch": 1.03,
+        "rate": "+22%",
+        "pitch": "+2Hz",
+        "fallback_tempo": 1.25,
+        "fallback_pitch": 1.02,
     },
     "nu_ke_chuyen": {
         "id": "nu_ke_chuyen",
         "label": "Chị Đẹp Kể Phốt",
         "engine": "edge",
         "edge_voice": "vi-VN-HoaiMyNeural",
-        "rate": "+42%",
+        "rate": "+20%",
         "pitch": "+1Hz",
-        "fallback_tempo": 1.62,
-        "fallback_pitch": 1.02,
+        "fallback_tempo": 1.22,
+        "fallback_pitch": 1.01,
     },
-    "chi_google_speed": {
-        "id": "chi_google_speed",
-        "label": "Chị Google Vô Tri",
-        "engine": "gtts",
-        "tempo": 1.68,
-        "fallback_tempo": 1.68,
-        "fallback_pitch": 1.0,
-    },
-    "ba_hang_xom": {
-        "id": "ba_hang_xom",
-        "label": "Bà Hàng Xóm Xéo Xắt",
-        "engine": "edge",
-        "edge_voice": "vi-VN-HoaiMyNeural",
-        "rate": "+45%",
-        "pitch": "+9Hz",
-        "fallback_tempo": 1.65,
-        "fallback_pitch": 1.07,
-    },
-    "khua_tau_hai": {
-        "id": "khua_tau_hai",
-        "label": "Khứa Tấu Hài Nhây",
-        "engine": "edge",
-        "edge_voice": "vi-VN-NamMinhNeural",
-        "rate": "+50%",
-        "pitch": "+10Hz",
-        "fallback_tempo": 1.68,
-        "fallback_pitch": 1.08,
-    },
-    "ong_chu_tram_cam": {
-        "id": "ong_chu_tram_cam",
-        "label": "Ông Chú Bất Lực",
-        "engine": "edge",
-        "edge_voice": "vi-VN-NamMinhNeural",
-        "rate": "+44%",
-        "pitch": "-7Hz",
-        "fallback_tempo": 1.62,
-        "fallback_pitch": 0.94,
-    },
+}
+
+# Ánh xạ dự phòng cho các dự án cũ từng lưu id giọng ngoài preset 3 giọng
+LEGACY_VOICE_FALLBACK: dict[str, str] = {
+    "ba_hang_xom": "chi_google_speed",
+    "khua_tau_hai": "nam_hong_bien",
+    "ong_chu_tram_cam": "nam_hong_bien",
 }
 
 GEMINI_EMOTION_PROMPTS: dict[str, str] = {
@@ -149,13 +127,13 @@ def assign_voices_with_rules(
 
     rng = random.Random(seed)
 
-    # Quy luật 1: Chọn giọng chủ tus dựa trên giới tính dự đoán
+    # Quy luật 1: Chọn giọng chủ tus trong đúng 3 giọng preset (Chị Đẹp tỉ lệ thấp)
     if op_gender_guess == "female":
-        op_voice = "nu_ke_chuyen"
+        op_voice = _weighted_pick(rng, {"chi_google_speed": 55, "nam_hong_bien": 25, "nu_ke_chuyen": 20})
     elif op_gender_guess == "male":
-        op_voice = "nam_hong_bien"
+        op_voice = _weighted_pick(rng, {"nam_hong_bien": 55, "chi_google_speed": 40, "nu_ke_chuyen": 5})
     else:
-        op_voice = rng.choice(["nam_hong_bien", "nu_ke_chuyen"])
+        op_voice = _weighted_pick(rng, {"chi_google_speed": 46, "nam_hong_bien": 44, "nu_ke_chuyen": 10})
 
     user_voice_map: dict[str, str] = {}
     prev_voice: Optional[str] = None
@@ -165,33 +143,22 @@ def assign_voices_with_rules(
             vid = op_voice
             user_voice_map[card.username] = vid
         else:
-            # Quy luật 2: Nếu người bình luận đã có giọng và không trùng giọng ngay trước thì giữ lại
+            # Quy luật 2: Nếu người bình luận đã có giọng (trong preset) và không trùng giọng ngay trước thì giữ lại
             existing = user_voice_map.get(card.username)
-            if existing and existing != prev_voice:
+            if existing in VOICE_PERSONAS and existing != prev_voice:
                 vid = existing
             else:
-                # Quy luật 3 & 4: Cấm trùng prev_voice + Ưu tiên theo cảm xúc
+                # Quy luật 3 & 4: Chỉ bốc trong 3 giọng preset, cấm trùng prev_voice, Chị Đẹp tỉ lệ thấp
                 emo = card.meme.emotion if card.meme else "laugh"
                 base_weights: dict[str, int] = {
-                    "chi_google_speed": 3,
-                    "ba_hang_xom": 2,
-                    "khua_tau_hai": 2,
-                    "ong_chu_tram_cam": 2,
-                    "nam_hong_bien": 1,
-                    "nu_ke_chuyen": 1,
+                    "chi_google_speed": 46,
+                    "nam_hong_bien": 44,
+                    "nu_ke_chuyen": 8,
                 }
-                if emo in {"sarcasm", "cringe"}:
-                    base_weights["chi_google_speed"] += 4
-                    base_weights["ba_hang_xom"] += 3
-                elif emo in {"laugh", "happy", "approve"}:
-                    base_weights["khua_tau_hai"] += 4
-                    base_weights["chi_google_speed"] += 3
-                elif emo in {"sad", "angry", "fear"}:
-                    base_weights["ong_chu_tram_cam"] += 4
-                    base_weights["ba_hang_xom"] += 3
+                if emo in {"sarcasm", "cringe", "laugh"}:
+                    base_weights["chi_google_speed"] += 8
                 else:
-                    base_weights["khua_tau_hai"] += 2
-                    base_weights["chi_google_speed"] += 2
+                    base_weights["nam_hong_bien"] += 8
 
                 # Loại bỏ giọng liền trước
                 if prev_voice in base_weights and len(base_weights) > 1:
@@ -244,13 +211,13 @@ def _normalize_wav_to_reading_speed(
     src_path: Path,
     dst_wav: Path,
     spoken_text: str,
-    target_sps: float = 6.8,
+    target_sps: float = 5.4,
     base_tempo: float = 1.0,
     pitch_factor: float = 1.0,
 ) -> float:
     """
     Chuẩn hóa file audio về WAV 44100Hz stereo 16-bit, cắt khoảng lặng thừa đầu/cuối
-    và co giãn tốc độ WSOLA atempo sao cho giọng đọc đạt tốc độ nhanh 1.5x (~6.8 chữ/giây).
+    và co giãn tốc độ WSOLA atempo sao cho giọng đọc đạt mặc định 1.2x (5.4 chữ/giây).
     """
     step1_wav = dst_wav.with_suffix(".step1.wav")
     filters: list[str] = []
@@ -324,11 +291,11 @@ def _normalize_wav_to_reading_speed(
 def _synthesize_gtts_to_wav(
     text: str,
     dst_wav: Path,
-    tempo: float = 1.68,
+    tempo: float = 1.28,
     pitch_factor: float = 1.0,
-    target_sps: float = 6.8,
+    target_sps: float = 5.4,
 ) -> float:
-    """Sinh audio bằng gTTS rồi chuẩn hóa về tốc độ đọc nhanh 1.5x."""
+    """Sinh audio bằng gTTS rồi chuẩn hóa về tốc độ mặc định 1.2x."""
     tmp_mp3 = dst_wav.with_suffix(".gtts.mp3")
     tts = gTTS(text=text, lang="vi", slow=False)
     tts.save(str(tmp_mp3))
@@ -346,7 +313,7 @@ async def _synthesize_edge_to_wav(
     edge_voice: str,
     rate: str,
     pitch: str,
-    target_sps: float = 6.8,
+    target_sps: float = 5.4,
 ) -> float:
     """Sinh audio bằng Microsoft Edge-TTS (timeout nhanh và cleanup) rồi chuẩn hóa tốc độ."""
     tmp_mp3 = dst_wav.with_suffix(".edge.mp3")
@@ -374,7 +341,7 @@ def _synthesize_gemini_tts_to_wav(
     dst_wav: Path,
     emotion: str = "laugh",
     api_key: Optional[str] = None,
-    target_sps: float = 6.8,
+    target_sps: float = 5.4,
 ) -> float:
     """Sinh audio biểu cảm tiếng Việt bằng Gemini 2.5 Flash Preview TTS và chuẩn hóa tốc độ."""
     key = (api_key or GEMINI_API_KEY).strip()
@@ -412,10 +379,10 @@ def _synthesize_gemini_tts_to_wav(
                 wf.setsampwidth(2)
                 wf.setframerate(24000)
                 wf.writeframes(raw_bytes)
-            return _normalize_wav_to_reading_speed(tmp_wav, dst_wav, text, target_sps=target_sps, base_tempo=1.35)
+            return _normalize_wav_to_reading_speed(tmp_wav, dst_wav, text, target_sps=target_sps, base_tempo=1.18)
         else:
             tmp_wav.write_bytes(raw_bytes)
-            return _normalize_wav_to_reading_speed(tmp_wav, dst_wav, text, target_sps=target_sps, base_tempo=1.35)
+            return _normalize_wav_to_reading_speed(tmp_wav, dst_wav, text, target_sps=target_sps, base_tempo=1.18)
     finally:
         tmp_pcm.unlink(missing_ok=True)
         tmp_wav.unlink(missing_ok=True)
@@ -426,10 +393,10 @@ async def synthesize_voice_wav(
     voice_id: str,
     dst_wav: Path,
     emotion: str = "laugh",
-    target_sps: float = 6.8,
+    target_sps: float = 5.4,
 ) -> float:
     """
-    Hàm tổng hợp tạo giọng đọc WAV chuẩn hóa theo tốc độ đọc mắt cho một câu tiếng Việt.
+    Hàm tổng hợp tạo giọng đọc WAV chuẩn hóa tốc độ cho một câu tiếng Việt.
     Tự động fallback mượt mà sang gTTS nếu Edge-TTS hoặc Gemini TTS gặp lỗi mạng/rate limit.
     """
     dst_wav.parent.mkdir(parents=True, exist_ok=True)
@@ -440,6 +407,8 @@ async def synthesize_voice_wav(
     if voice_id == "no_tts":
         return 0.0
 
+    voice_id = LEGACY_VOICE_FALLBACK.get(voice_id, voice_id)
+
     if voice_id == "gemini_cam_xuc":
         try:
             dur = await asyncio.to_thread(
@@ -449,16 +418,16 @@ async def synthesize_voice_wav(
                 return dur
         except Exception:
             pass
-        voice_id = "chi_google_speed" if emotion in {"sarcasm", "cringe"} else "khua_tau_hai"
+        voice_id = "chi_google_speed" if emotion in {"sarcasm", "cringe"} else "nam_hong_bien"
 
-    persona = VOICE_PERSONAS.get(voice_id, VOICE_PERSONAS["nam_hong_bien"])
+    persona = VOICE_PERSONAS.get(voice_id, VOICE_PERSONAS["chi_google_speed"])
 
     if persona["engine"] == "gtts":
         return await asyncio.to_thread(
             _synthesize_gtts_to_wav,
             spoken,
             dst_wav,
-            float(persona.get("tempo", 1.24)),
+            float(persona.get("tempo", 1.28)),
             1.0,
             target_sps,
         )

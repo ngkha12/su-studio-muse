@@ -92,7 +92,7 @@ class RenderConfig(BaseModel):
     bg_speed: float = Field(default=1.25, ge=1.0, le=2.0)
     bg_dim: float = Field(default=0.38, ge=0.0, le=0.85)
     voice_mode: VoiceModeType = "mix_rule"
-    speech_sps: float = Field(default=6.8, ge=3.0, le=10.0)
+    speech_sps: float = Field(default=5.4, ge=3.0, le=10.0)
     meme_duration_limit: float = Field(default=1.4, ge=0.6, le=5.0)
     show_post_images: bool = True
     post_image_duration: float = Field(default=1.6, ge=0.8, le=4.0)
@@ -147,7 +147,7 @@ class PreviewVoiceRequest(BaseModel):
     voice_id: str
     voice_mode: VoiceModeType = "mix_rule"
     emotion: EmotionType = "laugh"
-    speech_sps: float = Field(default=6.8, ge=3.0, le=10.0)
+    speech_sps: float = Field(default=5.4, ge=3.0, le=10.0)
 
 
 class YoutubeShortMemeRequest(BaseModel):

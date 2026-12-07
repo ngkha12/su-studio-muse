@@ -291,7 +291,7 @@ export default function StudioTab({ voices, inventory, outputs, onRefreshOutputs
         voice_id: card.voice_id,
         voice_mode: project?.render_config?.voice_mode || 'mix_rule',
         emotion: card.meme?.emotion || 'laugh',
-        speech_sps: project?.render_config?.speech_sps ?? 6.8,
+        speech_sps: project?.render_config?.speech_sps ?? 5.4,
       });
       if (audioRef.current) {
         audioRef.current.src = res.audio_url;
@@ -610,7 +610,7 @@ export default function StudioTab({ voices, inventory, outputs, onRefreshOutputs
                 <div className="flex justify-between text-xs mb-1">
                   <span className="text-zinc-400">Tốc độ nói</span>
                   <span className="font-mono text-[#C4F82A]">
-                    {((project.render_config.speech_sps ?? 6.8) / 4.5).toFixed(2)}x ({(project.render_config.speech_sps ?? 6.8).toFixed(1)}c/s)
+                    {((project.render_config.speech_sps ?? 5.4) / 4.5).toFixed(2)}x ({(project.render_config.speech_sps ?? 5.4).toFixed(1)}c/s)
                   </span>
                 </div>
                 <input
@@ -618,7 +618,7 @@ export default function StudioTab({ voices, inventory, outputs, onRefreshOutputs
                   min="4.0"
                   max="9.0"
                   step="0.1"
-                  value={project.render_config.speech_sps ?? 6.8}
+                  value={project.render_config.speech_sps ?? 5.4}
                   onChange={(e) => updateConfig({ speech_sps: Number(e.target.value) })}
                   className="w-full accent-[#C4F82A]"
                 />

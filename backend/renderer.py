@@ -322,7 +322,7 @@ async def render_storyboard_video(
         raise ValueError("Chưa có thẻ nội dung nào được bật để xuất video.")
 
     if progress_cb:
-        progress_cb(10, "Đang tạo giọng đọc tốc độ 1.5x và tính timeline...")
+        progress_cb(10, "Đang tạo giọng đọc tốc độ 1.2x và tính timeline...")
 
     timeline_audio_events: list[tuple[Path, float, float, Optional[float]]] = []
     overlay_events: list[OverlayEvent] = []
@@ -352,7 +352,7 @@ async def render_storyboard_video(
                 f"Đang xử lý giọng đọc thẻ {idx + 1}/{len(enabled_cards)}...",
             )
 
-        # Tổng hợp TTS WAV với tốc độ đọc 1.5x (mặc định 6.8 chữ/s), tái dùng cache nếu chữ/tốc độ giữ nguyên
+        # Tổng hợp TTS WAV với tốc độ đọc mặc định 1.2x (5.4 chữ/s), tái dùng cache nếu chữ/tốc độ giữ nguyên
         tts_dur = 0.0
         if cfg.voice_mode != "no_tts" and card.voice_id != "no_tts":
             spoken_text = (card.clean_tts_text or card.raw_text).strip()
@@ -535,7 +535,7 @@ async def render_storyboard_video(
     total_duration = round(cursor_t + 0.35, 2)
 
     if progress_cb:
-        progress_cb(48, "Đang trộn giọng 1.5x, Vine Boom SFX & Nhạc nền huyền thoại...")
+        progress_cb(48, "Đang trộn giọng 1.2x, Vine Boom SFX & Nhạc nền huyền thoại...")
 
     # Pha 2: Trộn toàn bộ âm thanh (Nhạc nền BGM nhỏ + Giọng đọc + SFX + Tiếng meme) thành master_audio.wav
     total_samples = int(round(total_duration * SAMPLE_RATE)) * NUM_CHANNELS

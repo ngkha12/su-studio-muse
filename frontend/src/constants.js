@@ -51,8 +51,8 @@ export const BG_FIT_MODES = [
 ];
 
 export const VOICE_MODES = [
-  { id: 'mix_rule', label: 'Mix Random Có Quy Luật (Khuyên dùng)' },
-  { id: 'chi_google', label: 'Full Chị Google Vô Tri 1.28x' },
+  { id: 'mix_rule', label: 'Preset 3 Giọng (Google + Hóng Biến + Ít Chị Đẹp)' },
+  { id: 'chi_google', label: 'Full Chị Google Vô Tri 1.2x' },
   { id: 'gemini_tts', label: 'Gemini Cảm Xúc AI' },
   { id: 'no_tts', label: 'Chỉ SFX (Không Giọng Đọc)' },
 ];
