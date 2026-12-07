@@ -28,7 +28,13 @@ from .telegram_notifier import (
     send_telegram_message,
     send_telegram_video_report,
 )
-from .tts_engine import assign_voices_with_rules
+from .tts_engine import (
+    VOICE_PERSONAS,
+    assign_voices_with_rules,
+    format_speed_label,
+    resolve_speech_sps,
+    resolve_voice_selection,
+)
 
 
 def _str2bool(v: str) -> bool:
@@ -48,15 +54,34 @@ def _build_telegram_messages(
     rejected = manifest.get("rejected_comments", [])
     src_url = manifest.get("source_url", "")
 
+    voice_cfg = manifest.get("voice_config") or {}
+    voice_summary = ""
+    if voice_cfg:
+        v_mode = voice_cfg.get("voice_mode", "mix_rule")
+        v_allowed = voice_cfg.get("allowed_voices") or []
+        v_op = voice_cfg.get("op_voice") or ""
+        v_spd = voice_cfg.get("voice_speed_label") or ""
+        parts = [f"Chế độ: <code>{html.escape(str(v_mode))}</code>"]
+        if v_allowed:
+            parts.append(f"Giọng dùng: <code>{html.escape(', '.join(v_allowed))}</code>")
+        if v_op:
+            parts.append(f"Giọng chủ tus: <code>{html.escape(str(v_op))}</code>")
+        if v_spd:
+            parts.append(f"Tốc độ: <b>{html.escape(str(v_spd))}</b>")
+        voice_summary = "\n🎙 <b>Cấu hình giọng:</b> " + " · ".join(parts)
+
     caption_html = (
         f"🎬 <b>SU STUDIO ĐÃ XUẤT XONG VIDEO MỚI!</b>\n"
-        f"👤 Chủ tus: <code>@{html.escape(op_user)}</code> · ⏱ {dur}s · 💬 {len(kept)} bình luận cấp 1\n\n"
+        f"👤 Chủ tus: <code>@{html.escape(op_user)}</code> · ⏱ {dur}s · 💬 {len(kept)} bình luận cấp 1"
+        f"{voice_summary}\n\n"
         f"📝 <b>Caption gợi ý đăng bài:</b>\n<code>{html.escape(caption_ai[:550])}</code>"
     )
     if publish_note:
         caption_html += f"\n\n🤖 <b>Muse AI:</b> {html.escape(publish_note[:160])}"
 
     detail_lines = ["📋 <b>CHI TIẾT KIỂM DUYỆT & LINK TẢI (MUSE AI)</b>"]
+    if voice_summary:
+        detail_lines.append(voice_summary.lstrip("\n"))
     if src_url:
         detail_lines.append(f"• <b>Bài Threads gốc:</b> {html.escape(src_url)}")
     if release_url:
@@ -117,12 +142,20 @@ async def _run_produce(args: argparse.Namespace) -> int:
     else:
         kept_comments = comment_cards[: args.max_comments]
 
+    resolved_mode, allowed_voices, resolved_op_voice = resolve_voice_selection(
+        args.voice_mode, args.voices, args.op_voice
+    )
+    resolved_sps = resolve_speech_sps(args.voice_speed, args.speech_sps)
+    speed_label = format_speed_label(resolved_sps)
+
     active_cards = op_cards + kept_comments
     op_gender, analyzed_cards, _, gemini_note = analyze_thread_emotions(active_cards)
     voiced_cards = assign_voices_with_rules(
         analyzed_cards,
         op_gender_guess=op_gender,
-        voice_mode=args.voice_mode,
+        voice_mode=resolved_mode,
+        allowed_voices=allowed_voices,
+        op_voice=resolved_op_voice,
     )
 
     render_cfg = RenderConfig(
@@ -131,8 +164,10 @@ async def _run_produce(args: argparse.Namespace) -> int:
         bg_zoom=1.0,
         bg_speed=1.25,
         bg_dim=0.38,
-        voice_mode=args.voice_mode,
-        speech_sps=float(args.speech_sps),
+        voice_mode=resolved_mode,
+        allowed_voices=allowed_voices,
+        op_voice=resolved_op_voice,
+        speech_sps=resolved_sps,
         meme_duration_limit=1.4,
         bgm_enabled=True,
         bgm_volume=float(args.bgm_volume),
@@ -155,11 +190,23 @@ async def _run_produce(args: argparse.Namespace) -> int:
         "source_url": source_url,
         "op_username": op_username,
         "analysis_note": gemini_note,
+        "voice_config": {
+            "voice_mode": resolved_mode,
+            "allowed_voices": allowed_voices,
+            "op_voice": resolved_op_voice,
+            "speech_sps": resolved_sps,
+            "voice_speed_label": speed_label,
+            "available_voices": [
+                {"id": vid, "label": info["label"]} for vid, info in VOICE_PERSONAS.items()
+            ],
+        },
         "caption": caption_viral,
         "kept_comments": [
             {
                 "username": c.username,
                 "text": c.raw_text,
+                "voice_id": c.voice_id,
+                "voice_label": c.voice_label,
                 "emotion": c.meme.emotion,
                 "confidence": c.meme.confidence,
                 "meme": c.meme.meme_name,
@@ -262,7 +309,10 @@ def main() -> int:
     parser.add_argument("--auto-moderate", default="true")
     parser.add_argument("--bg-category", default="random")
     parser.add_argument("--voice-mode", default="mix_rule")
-    parser.add_argument("--speech-sps", type=float, default=5.4)
+    parser.add_argument("--voices", default="")
+    parser.add_argument("--op-voice", default="")
+    parser.add_argument("--voice-speed", default="")
+    parser.add_argument("--speech-sps", default="")
     parser.add_argument("--bgm-volume", type=float, default=0.09)
     parser.add_argument("--out-dir", default="ci_output")
     parser.add_argument("--send-telegram", default="true")

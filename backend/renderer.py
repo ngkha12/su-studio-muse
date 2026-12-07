@@ -31,7 +31,7 @@ from .config import (
     VIDEO_EXTS,
 )
 from .models import RenderConfig, StoryboardProject
-from .tts_engine import get_wav_duration, synthesize_voice_wav
+from .tts_engine import format_speed_label, get_wav_duration, synthesize_voice_wav
 
 SAMPLE_RATE = 44100
 NUM_CHANNELS = 2
@@ -323,7 +323,7 @@ async def render_storyboard_video(
         raise ValueError("Chưa có thẻ nội dung nào được bật để xuất video.")
 
     if progress_cb:
-        progress_cb(10, "Đang tạo giọng đọc tốc độ 1.2x và tính timeline...")
+        progress_cb(10, f"Đang tạo giọng đọc ({format_speed_label(cfg.speech_sps)}) và tính timeline...")
 
     # Tạo song song trước các file WAV TTS (giới hạn 3 luồng đồng thời) để xuất video cực nhanh và không nghẽn mạng
     tts_results: dict[str, tuple[Path, float]] = {}

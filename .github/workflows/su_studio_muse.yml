@@ -38,6 +38,16 @@ on:
         required: false
         default: "true"
         type: string
+      voice_mode:
+        description: "Giọng đọc: mix_rule | nam_hong_bien | nu_ke_chuyen | chi_google_speed | ba_hang_xom | khua_tau_hai | ong_chu_tram_cam | gemini_tts | no_tts (hoặc ds cách phẩy)"
+        required: false
+        default: "mix_rule"
+        type: string
+      voice_speed:
+        description: "Tốc độ nói: vd 0.9x, 1.0x, 1.15x, 1.2x, 1.4x, chữ/s (5.4), hoặc natural"
+        required: false
+        default: "1.0"
+        type: string
       publish_platform:
         description: "Nền tảng vừa đăng (chỉ dùng cho action=notify_published)"
         required: false
@@ -77,37 +87,83 @@ jobs:
         id: params
         shell: bash
         run: |
-          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
-            if [ "${{ github.event.action }}" = "muse_notify_published" ]; then
-              ACTION="notify_published"
-            else
-              ACTION="${{ github.event.client_payload.action || 'auto_produce' }}"
-            fi
-            THREADS_URL="${{ github.event.client_payload.threads_url || '' }}"
-            MAX_COMMENTS="${{ github.event.client_payload.max_comments || '5' }}"
-            BG_CATEGORY="${{ github.event.client_payload.bg_category || 'random' }}"
-            AUTO_MODERATE="${{ github.event.client_payload.auto_moderate || 'true' }}"
-            PLATFORM="${{ github.event.client_payload.platform || github.event.client_payload.publish_platform || 'TikTok' }}"
-            PUBLISHED_URL="${{ github.event.client_payload.published_url || '' }}"
-            PUBLISH_NOTE="${{ github.event.client_payload.publish_note || '' }}"
-          else
-            ACTION="${{ github.event.inputs.action || 'auto_produce' }}"
-            THREADS_URL="${{ github.event.inputs.threads_url || '' }}"
-            MAX_COMMENTS="${{ github.event.inputs.max_comments || '5' }}"
-            BG_CATEGORY="${{ github.event.inputs.bg_category || 'random' }}"
-            AUTO_MODERATE="${{ github.event.inputs.auto_moderate || 'true' }}"
-            PLATFORM="${{ github.event.inputs.publish_platform || 'TikTok' }}"
-            PUBLISHED_URL="${{ github.event.inputs.published_url || '' }}"
-            PUBLISH_NOTE="${{ github.event.inputs.publish_note || '' }}"
-          fi
-          echo "action=$ACTION" >> "$GITHUB_OUTPUT"
-          echo "threads_url=$THREADS_URL" >> "$GITHUB_OUTPUT"
-          echo "max_comments=$MAX_COMMENTS" >> "$GITHUB_OUTPUT"
-          echo "bg_category=$BG_CATEGORY" >> "$GITHUB_OUTPUT"
-          echo "auto_moderate=$AUTO_MODERATE" >> "$GITHUB_OUTPUT"
-          echo "platform=$PLATFORM" >> "$GITHUB_OUTPUT"
-          echo "published_url=$PUBLISHED_URL" >> "$GITHUB_OUTPUT"
-          echo "publish_note=$PUBLISH_NOTE" >> "$GITHUB_OUTPUT"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          event_name = os.environ.get("GITHUB_EVENT_NAME", "")
+          event_path = os.environ.get("GITHUB_EVENT_PATH", "")
+          event_data = json.loads(Path(event_path).read_text(encoding="utf-8")) if event_path else {}
+
+          def as_text(val, default=""):
+              if val is None:
+                  return default
+              if isinstance(val, bool):
+                  return "true" if val else "false"
+              if isinstance(val, (list, tuple)):
+                  return ",".join(str(x).strip() for x in val if str(x).strip()) or default
+              s = str(val).replace("\r", " ").replace("\n", " ").strip()
+              return s if s != "" else default
+
+          if event_name == "repository_dispatch":
+              payload = event_data.get("client_payload") or {}
+              if event_data.get("action") == "muse_notify_published":
+                  action = "notify_published"
+              else:
+                  action = as_text(payload.get("action"), "auto_produce")
+              threads_url = as_text(payload.get("threads_url"), "")
+              max_comments = as_text(payload.get("max_comments"), "5")
+              bg_category = as_text(payload.get("bg_category"), "random")
+              auto_moderate = as_text(payload.get("auto_moderate"), "true")
+              platform = as_text(payload.get("platform") or payload.get("publish_platform"), "TikTok")
+              published_url = as_text(payload.get("published_url"), "")
+              publish_note = as_text(payload.get("publish_note"), "")
+              voice_mode = as_text(
+                  payload.get("voice_mode") or payload.get("voice") or payload.get("voice_id"),
+                  "mix_rule",
+              )
+              voices_raw = payload.get("voices") if payload.get("voices") is not None else payload.get("allowed_voices")
+              voices = as_text(voices_raw, "")
+              op_voice = as_text(payload.get("op_voice"), "")
+              speed_raw = payload.get("voice_speed") if payload.get("voice_speed") not in (None, "") else payload.get("speed")
+              voice_speed = as_text(speed_raw, "")
+              speech_sps = as_text(payload.get("speech_sps"), "")
+          else:
+              inputs = event_data.get("inputs") or {}
+              action = as_text(inputs.get("action"), "auto_produce")
+              threads_url = as_text(inputs.get("threads_url"), "")
+              max_comments = as_text(inputs.get("max_comments"), "5")
+              bg_category = as_text(inputs.get("bg_category"), "random")
+              auto_moderate = as_text(inputs.get("auto_moderate"), "true")
+              platform = as_text(inputs.get("publish_platform"), "TikTok")
+              published_url = as_text(inputs.get("published_url"), "")
+              publish_note = as_text(inputs.get("publish_note"), "")
+              voice_mode = as_text(inputs.get("voice_mode"), "mix_rule")
+              voices = ""
+              op_voice = ""
+              voice_speed = as_text(inputs.get("voice_speed"), "1.0")
+              speech_sps = ""
+
+          outputs = {
+              "action": action,
+              "threads_url": threads_url,
+              "max_comments": max_comments,
+              "bg_category": bg_category,
+              "auto_moderate": auto_moderate,
+              "platform": platform,
+              "published_url": published_url,
+              "publish_note": publish_note,
+              "voice_mode": voice_mode,
+              "voices": voices,
+              "op_voice": op_voice,
+              "voice_speed": voice_speed,
+              "speech_sps": speech_sps,
+          }
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as fh:
+              for k, v in outputs.items():
+                  fh.write(f"{k}={v}\n")
+          PY
 
       - name: Checkout mã nguồn & kho meme/nhạc nền Su Studio
         uses: actions/checkout@v4
@@ -167,6 +223,11 @@ jobs:
             --max-comments "${{ steps.params.outputs.max_comments }}" \
             --auto-moderate "${{ steps.params.outputs.auto_moderate }}" \
             --bg-category "${{ steps.params.outputs.bg_category }}" \
+            --voice-mode "${{ steps.params.outputs.voice_mode }}" \
+            --voices "${{ steps.params.outputs.voices }}" \
+            --op-voice "${{ steps.params.outputs.op_voice }}" \
+            --voice-speed "${{ steps.params.outputs.voice_speed }}" \
+            --speech-sps "${{ steps.params.outputs.speech_sps }}" \
             --publish-note "${{ steps.params.outputs.publish_note }}" \
             --send-telegram false \
             --out-dir ci_output

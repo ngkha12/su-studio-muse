@@ -88,7 +88,12 @@ from .telegram_notifier import (
     send_telegram_video_report,
     update_env_file,
 )
-from .tts_engine import assign_voices_with_rules, get_voice_catalog, synthesize_voice_wav
+from .tts_engine import (
+    assign_voices_with_rules,
+    get_voice_catalog,
+    normalize_voice_token,
+    synthesize_voice_wav,
+)
 
 app = FastAPI(title="Su Studio API", version="1.0.0")
 
@@ -280,25 +285,36 @@ def _activate_comment_cards(project: StoryboardProject, new_cards: list[StoryCar
 
     # Chỉnh lại giọng riêng các thẻ mới vừa thêm theo đúng quy luật không trùng thẻ liền trước
     prev_voices = {c.card_id: (c.voice_id, c.voice_label) for c in project.cards}
+    allowed_pool = list(project.render_config.allowed_voices or [])
     re_assigned = assign_voices_with_rules(
         list(project.cards),
         op_gender_guess=project.op_gender_guess,
         voice_mode=project.render_config.voice_mode,
+        allowed_voices=allowed_pool,
+        op_voice=project.render_config.op_voice,
     )
     new_ids = {c.card_id for c in analyzed}
     for idx, c in enumerate(re_assigned):
         if c.card_id not in new_ids and c.card_id in prev_voices:
             c.voice_id, c.voice_label = prev_voices[c.card_id]
-        elif c.card_id in new_ids and idx > 0 and c.voice_id == re_assigned[idx - 1].voice_id:
-            # Đảm bảo không trùng giọng liền trước trong đủ 6 giọng thư viện
-            for alt_id, alt_label in [
+        elif (
+            project.render_config.voice_mode == "mix_rule"
+            and c.card_id in new_ids
+            and idx > 0
+            and c.voice_id == re_assigned[idx - 1].voice_id
+        ):
+            # Đảm bảo không trùng giọng liền trước trong tập giọng đang dùng
+            alt_candidates = [
                 ("chi_google_speed", "Chị Google Vô Tri"),
                 ("nam_hong_bien", "Thanh Niên Hóng Biến"),
                 ("nu_ke_chuyen", "Chị Đẹp Kể Phốt"),
                 ("khua_tau_hai", "Khứa Tấu Hài Nhây"),
                 ("ba_hang_xom", "Bà Hàng Xóm Xéo Xắt"),
                 ("ong_chu_tram_cam", "Ông Chú Bất Lực"),
-            ]:
+            ]
+            if allowed_pool:
+                alt_candidates = [item for item in alt_candidates if item[0] in allowed_pool]
+            for alt_id, alt_label in alt_candidates:
                 if alt_id != re_assigned[idx - 1].voice_id:
                     c.voice_id, c.voice_label = alt_id, alt_label
                     break
@@ -434,6 +450,8 @@ async def api_remix_voices(job_id: str, voice_mode: str = "mix_rule") -> dict[st
         project.cards,
         op_gender_guess=project.op_gender_guess,
         voice_mode=voice_mode,  # type: ignore
+        allowed_voices=project.render_config.allowed_voices,
+        op_voice=project.render_config.op_voice,
     )
     _save_project(project)
     return {"project": project.model_dump()}
@@ -456,6 +474,8 @@ async def api_reanalyze_project(job_id: str) -> dict[str, Any]:
         cards,
         op_gender_guess=op_gender,
         voice_mode=project.render_config.voice_mode,
+        allowed_voices=project.render_config.allowed_voices,
+        op_voice=project.render_config.op_voice,
     )
     _save_project(project)
     return {"project": project.model_dump(), "analysis_note": note}
@@ -533,8 +553,10 @@ async def api_preview_voice(req: PreviewVoiceRequest) -> dict[str, Any]:
     preview_dir = JOBS_DIR / "_voice_previews"
     preview_dir.mkdir(parents=True, exist_ok=True)
     out_wav = preview_dir / f"preview_{uuid.uuid4().hex[:8]}.wav"
-    vid = "chi_google_speed" if req.voice_mode == "chi_google" else (
-        "gemini_cam_xuc" if req.voice_mode == "gemini_tts" else req.voice_id
+    vid = (
+        normalize_voice_token(req.voice_id)
+        or normalize_voice_token(req.voice_mode)
+        or "nam_hong_bien"
     )
     dur = await synthesize_voice_wav(
         req.text, vid, out_wav, emotion=req.emotion, target_sps=req.speech_sps

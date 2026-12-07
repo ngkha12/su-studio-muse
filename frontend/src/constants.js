@@ -51,9 +51,14 @@ export const BG_FIT_MODES = [
 ];
 
 export const VOICE_MODES = [
-  { id: 'mix_rule', label: 'Mix Random Có Quy Luật (Đủ 6 Giọng - 1.2x)' },
-  { id: 'chi_google', label: 'Full Chị Google Vô Tri 1.2x' },
-  { id: 'gemini_tts', label: 'Gemini Cảm Xúc AI' },
+  { id: 'mix_rule', label: 'Mix Random Có Quy Luật (Đủ 6 Giọng)' },
+  { id: 'nam_hong_bien', label: 'Full Thanh Niên Hóng Biến' },
+  { id: 'nu_ke_chuyen', label: 'Full Chị Đẹp Kể Phốt' },
+  { id: 'chi_google', label: 'Full Chị Google Vô Tri' },
+  { id: 'ba_hang_xom', label: 'Full Bà Hàng Xóm Xéo Xắt' },
+  { id: 'khua_tau_hai', label: 'Full Khứa Tấu Hài Nhây' },
+  { id: 'ong_chu_tram_cam', label: 'Full Ông Chú Bất Lực' },
+  { id: 'gemini_tts', label: 'Full Gemini Cảm Xúc AI' },
   { id: 'no_tts', label: 'Chỉ SFX (Không Giọng Đọc)' },
 ];
 

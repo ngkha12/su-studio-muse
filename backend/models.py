@@ -20,10 +20,17 @@ EmotionType = Literal[
 ]
 
 VoiceModeType = Literal[
-    "mix_rule",       # Mix random có quy luật (Mặc định)
-    "chi_google",     # Toàn bộ dùng Chị Google tăng tốc
-    "gemini_tts",     # Dùng Gemini 2.5 Flash TTS theo cảm xúc
-    "no_tts",         # Tắt giọng đọc, chỉ dùng SFX + thời gian tự đọc
+    "mix_rule",          # Mix random có quy luật trên đủ 6 giọng (hoặc tập allowed_voices)
+    "nam_hong_bien",     # Toàn bộ dùng Thanh Niên Hóng Biến
+    "nu_ke_chuyen",      # Toàn bộ dùng Chị Đẹp Kể Phốt
+    "chi_google",        # Toàn bộ dùng Chị Google Vô Tri (alias tương thích ngược)
+    "chi_google_speed",  # Toàn bộ dùng Chị Google Vô Tri
+    "ba_hang_xom",       # Toàn bộ dùng Bà Hàng Xóm Xéo Xắt
+    "khua_tau_hai",      # Toàn bộ dùng Khứa Tấu Hài Nhây
+    "ong_chu_tram_cam",  # Toàn bộ dùng Ông Chú Bất Lực
+    "gemini_tts",        # Toàn bộ dùng Gemini 2.5 Flash TTS theo cảm xúc
+    "gemini_cam_xuc",    # Alias đồng nhất với catalog voice_id
+    "no_tts",            # Tắt giọng đọc, chỉ dùng SFX + thời gian tự đọc
 ]
 
 
@@ -92,7 +99,9 @@ class RenderConfig(BaseModel):
     bg_speed: float = Field(default=1.25, ge=1.0, le=2.0)
     bg_dim: float = Field(default=0.38, ge=0.0, le=0.85)
     voice_mode: VoiceModeType = "mix_rule"
-    speech_sps: float = Field(default=5.4, ge=3.0, le=10.0)
+    allowed_voices: list[str] = Field(default_factory=list)
+    op_voice: Optional[str] = None
+    speech_sps: float = Field(default=4.5, ge=0.0, le=11.0)
     meme_duration_limit: float = Field(default=1.4, ge=0.6, le=5.0)
     show_post_images: bool = True
     post_image_duration: float = Field(default=1.6, ge=0.8, le=4.0)
@@ -147,7 +156,7 @@ class PreviewVoiceRequest(BaseModel):
     voice_id: str
     voice_mode: VoiceModeType = "mix_rule"
     emotion: EmotionType = "laugh"
-    speech_sps: float = Field(default=5.4, ge=3.0, le=10.0)
+    speech_sps: float = Field(default=4.5, ge=0.0, le=11.0)
 
 
 class YoutubeShortMemeRequest(BaseModel):
