@@ -1,0 +1,13 @@
+.env
+.venv/
+node_modules/
+frontend/node_modules/
+frontend/dist/
+storage/auth/
+storage/temp_crops/
+storage/jobs/
+storage/outputs/
+ci_output/
+__pycache__/
+*.pyc
+.DS_Store

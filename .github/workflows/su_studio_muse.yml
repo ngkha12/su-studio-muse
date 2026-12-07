@@ -1,0 +1,215 @@
+name: Su Studio Cloud Pipeline (Muse AI)
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Hành động: auto_produce | scrape_preview | notify_published"
+        required: true
+        default: "auto_produce"
+        type: choice
+        options:
+          - auto_produce
+          - scrape_preview
+          - notify_published
+      threads_url:
+        description: "Link bài viết Meta Threads (để trống nếu muốn chạy kịch bản mẫu)"
+        required: false
+        default: ""
+        type: string
+      max_comments:
+        description: "Số lượng bình luận cấp 1 tối đa đưa vào video"
+        required: false
+        default: "5"
+        type: string
+      bg_category:
+        description: "Nhóm video nền (random | subway | minecraft | slime | carpet)"
+        required: false
+        default: "random"
+        type: choice
+        options:
+          - random
+          - subway
+          - minecraft
+          - slime
+          - carpet
+      auto_moderate:
+        description: "Tự động lọc comment quảng cáo/nhạt bằng AI (true/false)"
+        required: false
+        default: "true"
+        type: string
+      publish_platform:
+        description: "Nền tảng vừa đăng (chỉ dùng cho action=notify_published)"
+        required: false
+        default: "TikTok"
+        type: string
+      published_url:
+        description: "Link video vừa đăng (chỉ dùng cho action=notify_published)"
+        required: false
+        default: ""
+        type: string
+      publish_note:
+        description: "Ghi chú từ Muse AI"
+        required: false
+        default: ""
+        type: string
+
+  repository_dispatch:
+    types: [muse_produce, muse_notify_published]
+
+permissions:
+  contents: write
+
+jobs:
+  run-su-studio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_MODEL: gemini-2.5-flash
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      THREADS_STATE_JSON: ${{ secrets.THREADS_STATE_JSON }}
+
+    steps:
+      - name: Chuẩn hóa tham số từ Workflow hoặc Muse AI
+        id: params
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
+            if [ "${{ github.event.action }}" = "muse_notify_published" ]; then
+              ACTION="notify_published"
+            else
+              ACTION="${{ github.event.client_payload.action || 'auto_produce' }}"
+            fi
+            THREADS_URL="${{ github.event.client_payload.threads_url || '' }}"
+            MAX_COMMENTS="${{ github.event.client_payload.max_comments || '5' }}"
+            BG_CATEGORY="${{ github.event.client_payload.bg_category || 'random' }}"
+            AUTO_MODERATE="${{ github.event.client_payload.auto_moderate || 'true' }}"
+            PLATFORM="${{ github.event.client_payload.platform || github.event.client_payload.publish_platform || 'TikTok' }}"
+            PUBLISHED_URL="${{ github.event.client_payload.published_url || '' }}"
+            PUBLISH_NOTE="${{ github.event.client_payload.publish_note || '' }}"
+          else
+            ACTION="${{ github.event.inputs.action || 'auto_produce' }}"
+            THREADS_URL="${{ github.event.inputs.threads_url || '' }}"
+            MAX_COMMENTS="${{ github.event.inputs.max_comments || '5' }}"
+            BG_CATEGORY="${{ github.event.inputs.bg_category || 'random' }}"
+            AUTO_MODERATE="${{ github.event.inputs.auto_moderate || 'true' }}"
+            PLATFORM="${{ github.event.inputs.publish_platform || 'TikTok' }}"
+            PUBLISHED_URL="${{ github.event.inputs.published_url || '' }}"
+            PUBLISH_NOTE="${{ github.event.inputs.publish_note || '' }}"
+          fi
+          echo "action=$ACTION" >> "$GITHUB_OUTPUT"
+          echo "threads_url=$THREADS_URL" >> "$GITHUB_OUTPUT"
+          echo "max_comments=$MAX_COMMENTS" >> "$GITHUB_OUTPUT"
+          echo "bg_category=$BG_CATEGORY" >> "$GITHUB_OUTPUT"
+          echo "auto_moderate=$AUTO_MODERATE" >> "$GITHUB_OUTPUT"
+          echo "platform=$PLATFORM" >> "$GITHUB_OUTPUT"
+          echo "published_url=$PUBLISHED_URL" >> "$GITHUB_OUTPUT"
+          echo "publish_note=$PUBLISH_NOTE" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout mã nguồn & kho meme/nhạc nền Su Studio
+        uses: actions/checkout@v4
+
+      - name: Cài Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      # Nhánh siêu nhanh (~8s): Muse AI báo đã đăng video thành công lên Telegram
+      - name: Gửi thông báo đã đăng bài qua Telegram
+        if: steps.params.outputs.action == 'notify_published'
+        run: |
+          pip install --quiet httpx python-dotenv pydantic google-genai edge-tts gTTS Pillow beautifulsoup4 playwright
+          python -m backend.cli_pipeline \
+            --action notify_published \
+            --platform "${{ steps.params.outputs.platform }}" \
+            --published-url "${{ steps.params.outputs.published_url }}" \
+            --threads-url "${{ steps.params.outputs.threads_url }}" \
+            --publish-note "${{ steps.params.outputs.publish_note }}"
+
+      # Nhánh đầy đủ: Cào Threads -> Lọc comment AI -> Phân tích 10 biểu cảm -> Render MP4 -> Release -> Telegram
+      - name: Cài FFmpeg & Font Tiếng Việt (Linux Ubuntu)
+        if: steps.params.outputs.action != 'notify_published'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ffmpeg fonts-noto-core fonts-noto-color-emoji fonts-dejavu-core
+
+      - name: Cài thư viện Python Su Studio
+        if: steps.params.outputs.action != 'notify_published'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Cache trình duyệt Playwright Chromium
+        if: steps.params.outputs.action != 'notify_published'
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('requirements.txt') }}
+
+      - name: Cài đặt Playwright Chromium
+        if: steps.params.outputs.action != 'notify_published'
+        run: |
+          playwright install chromium
+          playwright install-deps chromium
+
+      - name: Chạy Su Studio Headless (Cào + Kiểm Duyệt + Render MP4 9:16)
+        if: steps.params.outputs.action != 'notify_published'
+        run: |
+          mkdir -p ci_output
+          python -m backend.cli_pipeline \
+            --action "${{ steps.params.outputs.action }}" \
+            --threads-url "${{ steps.params.outputs.threads_url }}" \
+            --max-comments "${{ steps.params.outputs.max_comments }}" \
+            --auto-moderate "${{ steps.params.outputs.auto_moderate }}" \
+            --bg-category "${{ steps.params.outputs.bg_category }}" \
+            --publish-note "${{ steps.params.outputs.publish_note }}" \
+            --send-telegram false \
+            --out-dir ci_output
+
+      - name: Đẩy video MP4 & manifest lên GitHub Release để Muse AI tải
+        id: release
+        if: steps.params.outputs.action == 'auto_produce'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="muse-renders"
+          MP4_NAME="su_studio_${{ github.run_id }}.mp4"
+          MAN_NAME="manifest_${{ github.run_id }}.json"
+          cp ci_output/su_studio_output.mp4 "ci_output/${MP4_NAME}"
+          cp ci_output/manifest.json "ci_output/${MAN_NAME}"
+
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "Su Studio Muse AI Renders" --notes "Kho lưu video xuất tự động cho Muse AI"
+          fi
+          gh release upload "$TAG" "ci_output/${MP4_NAME}" "ci_output/${MAN_NAME}" --clobber
+          RELEASE_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/${MP4_NAME}"
+          echo "release_url=$RELEASE_URL" >> "$GITHUB_OUTPUT"
+          echo "VIDEO_DOWNLOAD_URL=$RELEASE_URL"
+
+      - name: Gửi Video MP4, Caption & Báo Cáo Kiểm Duyệt về Telegram
+        if: steps.params.outputs.action == 'auto_produce'
+        run: |
+          if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+            python -m backend.cli_pipeline \
+              --action send_telegram_manifest \
+              --out-dir ci_output \
+              --release-url "${{ steps.release.outputs.release_url }}" \
+              --publish-note "${{ steps.params.outputs.publish_note }}"
+          else
+            echo "Bỏ qua gửi Telegram vì chưa cấu hình TELEGRAM_BOT_TOKEN hoặc TELEGRAM_CHAT_ID trong Secrets."
+          fi
+
+      - name: Lưu GitHub Actions Artifact (Dự phòng)
+        if: steps.params.outputs.action != 'notify_published'
+        uses: actions/upload-artifact@v4
+        with:
+          name: su-studio-output-${{ github.run_id }}
+          path: |
+            ci_output/su_studio_output.mp4
+            ci_output/manifest.json
+          retention-days: 7
