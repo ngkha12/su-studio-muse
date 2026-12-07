@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import array
+import asyncio
 from dataclasses import dataclass
 import hashlib
 from pathlib import Path
@@ -324,6 +325,34 @@ async def render_storyboard_video(
     if progress_cb:
         progress_cb(10, "Đang tạo giọng đọc tốc độ 1.2x và tính timeline...")
 
+    # Tạo song song trước các file WAV TTS (giới hạn 3 luồng đồng thời) để xuất video cực nhanh và không nghẽn mạng
+    tts_results: dict[str, tuple[Path, float]] = {}
+    if cfg.voice_mode != "no_tts":
+        sps_tag = int(round(cfg.speech_sps * 10))
+        sem = asyncio.Semaphore(3)
+
+        async def _prep_tts(card_item) -> None:
+            if card_item.voice_id == "no_tts":
+                return
+            spoken_text = (card_item.clean_tts_text or card_item.raw_text).strip()
+            text_hash = hashlib.md5(spoken_text.encode("utf-8")).hexdigest()[:6]
+            tts_wav = job_dir / f"tts_{card_item.card_id}_{card_item.voice_id}_s{sps_tag}_{text_hash}.wav"
+            cached_dur = get_wav_duration(tts_wav)
+            if cached_dur > 0.1:
+                tts_results[card_item.card_id] = (tts_wav, cached_dur)
+                return
+            async with sem:
+                dur = await synthesize_voice_wav(
+                    spoken_text,
+                    card_item.voice_id,
+                    tts_wav,
+                    emotion=card_item.meme.emotion if card_item.meme else "laugh",
+                    target_sps=cfg.speech_sps,
+                )
+            tts_results[card_item.card_id] = (tts_wav, dur)
+
+        await asyncio.gather(*[_prep_tts(c) for c in enabled_cards])
+
     timeline_audio_events: list[tuple[Path, float, float, Optional[float]]] = []
     overlay_events: list[OverlayEvent] = []
     sfx_wav_cache: dict[str, Path] = {}
@@ -352,24 +381,10 @@ async def render_storyboard_video(
                 f"Đang xử lý giọng đọc thẻ {idx + 1}/{len(enabled_cards)}...",
             )
 
-        # Tổng hợp TTS WAV với tốc độ đọc mặc định 1.2x (5.4 chữ/s), tái dùng cache nếu chữ/tốc độ giữ nguyên
+        # Nạp audio TTS đã tạo song song ở bước trước
         tts_dur = 0.0
-        if cfg.voice_mode != "no_tts" and card.voice_id != "no_tts":
-            spoken_text = (card.clean_tts_text or card.raw_text).strip()
-            sps_tag = int(round(cfg.speech_sps * 10))
-            text_hash = hashlib.md5(spoken_text.encode("utf-8")).hexdigest()[:6]
-            tts_wav = job_dir / f"tts_{card.card_id}_{card.voice_id}_s{sps_tag}_{text_hash}.wav"
-            cached_dur = get_wav_duration(tts_wav)
-            if cached_dur > 0.1:
-                tts_dur = cached_dur
-            else:
-                tts_dur = await synthesize_voice_wav(
-                    spoken_text,
-                    card.voice_id,
-                    tts_wav,
-                    emotion=card.meme.emotion if card.meme else "laugh",
-                    target_sps=cfg.speech_sps,
-                )
+        if cfg.voice_mode != "no_tts" and card.voice_id != "no_tts" and card.card_id in tts_results:
+            tts_wav, tts_dur = tts_results[card.card_id]
             if tts_dur > 0.1:
                 timeline_audio_events.append((tts_wav, cursor_t + 0.06, cfg.tts_volume, None))
                 card.audio_path = str(tts_wav)

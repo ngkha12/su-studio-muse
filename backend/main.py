@@ -290,11 +290,14 @@ def _activate_comment_cards(project: StoryboardProject, new_cards: list[StoryCar
         if c.card_id not in new_ids and c.card_id in prev_voices:
             c.voice_id, c.voice_label = prev_voices[c.card_id]
         elif c.card_id in new_ids and idx > 0 and c.voice_id == re_assigned[idx - 1].voice_id:
-            # Đảm bảo không trùng giọng liền trước trong đúng bộ 3 giọng preset cứng
+            # Đảm bảo không trùng giọng liền trước trong đủ 6 giọng thư viện
             for alt_id, alt_label in [
                 ("chi_google_speed", "Chị Google Vô Tri"),
                 ("nam_hong_bien", "Thanh Niên Hóng Biến"),
                 ("nu_ke_chuyen", "Chị Đẹp Kể Phốt"),
+                ("khua_tau_hai", "Khứa Tấu Hài Nhây"),
+                ("ba_hang_xom", "Bà Hàng Xóm Xéo Xắt"),
+                ("ong_chu_tram_cam", "Ông Chú Bất Lực"),
             ]:
                 if alt_id != re_assigned[idx - 1].voice_id:
                     c.voice_id, c.voice_label = alt_id, alt_label
