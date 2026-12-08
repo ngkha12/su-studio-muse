@@ -328,28 +328,35 @@ def assign_voices_with_rules(
     seed: Optional[int] = None,
     allowed_voices: Optional[list[str]] = None,
     op_voice: Optional[str] = None,
+    pinned_card_voices: Optional[dict[str, str]] = None,
 ) -> list[StoryCard]:
     """
-    Gán giọng đọc linh hoạt (không khóa cứng preset):
-    - Hỗ trợ tắt giọng (no_tts), dùng 1 giọng cố định (bất kỳ giọng nào trong 6 persona hoặc Gemini),
-      hoặc mix theo quy luật trên đủ 6 giọng / tập allowed_voices do Muse AI chọn.
-    1. Chủ tus (main_post + author_chain) giữ đúng 1 giọng nhất quán (hoặc op_voice nếu chỉ định).
-    2. Cùng 1 người comment xuất hiện lại giữ nguyên giọng cũ của người đó.
-    3. Hai thẻ liên tiếp không trùng giọng (nếu tập giọng >= 2).
+    Gán giọng đọc linh hoạt (tham số payload > phân tích sơ bộ):
+    - Hỗ trợ ghim cứng giọng theo từng card_id qua pinned_card_voices (luôn ưu tiên tuyệt đối).
+    - Hỗ trợ tắt giọng (no_tts), dùng 1 giọng cố định, hoặc mix theo quy luật trên 6 giọng / allowed_voices.
+    1. Chủ tus (main_post + author_chain) giữ đúng 1 giọng nhất quán (hoặc op_voice / pinned nếu chỉ định).
+    2. Cùng 1 người comment xuất hiện lại giữ nguyên giọng cũ của người đó nếu không đụng giọng liền kề.
+    3. Hai thẻ liên tiếp không trùng giọng (kể cả né giọng đã ghim ở thẻ trước và thẻ kế tiếp).
     4. Trọng số chọn giọng ưu tiên theo nhãn biểu cảm từng câu.
     """
     if not cards:
         return cards
 
     norm_mode = normalize_voice_token(voice_mode) or "mix_rule"
+    valid_pool = set(VOICE_PERSONAS.keys()) | {"gemini_cam_xuc"}
+    pinned: dict[str, str] = {}
+    for cid, raw_v in (pinned_card_voices or {}).items():
+        nv = normalize_voice_token(raw_v)
+        if nv in (valid_pool | {"no_tts"}):
+            pinned[str(cid)] = nv
 
     if norm_mode == "no_tts":
         for c in cards:
-            c.voice_id = "no_tts"
-            c.voice_label = _voice_label("no_tts")
+            vid = pinned.get(c.card_id, "no_tts")
+            c.voice_id = vid
+            c.voice_label = _voice_label(vid)
         return cards
 
-    valid_pool = set(VOICE_PERSONAS.keys()) | {"gemini_cam_xuc"}
     norm_op_override = normalize_voice_token(op_voice)
     if norm_op_override not in valid_pool:
         norm_op_override = None
@@ -357,11 +364,12 @@ def assign_voices_with_rules(
     # Chế độ chọn cố định 1 giọng duy nhất (áp dụng cho bất kỳ giọng nào hoặc Gemini TTS)
     if norm_mode in valid_pool:
         for c in cards:
-            vid = (
-                norm_op_override
-                if (norm_op_override and c.role in {"main_post", "author_chain"})
-                else norm_mode
-            )
+            if c.card_id in pinned:
+                vid = pinned[c.card_id]
+            elif norm_op_override and c.role in {"main_post", "author_chain"}:
+                vid = norm_op_override
+            else:
+                vid = norm_mode
             c.voice_id = vid
             c.voice_label = _voice_label(vid)
         return cards
@@ -390,17 +398,23 @@ def assign_voices_with_rules(
     user_voice_map: dict[str, str] = {}
     prev_voice: Optional[str] = None
 
-    for card in cards:
-        if card.role in {"main_post", "author_chain"}:
+    for idx, card in enumerate(cards):
+        if card.card_id in pinned:
+            vid = pinned[card.card_id]
+        elif card.role in {"main_post", "author_chain"}:
             vid = chosen_op_voice
-            user_voice_map[card.username] = vid
         else:
-            # Quy luật 2: Nếu người bình luận đã có giọng nằm trong pool và không trùng giọng ngay trước thì giữ lại
+            next_pinned = pinned.get(cards[idx + 1].card_id) if idx + 1 < len(cards) else None
+            # Quy luật 2: Nếu người bình luận đã có giọng nằm trong pool và không đụng thẻ trước/kế tiếp thì giữ lại
             existing = user_voice_map.get(card.username)
-            if existing in pool and (existing != prev_voice or len(pool) == 1):
+            if (
+                existing in pool
+                and (existing != prev_voice or len(pool) == 1)
+                and (existing != next_pinned or len(pool) == 1)
+            ):
                 vid = existing
             else:
-                # Quy luật 3 & 4: Trọng số đồng đều + ưu tiên theo cảm xúc + tránh trùng prev_voice
+                # Quy luật 3 & 4: Trọng số đồng đều + ưu tiên theo cảm xúc + né prev_voice & next_pinned
                 emo = card.meme.emotion if card.meme else "laugh"
                 base_weights: dict[str, int] = {v: 3 for v in pool}
 
@@ -420,10 +434,12 @@ def assign_voices_with_rules(
 
                 if prev_voice in base_weights and len(base_weights) > 1:
                     del base_weights[prev_voice]
+                if next_pinned in base_weights and len(base_weights) > 1:
+                    del base_weights[next_pinned]
 
                 vid = _weighted_pick(rng, base_weights)
-                user_voice_map.setdefault(card.username, vid)
 
+        user_voice_map.setdefault(card.username, vid)
         card.voice_id = vid
         card.voice_label = _voice_label(vid)
         prev_voice = vid

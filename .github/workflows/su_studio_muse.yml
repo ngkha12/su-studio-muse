@@ -152,23 +152,30 @@ jobs:
 
       - name: Đẩy video MP4 & manifest lên GitHub Release để Muse AI tải
         id: release
-        if: steps.params.outputs.action == 'auto_produce'
+        if: steps.params.outputs.action == 'auto_produce' || steps.params.outputs.action == 'scrape_preview'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="muse-renders"
           MP4_NAME="su_studio_${{ github.run_id }}.mp4"
           MAN_NAME="manifest_${{ github.run_id }}.json"
-          cp ci_output/su_studio_output.mp4 "ci_output/${MP4_NAME}"
           cp ci_output/manifest.json "ci_output/${MAN_NAME}"
+          UPLOAD_FILES=("ci_output/${MAN_NAME}")
+          if [ -f "ci_output/su_studio_output.mp4" ]; then
+            cp ci_output/su_studio_output.mp4 "ci_output/${MP4_NAME}"
+            UPLOAD_FILES=("ci_output/${MP4_NAME}" "${UPLOAD_FILES[@]}")
+          fi
 
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --title "Su Studio Muse AI Renders" --notes "Kho lưu video xuất tự động cho Muse AI"
           fi
-          gh release upload "$TAG" "ci_output/${MP4_NAME}" "ci_output/${MAN_NAME}" --clobber
-          RELEASE_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/${MP4_NAME}"
-          echo "release_url=$RELEASE_URL" >> "$GITHUB_OUTPUT"
-          echo "VIDEO_DOWNLOAD_URL=$RELEASE_URL"
+          gh release upload "$TAG" "${UPLOAD_FILES[@]}" --clobber
+          if [ -f "ci_output/su_studio_output.mp4" ]; then
+            RELEASE_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/${MP4_NAME}"
+            echo "release_url=$RELEASE_URL" >> "$GITHUB_OUTPUT"
+            echo "VIDEO_DOWNLOAD_URL=$RELEASE_URL"
+          fi
+          echo "MANIFEST_DOWNLOAD_URL=https://github.com/${{ github.repository }}/releases/download/${TAG}/${MAN_NAME}"
 
       - name: Gửi Video MP4, Caption & Báo Cáo Kiểm Duyệt về Telegram
         if: steps.params.outputs.action == 'auto_produce' && steps.params.outputs.send_telegram == 'true'

@@ -53,6 +53,7 @@ class MemeChoice(BaseModel):
     skip_reason: Optional[str] = None
     start_sec: Optional[float] = None
     end_sec: Optional[float] = None
+    rendered_audio_source: Optional[str] = None
 
 
 class AttachedImage(BaseModel):
@@ -93,6 +94,8 @@ class StoryCard(BaseModel):
     start_sec: Optional[float] = None
     end_sec: Optional[float] = None
     rendered_sfx_name: Optional[str] = None
+    gemini_emotion_guess: Optional[str] = None
+    overrides_applied: list[str] = Field(default_factory=list)
     meme: MemeChoice = Field(default_factory=MemeChoice)
 
 

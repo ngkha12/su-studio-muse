@@ -622,6 +622,7 @@ async def render_storyboard_video(
             card.meme.skip_reason = None
             card.meme.start_sec = None
             card.meme.end_sec = None
+            card.meme.rendered_audio_source = None
 
         if card.meme and card.meme.enabled:
             is_boom = chosen_sfx is not None and "boom" in chosen_sfx.name.lower()
@@ -663,12 +664,16 @@ async def render_storyboard_video(
                         meme_wav = render_tmp / f"meme_a_{idx:02d}.wav"
                         if _extract_standard_wav(meme_file, meme_wav, max_dur=m_dur, fade_out_sec=0.14):
                             timeline_audio_events.append((meme_wav, m_start, cfg.meme_volume, m_dur))
+                            if cfg.meme_volume > 0:
+                                card.meme.rendered_audio_source = "native_clip_audio"
                     elif card.meme.fallback_sfx_path:
                         fb_path = BASE_DIR / card.meme.fallback_sfx_path
                         if not is_asset_excluded(fb_path, banned_sfx):
                             fb_sfx = get_standard_sfx(fb_path)
                             if fb_sfx:
                                 timeline_audio_events.append((fb_sfx, m_start, cfg.meme_volume, m_dur))
+                                if cfg.meme_volume > 0:
+                                    card.meme.rendered_audio_source = fb_path.name
                 else:
                     card.meme.rendered = False
                     card.meme.skip_reason = f"prepare_clip_failed:{meme_file.name}"
@@ -688,6 +693,8 @@ async def render_storyboard_video(
                 m_dur = max(0.85, min(cfg.meme_duration_limit, 1.35))
                 if std_m_sfx:
                     timeline_audio_events.append((std_m_sfx, m_start, cfg.meme_volume, m_dur))
+                    if cfg.meme_volume > 0 and fb_path:
+                        card.meme.rendered_audio_source = fb_path.name
                 overlay_events.append(
                     OverlayEvent(
                         kind="meme_image",
@@ -713,6 +720,8 @@ async def render_storyboard_video(
                 if std_m_sfx:
                     m_dur = max(0.80, min(cfg.meme_duration_limit, get_wav_duration(std_m_sfx) + 0.12))
                     timeline_audio_events.append((std_m_sfx, m_start, cfg.meme_volume, m_dur))
+                    if cfg.meme_volume > 0 and audio_cand:
+                        card.meme.rendered_audio_source = audio_cand.name
                 else:
                     card.meme.skip_reason = f"unsupported_meme:{meme_file.name}" if meme_file else "missing_meme_file"
 

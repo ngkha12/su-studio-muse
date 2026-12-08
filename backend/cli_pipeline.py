@@ -8,14 +8,17 @@ import datetime
 import html
 import json
 from pathlib import Path
+import random
 import shutil
 import sys
 from typing import Any, Optional
 import uuid
 
 from .analyzer import (
+    _pick_meme_sfx_for_emotion,
     analyze_thread_emotions,
     auto_curate_comments_with_ai,
+    fallback_clean_vietnamese_tts,
     generate_viral_caption,
     is_asset_excluded,
     normalize_ban_tokens,
@@ -164,6 +167,12 @@ _SFX_SHUFFLE_VALUES = {
     "boom slap bonk",
     "bsb",
 }
+_SFX_KEEP_FALLBACK_MODES = {"auto_boom", "random_meme_sfx", "random_all"}
+
+
+def _mark_override(card, tag: str) -> None:
+    if tag not in card.overrides_applied:
+        card.overrides_applied.append(tag)
 
 
 def _apply_sfx_setting(
@@ -184,10 +193,14 @@ def _apply_sfx_setting(
         card.meme.fallback_sfx_path = None
         return
 
+    # Khi chuyển sang mode transition cố định/shuffle (boom_slap_bonk, random_mix, vine_boom, quack...),
+    # xóa sạch fallback_sfx_path của Gemini để không phát lén tiếng biểu cảm cũ trên meme không tiếng.
+    must_clear_fb = clear_fallback or (low not in _SFX_KEEP_FALLBACK_MODES)
+
     if low in _SFX_SHUFFLE_VALUES or "," in cleaned:
         card.meme.selected_sfx_path = None
         card.meme.selected_sfx_name = cleaned
-        if clear_fallback or (
+        if must_clear_fb or (
             card.meme.fallback_sfx_path and is_asset_excluded(Path(card.meme.fallback_sfx_path), exclude_sfx)
         ):
             card.meme.fallback_sfx_path = None
@@ -200,7 +213,7 @@ def _apply_sfx_setting(
     else:
         card.meme.selected_sfx_path = None
         card.meme.selected_sfx_name = None
-    if clear_fallback:
+    if must_clear_fb:
         card.meme.fallback_sfx_path = None
 
 
@@ -209,34 +222,42 @@ def _apply_single_override(
     ov: dict[str, Any],
     exclude_sfx: Optional[set[str]] = None,
     exclude_memes: Optional[set[str]] = None,
-) -> None:
-    """Áp dụng cấu hình ghi đè (giọng, SFX chính, meme, cảm xúc, lời đọc) lên 1 thẻ StoryCard."""
+) -> Optional[str]:
+    """Áp dụng ghi đè từ payload lên 1 thẻ StoryCard và trả về voice_id được ghim (nếu có)."""
     if not isinstance(ov, dict):
-        return
+        return None
 
+    pinned_voice: Optional[str] = None
     v_raw = ov.get("voice") if ov.get("voice") is not None else ov.get("voice_id")
     if v_raw is not None and str(v_raw).strip():
         norm_v = normalize_voice_token(str(v_raw))
         if norm_v and norm_v != "mix_rule":
             card.voice_id = norm_v
             card.voice_label = _voice_label(norm_v)
+            pinned_voice = norm_v
+            _mark_override(card, "voice")
 
     tts_raw = ov.get("tts_text") if ov.get("tts_text") is not None else ov.get("clean_tts_text")
     if tts_raw is not None and str(tts_raw).strip():
         card.clean_tts_text = str(tts_raw).strip()
+        _mark_override(card, "tts_text")
 
     emo_raw = ov.get("emotion")
     meme_raw = ov.get("meme")
-    if emo_raw is not None and str(emo_raw).strip().lower() in EMOTIONS:
+    explicit_emo = emo_raw is not None and str(emo_raw).strip().lower() in EMOTIONS
+    if explicit_emo:
         card.meme.emotion = str(emo_raw).strip().lower()
         card.meme.confidence = max(card.meme.confidence or 0.0, 0.90)
+        _mark_override(card, "emotion")
         if not meme_raw:
             pick_memes_for_cards([card], exclude_sfx=exclude_sfx, exclude_memes=exclude_memes)
 
     if meme_raw is not None and str(meme_raw).strip():
         mq = str(meme_raw).strip()
+        _mark_override(card, "meme")
         if mq.lower() in {"none", "off", "false", "0", "no_meme"}:
             card.meme.enabled = False
+            card.meme.fallback_sfx_path = None
         else:
             found = _resolve_meme_by_query(mq)
             if found:
@@ -245,9 +266,26 @@ def _apply_single_override(
                 card.meme.meme_url = to_media_url(found)
                 card.meme.meme_name = found.name
                 card.meme.meme_kind = "video" if found.suffix.lower() in VIDEO_EXTS else "image"
+                if not explicit_emo:
+                    parent_emo = found.parent.name.lower()
+                    if parent_emo in EMOTIONS:
+                        card.meme.emotion = parent_emo
+                has_clip_audio = (
+                    bool(probe_media_info(found).get("has_audio", False))
+                    if found.suffix.lower() in VIDEO_EXTS
+                    else False
+                )
+                if has_clip_audio or (card.transition_sfx or "auto_boom").lower() not in _SFX_KEEP_FALLBACK_MODES:
+                    card.meme.fallback_sfx_path = None
+                else:
+                    fb = _pick_meme_sfx_for_emotion(
+                        card.meme.emotion, random.SystemRandom(), set(), exclude_sfx=exclude_sfx
+                    )
+                    card.meme.fallback_sfx_path = to_rel_path(fb) if fb else None
 
     if "meme_enabled" in ov and ov["meme_enabled"] is not None:
         card.meme.enabled = _opt_bool(ov["meme_enabled"], card.meme.enabled)
+        _mark_override(card, "meme_enabled")
 
     # Đặt override SFX sau emotion/meme để không bị pick_memes_for_cards ghi đè ngược lại
     sfx_raw = next(
@@ -256,24 +294,40 @@ def _apply_single_override(
     )
     if sfx_raw is not None and str(sfx_raw).strip():
         _apply_sfx_setting(card, str(sfx_raw).strip(), exclude_sfx=exclude_sfx, clear_fallback=True)
+        _mark_override(card, "sfx")
 
     meme_sfx_raw = ov.get("meme_sfx")
     if meme_sfx_raw is not None and str(meme_sfx_raw).strip():
         ms_q = str(meme_sfx_raw).strip()
+        _mark_override(card, "meme_sfx")
         if ms_q.lower() in _SFX_OFF_VALUES:
             card.meme.fallback_sfx_path = None
         else:
             resolved_fb = _resolve_manual_sfx(ms_q, exclude_sfx=exclude_sfx)
             card.meme.fallback_sfx_path = to_rel_path(resolved_fb) if resolved_fb else None
 
+    return pinned_voice
 
-def _get_comment_overrides_dict(cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Đọc comment_overrides (hoặc alias overrides / card_overrides) dưới dạng dict."""
+
+def _normalize_comment_overrides(cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Chuẩn hóa comment_overrides / overrides / card_overrides từ cả dạng dict lẫn mảng list[dict]."""
+    normalized: dict[str, dict[str, Any]] = {}
     for key in ("comment_overrides", "overrides", "card_overrides"):
         raw = cfg.get(key)
         if isinstance(raw, dict):
-            return raw
-    return {}
+            for k, v in raw.items():
+                if isinstance(v, dict):
+                    uk = str(k).strip().lstrip("@").lower()
+                    if uk:
+                        normalized.setdefault(uk, {}).update(v)
+        elif isinstance(raw, list):
+            for item in raw:
+                if isinstance(item, dict):
+                    uk = str(item.get("username") or item.get("user") or item.get("handle") or "").strip().lstrip("@").lower()
+                    if uk:
+                        ov = {k: v for k, v in item.items() if k not in {"username", "user", "handle"}}
+                        normalized.setdefault(uk, {}).update(ov)
+    return normalized
 
 
 def apply_card_overrides(
@@ -281,10 +335,14 @@ def apply_card_overrides(
     cfg: dict[str, Any],
     exclude_sfx: Optional[set[str]] = None,
     exclude_memes: Optional[set[str]] = None,
-) -> list:
-    """Áp dụng tùy chỉnh toàn cục và chi tiết từng thẻ (OP & từng comment) từ JSON payload."""
+) -> tuple[list, dict[str, str]]:
+    """
+    Áp dụng tùy chỉnh toàn cục và chi tiết từng thẻ (OP & từng comment) từ JSON payload.
+    Trả về (danh_sach_the_da_override, map_card_id_sang_giong_duoc_ghim).
+    """
+    pinned_card_voices: dict[str, str] = {}
     if not cards or not cfg:
-        return cards
+        return cards, pinned_card_voices
 
     sfx_enabled = _opt_bool(cfg.get("sfx_enabled"), True)
     global_sfx = cfg.get("transition_sfx") or cfg.get("sfx") or cfg.get("sfx_mode")
@@ -295,28 +353,30 @@ def apply_card_overrides(
     for c in cards:
         if not sfx_enabled:
             _apply_sfx_setting(c, "none", exclude_sfx=exclude_sfx, clear_fallback=True)
+            _mark_override(c, "sfx_disabled")
         elif global_sfx:
             _apply_sfx_setting(c, str(global_sfx).strip(), exclude_sfx=exclude_sfx, clear_fallback=False)
+            _mark_override(c, "global_sfx")
         if op_sfx and c.role in {"main_post", "author_chain"}:
             _apply_sfx_setting(c, str(op_sfx).strip(), exclude_sfx=exclude_sfx, clear_fallback=False)
+            _mark_override(c, "op_sfx")
         if not memes_enabled:
             c.meme.enabled = False
+            c.meme.fallback_sfx_path = None
+            _mark_override(c, "memes_disabled")
         elif op_meme_enabled is not None and c.role in {"main_post", "author_chain"}:
             c.meme.enabled = _opt_bool(op_meme_enabled, c.meme.enabled)
+            _mark_override(c, "op_meme_enabled")
 
     op_override = cfg.get("op_override")
     if isinstance(op_override, dict):
         for c in cards:
             if c.role in {"main_post", "author_chain"}:
-                _apply_single_override(c, op_override, exclude_sfx=exclude_sfx, exclude_memes=exclude_memes)
+                pv = _apply_single_override(c, op_override, exclude_sfx=exclude_sfx, exclude_memes=exclude_memes)
+                if pv:
+                    pinned_card_voices[c.card_id] = pv
 
-    comment_overrides_norm: dict[str, dict[str, Any]] = {}
-    raw_cov = _get_comment_overrides_dict(cfg)
-    for k, v in raw_cov.items():
-        if isinstance(v, dict):
-            uk = str(k).strip().lstrip("@").lower()
-            if uk:
-                comment_overrides_norm[uk] = v
+    comment_overrides_norm = _normalize_comment_overrides(cfg)
 
     # Gom các dict override viết trực tiếp trong comment_usernames / include_usernames
     inline_items: list[tuple[str, str, dict[str, Any]]] = []
@@ -337,13 +397,17 @@ def apply_card_overrides(
         cu = (getattr(c, "username", "") or "").strip().lstrip("@").lower()
         ct = (getattr(c, "raw_text", "") or "").strip().lower()
         if cu in comment_overrides_norm:
-            _apply_single_override(
+            pv = _apply_single_override(
                 c, comment_overrides_norm[cu], exclude_sfx=exclude_sfx, exclude_memes=exclude_memes
             )
+            if pv:
+                pinned_card_voices[c.card_id] = pv
         else:
             for uk, ov in comment_overrides_norm.items():
                 if len(uk) >= 3 and (uk in cu or cu in uk):
-                    _apply_single_override(c, ov, exclude_sfx=exclude_sfx, exclude_memes=exclude_memes)
+                    pv = _apply_single_override(c, ov, exclude_sfx=exclude_sfx, exclude_memes=exclude_memes)
+                    if pv:
+                        pinned_card_voices[c.card_id] = pv
                     break
 
         for idx, (iu, ih, iov) in enumerate(inline_items):
@@ -351,35 +415,57 @@ def apply_card_overrides(
                 continue
             if ih and ih not in ct:
                 continue
-            _apply_single_override(c, iov, exclude_sfx=exclude_sfx, exclude_memes=exclude_memes)
+            pv = _apply_single_override(c, iov, exclude_sfx=exclude_sfx, exclude_memes=exclude_memes)
+            if pv:
+                pinned_card_voices[c.card_id] = pv
             consumed_inline.add(idx)
             break
 
-    return cards
+    return cards, pinned_card_voices
 
 
-def _serialize_kept_comments(cards: list, post_render: bool) -> list[dict[str, Any]]:
-    """Tạo danh sách kept_comments cho manifest.json (cập nhật trạng thái thực tế sau render)."""
+def _serialize_cards_for_manifest(
+    cards: list,
+    roles: set[str],
+    post_render: bool,
+) -> list[dict[str, Any]]:
+    """Xuất thông tin các thẻ (OP hoặc comment) cho manifest.json, ưu tiên trạng thái thật sau render."""
     items: list[dict[str, Any]] = []
     for c in cards:
-        if c.role != "comment":
+        if c.role not in roles:
             continue
         meme_planned = c.meme.meme_name if (c.meme and c.meme.enabled) else None
         meme_actual = (c.meme.meme_name if (c.meme and c.meme.rendered) else None) if post_render else meme_planned
-        sfx_actual = c.rendered_sfx_name if post_render else (c.meme.selected_sfx_name if c.meme else None)
+
+        if post_render:
+            sfx_actual = c.rendered_sfx_name
+        else:
+            t_sfx = (c.transition_sfx or "auto_boom").strip()
+            t_low = t_sfx.lower()
+            if t_low in _SFX_OFF_VALUES:
+                sfx_actual = None
+            elif t_low != "auto_boom" and (t_low in _SFX_SHUFFLE_VALUES or "," in t_sfx):
+                sfx_actual = f"mode:{t_sfx}"
+            else:
+                sfx_actual = c.meme.selected_sfx_name if c.meme else None
+
         entry: dict[str, Any] = {
             "username": c.username,
+            "role": c.role,
             "text": c.raw_text,
             "voice_id": c.voice_id,
             "voice_label": c.voice_label,
             "transition_sfx": c.transition_sfx,
             "emotion": c.meme.emotion if c.meme else "laugh",
+            "gemini_emotion_guess": getattr(c, "gemini_emotion_guess", None),
             "confidence": c.meme.confidence if c.meme else 0.0,
             "meme": meme_actual,
             "selected_meme": meme_planned,
             "meme_rendered": bool(c.meme.rendered) if post_render and c.meme else bool(c.meme and c.meme.enabled),
             "meme_skip_reason": c.meme.skip_reason if (post_render and c.meme) else None,
+            "meme_audio": c.meme.rendered_audio_source if (post_render and c.meme) else None,
             "sfx": sfx_actual,
+            "overrides_applied": list(getattr(c, "overrides_applied", []) or []),
         }
         if post_render:
             entry["card_time_range"] = (
@@ -394,6 +480,11 @@ def _serialize_kept_comments(cards: list, post_render: bool) -> list[dict[str, A
             )
         items.append(entry)
     return items
+
+
+def _serialize_kept_comments(cards: list, post_render: bool) -> list[dict[str, Any]]:
+    """Giữ wrapper tương thích ngược để serialize riêng danh sách bình luận."""
+    return _serialize_cards_for_manifest(cards, {"comment"}, post_render=post_render)
 
 
 def build_render_config_from_payload(
@@ -423,7 +514,15 @@ def build_render_config_from_payload(
     if bg_fit not in {"cover_9_16", "fit_16_9"}:
         bg_fit = "cover_9_16"
 
-    post_img_sfx = "none" if not sfx_enabled else str(cfg.get("post_image_sfx") or "auto_boom").strip()
+    global_sfx_val = cfg.get("transition_sfx") or cfg.get("sfx") or cfg.get("sfx_mode")
+    if not sfx_enabled:
+        post_img_sfx = "none"
+    elif cfg.get("post_image_sfx") not in (None, ""):
+        post_img_sfx = str(cfg["post_image_sfx"]).strip()
+    elif global_sfx_val:
+        post_img_sfx = str(global_sfx_val).strip()
+    else:
+        post_img_sfx = "auto_boom"
 
     return RenderConfig(
         bg_category=str(cfg.get("bg_category") or getattr(fallback_args, "bg_category", "random") or "random"),
@@ -475,10 +574,12 @@ def _curate_comments_for_cli(
     auto_moderate: str,
     comment_usernames: str = "",
     include_usernames: str = "",
+    fallback_to_auto: bool = False,
 ) -> tuple[list, list[dict[str, str]], list[str], str]:
     """
-    Chọn bình luận cho CLI theo 3 chế độ:
-    - strict_order (comment_usernames): chỉ lấy đúng các comment của username chỉ định theo đúng thứ tự.
+    Chọn bình luận cho CLI theo 3 chế độ (tham số truyền vào luôn là chân lý):
+    - strict_order (comment_usernames): chỉ lấy đúng các comment của username chỉ định theo đúng thứ tự;
+      nếu không khớp được comment nào trên bài có comment và fallback_to_auto=False -> báo lỗi rõ ràng.
     - pin_and_fill (include_usernames): ghim các comment chỉ định lên đầu, phần còn lại AI/thủ công bù đủ max_comments.
     - auto: lọc tự động bình luận hay nhất hoặc cắt theo max_comments.
     """
@@ -493,6 +594,14 @@ def _curate_comments_for_cli(
         )
         if kept_comments:
             return kept_comments, rejected_info, missing_usernames, "strict_order"
+        if not comment_cards:
+            return [], rejected_info, missing_usernames, "strict_order"
+        if not fallback_to_auto:
+            avail = ", ".join(f"@{c.username}" for c in comment_cards[:20])
+            raise ValueError(
+                f"Không tìm thấy comment nào khớp comment_usernames={missing_usernames}. "
+                f"Các comment cấp 1 cào được: [{avail}]"
+            )
 
     if include_targets:
         included_comments, missing_usernames = select_comments_by_usernames(
@@ -675,10 +784,18 @@ async def _run_produce(args: argparse.Namespace) -> int:
         auto_moderate=args.auto_moderate,
         comment_usernames=comment_usernames_raw,
         include_usernames=include_usernames_raw,
+        fallback_to_auto=_str2bool(payload_cfg.get("fallback_to_auto_comments", False)),
     )
 
+    explicit_voice = str(payload_cfg.get("voice") or payload_cfg.get("voice_id") or "").strip()
+    explicit_mode = str(payload_cfg.get("voice_mode") or "").strip()
+    raw_voice_choice = (
+        explicit_voice
+        if (explicit_voice and normalize_voice_token(explicit_voice) not in {None, "mix_rule"})
+        else (explicit_mode or explicit_voice or args.voice_mode)
+    )
     resolved_mode, allowed_voices, resolved_op_voice = resolve_voice_selection(
-        payload_cfg.get("voice_mode") or payload_cfg.get("voice") or payload_cfg.get("voice_id") or args.voice_mode,
+        raw_voice_choice,
         payload_cfg.get("voices") if payload_cfg.get("voices") is not None else (payload_cfg.get("allowed_voices") or args.voices),
         payload_cfg.get("op_voice") or args.op_voice,
     )
@@ -704,24 +821,41 @@ async def _run_produce(args: argparse.Namespace) -> int:
         resolved_sps=resolved_sps,
         fallback_args=args,
     )
+    use_gemini_emotion = _opt_bool(
+        payload_cfg.get("use_gemini_emotion") if payload_cfg.get("use_gemini_emotion") is not None else payload_cfg.get("ai_analyze"),
+        True,
+    )
+    rewrite_tts_with_ai = _opt_bool(payload_cfg.get("rewrite_tts_with_ai"), True)
+
     op_gender, analyzed_cards, _, gemini_note = analyze_thread_emotions(
         active_cards,
+        api_key=None if use_gemini_emotion else "",
         confidence_threshold=render_cfg.sfx_confidence_threshold,
         exclude_sfx=exclude_sfx_set,
         exclude_memes=exclude_memes_set,
     )
-    voiced_cards = assign_voices_with_rules(
+    for c in analyzed_cards:
+        c.gemini_emotion_guess = c.meme.emotion if c.meme else None
+        if not rewrite_tts_with_ai:
+            c.clean_tts_text = fallback_clean_vietnamese_tts(c.raw_text)
+
+    op_gender_override = str(payload_cfg.get("op_gender") or "").strip().lower()
+    if op_gender_override in {"male", "female", "neutral"}:
+        op_gender = op_gender_override
+
+    overridden_cards, pinned_card_voices = apply_card_overrides(
         analyzed_cards,
+        payload_cfg,
+        exclude_sfx=exclude_sfx_set,
+        exclude_memes=exclude_memes_set,
+    )
+    voiced_cards = assign_voices_with_rules(
+        overridden_cards,
         op_gender_guess=op_gender,
         voice_mode=resolved_mode,
         allowed_voices=allowed_voices,
         op_voice=resolved_op_voice,
-    )
-    voiced_cards = apply_card_overrides(
-        voiced_cards,
-        payload_cfg,
-        exclude_sfx=exclude_sfx_set,
-        exclude_memes=exclude_memes_set,
+        pinned_card_voices=pinned_card_voices,
     )
 
     project = StoryboardProject(
@@ -739,6 +873,7 @@ async def _run_produce(args: argparse.Namespace) -> int:
     manifest: dict = {
         "job_id": job_id,
         "action": args.action,
+        "source_of_truth": "payload_overrides > gemini_preliminary",
         "source_url": source_url,
         "op_username": op_username,
         "analysis_note": gemini_note,
@@ -753,7 +888,7 @@ async def _run_produce(args: argparse.Namespace) -> int:
             ],
         },
         "applied_config": render_cfg.model_dump(),
-        "comment_overrides": _get_comment_overrides_dict(payload_cfg),
+        "comment_overrides": _normalize_comment_overrides(payload_cfg),
         "exclude_sfx": sorted(exclude_sfx_set),
         "exclude_memes": sorted(exclude_memes_set),
         "include_usernames": [u for u, _ in include_targets],
@@ -768,7 +903,8 @@ async def _run_produce(args: argparse.Namespace) -> int:
             for c in raw_comment_cards
         ],
         "caption": caption_viral,
-        "kept_comments": _serialize_kept_comments(voiced_cards, post_render=False),
+        "op_cards": _serialize_cards_for_manifest(voiced_cards, {"main_post", "author_chain"}, post_render=False),
+        "kept_comments": _serialize_cards_for_manifest(voiced_cards, {"comment"}, post_render=False),
         "rejected_comments": rejected_info,
         "release_url": args.release_url or "",
     }
@@ -791,7 +927,8 @@ async def _run_produce(args: argparse.Namespace) -> int:
     final_mp4 = out_dir / "su_studio_output.mp4"
     shutil.copy2(str(out_mp4), str(final_mp4))
 
-    manifest["kept_comments"] = _serialize_kept_comments(project.cards, post_render=True)
+    manifest["op_cards"] = _serialize_cards_for_manifest(project.cards, {"main_post", "author_chain"}, post_render=True)
+    manifest["kept_comments"] = _serialize_cards_for_manifest(project.cards, {"comment"}, post_render=True)
     manifest["video_file"] = str(final_mp4)
     manifest["duration"] = duration_sec
     manifest["size_mb"] = size_mb
