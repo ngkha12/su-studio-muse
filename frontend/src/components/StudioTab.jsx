@@ -787,6 +787,7 @@ export default function StudioTab({ voices, inventory, outputs, onRefreshOutputs
                   className="w-full px-2.5 py-1.5 rounded-xl bg-[#09090B] border border-white/[0.1] text-xs text-zinc-200"
                 >
                   <option value="auto_boom">Mặc định: Vine Boom</option>
+                  <option value="boom_slap_bonk">Shuffle: Boom / Slap / Bonk</option>
                   <option value="random_mix">Mix Ngẫu Nhiên (Quack/Boom/Pop...)</option>
                   {(inventory?.sfx_transitions || [
                     { stem: 'vine_boom' },
@@ -1027,6 +1028,7 @@ export default function StudioTab({ voices, inventory, outputs, onRefreshOutputs
                               <option value="auto_boom">
                                 SFX: Tự động ({card.meme?.selected_sfx_name?.includes('boom') || !card.meme?.selected_sfx_name ? 'Vine Boom' : card.meme.selected_sfx_name})
                               </option>
+                              <option value="boom_slap_bonk">SFX: Boom / Slap / Bonk Shuffle</option>
                               <option value="random_mix">SFX: Mix Ngẫu Nhiên</option>
                               {(inventory?.sfx_transitions || [
                                 { stem: 'vine_boom' },

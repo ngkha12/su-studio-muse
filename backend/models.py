@@ -49,6 +49,10 @@ class MemeChoice(BaseModel):
     fallback_sfx_path: Optional[str] = None  # SFX meme đi kèm nếu meme là ảnh tĩnh hoặc video không tiếng
     selected_sfx_path: Optional[str] = None  # SFX chính thức sau câu (Vine Boom hoặc biểu cảm tin cậy cao)
     selected_sfx_name: Optional[str] = None
+    rendered: bool = False
+    skip_reason: Optional[str] = None
+    start_sec: Optional[float] = None
+    end_sec: Optional[float] = None
 
 
 class AttachedImage(BaseModel):
@@ -86,6 +90,9 @@ class StoryCard(BaseModel):
     audio_url: Optional[str] = None
     audio_duration: float = 0.0
     transition_sfx: str = "auto_boom"
+    start_sec: Optional[float] = None
+    end_sec: Optional[float] = None
+    rendered_sfx_name: Optional[str] = None
     meme: MemeChoice = Field(default_factory=MemeChoice)
 
 

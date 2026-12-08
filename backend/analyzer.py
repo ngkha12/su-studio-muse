@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import random
 import re
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from google import genai
 from google.genai import types
@@ -119,6 +119,43 @@ def _heuristic_emotion(text: str) -> tuple[EmotionType, float, str]:
     return "confused", 0.52, "Đang load thông tin hơi lú"
 
 
+def normalize_ban_tokens(raw: Any) -> set[str]:
+    """Chuẩn hóa danh sách tên file/stem SFX hoặc meme bị cấm thành tập chữ thường."""
+    if raw is None:
+        return set()
+    items: list[str] = []
+    if isinstance(raw, (list, tuple, set)):
+        items = [str(x) for x in raw]
+    else:
+        s = str(raw).strip()
+        if s:
+            items = re.split(r"[,;|\n\r]+", s)
+
+    tokens: set[str] = set()
+    for item in items:
+        t = item.strip().lower()
+        if not t:
+            continue
+        stem = Path(t).stem.lower()
+        tokens.add(t)
+        tokens.add(stem)
+        if "__" in stem:
+            tokens.add(stem.split("__", 1)[1])
+    return {t for t in tokens if t}
+
+
+def is_asset_excluded(path: Path, banned: Optional[set[str]]) -> bool:
+    """Kiểm tra file asset có khớp danh sách loại trừ (exclude_sfx / exclude_memes) hay không."""
+    if not banned:
+        return False
+    name = path.name.lower()
+    stem = path.stem.lower()
+    short_stem = stem.split("__", 1)[1] if "__" in stem else stem
+    if name in banned or stem in banned or short_stem in banned:
+        return True
+    return any(len(tok) >= 4 and tok in stem for tok in banned)
+
+
 def _list_meme_files_in_emotion(emotion: str) -> list[Path]:
     """Liệt kê tất cả file meme hợp lệ trong thư mục biểu cảm."""
     emo_dir = MEMES_DIR / emotion
@@ -146,13 +183,17 @@ def _pick_meme_sfx_for_emotion(
     rng: random.SystemRandom,
     used_sfx: set[str],
     allow_fallback_to_any: bool = True,
+    exclude_sfx: Optional[set[str]] = None,
 ) -> Optional[Path]:
     """Tìm và shuffle=True 1 SFX thuộc biểu cảm trong assets/sfx/memes/, hạn chế trùng lặp."""
     if not SFX_MEMES_DIR.exists():
         return None
     all_sfx = [
         p for p in sorted(SFX_MEMES_DIR.iterdir())
-        if p.is_file() and p.suffix.lower() in AUDIO_EXTS and "vine_boom" not in p.name
+        if p.is_file()
+        and p.suffix.lower() in AUDIO_EXTS
+        and "vine_boom" not in p.name
+        and not is_asset_excluded(p, exclude_sfx)
     ]
     if not all_sfx:
         return None
@@ -193,6 +234,7 @@ def pick_sfx_for_card(
     confidence_threshold: float = 0.80,
     used_sfx: Optional[set[str]] = None,
     rng: Optional[random.SystemRandom] = None,
+    exclude_sfx: Optional[set[str]] = None,
 ) -> Optional[Path]:
     """
     Quy tắc chọn SFX sau mỗi câu/thẻ:
@@ -202,9 +244,13 @@ def pick_sfx_for_card(
     rng = rng or random.SystemRandom()
     used_sfx = used_sfx if used_sfx is not None else set()
     boom_sfx = resolve_default_boom_sfx()
+    if boom_sfx and is_asset_excluded(boom_sfx, exclude_sfx):
+        boom_sfx = None
 
     if confidence >= confidence_threshold:
-        picked = _pick_meme_sfx_for_emotion(emotion, rng, used_sfx, allow_fallback_to_any=False)
+        picked = _pick_meme_sfx_for_emotion(
+            emotion, rng, used_sfx, allow_fallback_to_any=False, exclude_sfx=exclude_sfx
+        )
         if picked is not None:
             return picked
 
@@ -214,6 +260,8 @@ def pick_sfx_for_card(
 def pick_memes_for_cards(
     cards: list[StoryCard],
     confidence_threshold: float = 0.80,
+    exclude_sfx: Optional[set[str]] = None,
+    exclude_memes: Optional[set[str]] = None,
 ) -> list[StoryCard]:
     """
     Map biểu cảm từng thẻ -> shuffle=True ngẫu nhiên meme & SFX trong thư viện:
@@ -239,6 +287,7 @@ def pick_memes_for_cards(
             confidence_threshold=confidence_threshold,
             used_sfx=used_sfx,
             rng=rng,
+            exclude_sfx=exclude_sfx,
         )
         if sfx_path is not None:
             card.meme.selected_sfx_path = to_rel_path(sfx_path)
@@ -257,7 +306,10 @@ def pick_memes_for_cards(
 
         chosen_path: Optional[Path] = None
         for emo in search_order:
-            candidates = _list_meme_files_in_emotion(emo)
+            candidates = [
+                p for p in _list_meme_files_in_emotion(emo)
+                if not is_asset_excluded(p, exclude_memes)
+            ]
             if not candidates:
                 continue
             rng.shuffle(candidates)
@@ -290,7 +342,11 @@ def pick_memes_for_cards(
                 info = probe_media_info(chosen_path)
                 needs_sfx = not info.get("has_audio", False)
 
-            fb_sfx = _pick_meme_sfx_for_emotion(emotion, rng, used_sfx) if needs_sfx else None
+            fb_sfx = (
+                _pick_meme_sfx_for_emotion(emotion, rng, used_sfx, exclude_sfx=exclude_sfx)
+                if needs_sfx
+                else None
+            )
             card.meme.meme_path = rel
             card.meme.meme_url = to_media_url(chosen_path)
             card.meme.meme_kind = kind
@@ -384,6 +440,8 @@ def analyze_thread_emotions(
     api_key: Optional[str] = None,
     model_name: Optional[str] = None,
     confidence_threshold: float = 0.80,
+    exclude_sfx: Optional[set[str]] = None,
+    exclude_memes: Optional[set[str]] = None,
 ) -> tuple[str, list[StoryCard], bool, str]:
     """
     Gửi TỪNG CÂU một tới Gemini Free API + danh sách 10 biểu cảm để lấy emotion & confidence,
@@ -413,7 +471,12 @@ def analyze_thread_emotions(
                 intensity=3,
                 reason_vi=reason,
             )
-        pick_memes_for_cards(cards, confidence_threshold=confidence_threshold)
+        pick_memes_for_cards(
+            cards,
+            confidence_threshold=confidence_threshold,
+            exclude_sfx=exclude_sfx,
+            exclude_memes=exclude_memes,
+        )
         return "neutral", cards, False, "Thiếu GEMINI_API_KEY, đã dùng bộ phân loại dự phòng (mặc định Vine Boom)."
 
     client = genai.Client(api_key=key)
@@ -463,7 +526,12 @@ def analyze_thread_emotions(
                 reason_vi=f"{reason} (fallback)",
             )
 
-    pick_memes_for_cards(cards, confidence_threshold=confidence_threshold)
+    pick_memes_for_cards(
+        cards,
+        confidence_threshold=confidence_threshold,
+        exclude_sfx=exclude_sfx,
+        exclude_memes=exclude_memes,
+    )
 
     if gemini_ok_count > 0:
         model_str = ", ".join(sorted(used_models))

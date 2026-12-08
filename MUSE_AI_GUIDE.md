@@ -57,13 +57,15 @@ BẢNG TRA CỨU CÁC THAM SỐ BÊN TRONG `payload` (tất cả đều tùy ch�
 
 3. SFX & MEME:
 - sfx_enabled: true/false (false = tắt sạch mọi SFX).
-- transition_sfx: "auto_boom", "random_mix", "random_meme_sfx", "none", hoặc tên cụ thể:
+- transition_sfx: "auto_boom", "boom_slap_bonk" (shuffle luân phiên 3 tiếng vine_boom / slap / bonk không lặp liền kề), "random_mix", "random_meme_sfx", "none", danh sách tự chọn cách phẩy (vd "vine_boom,slap,quack"), hoặc tên cụ thể:
   + Transitions: vine_boom, quack, bonk, slap, pop, whoosh, ding, boing, shutter, boom_short
   + Meme SFX: bruh, emotional_damage, among_us, huh_cat, sad_violin, fart_reverb, windows_xp_error, anime_wow, lets_go, robert_weide, to_be_continued, spongebob_fail, dun_dun_dun, omg_wow, what_the_hell, wheeze_laugh, laugh_meme, cricket, crow_caw, happy_cat, yippee
+- exclude_sfx / exclude_memes: danh sách hoặc chuỗi cách phẩy các SFX/meme cần loại trừ hoàn toàn (vd "exclude_sfx": ["crow_caw"], "exclude_memes": ["kermit_tea_meme"]).
 - op_sfx / post_image_sfx: chọn SFX riêng sau bài OP / ảnh đính kèm.
 - sfx_volume (0.0..1.0, mặc định 0.60), sfx_confidence_threshold (0.50..0.98, mặc định 0.80).
 - memes_enabled / op_meme_enabled (true/false), meme_duration_limit (0.6..5.0s), meme_volume (0.0..1.0).
 - Tên meme tiêu biểu (truyền vào trường "meme" của op_override/comment): the_rock_eyebrow, pedro_pascal_crying, sad_hamster_violin, huh_cat, emotional_damage, shocked_black_guy, gordon_ramsay_angry, gigachad_approve, cat_pointing_laugh, el_risitas_laugh...
+- Hậu kiểm manifest_<RUN_ID>.json: sau khi render xong, mỗi comment có thêm meme_rendered (true/false), meme_skip_reason (nếu bị bỏ qua), card_time_range, meme_time_range, và sfx thực tế đã trộn vào video.
 
 4. NHẠC NỀN (BGM), VIDEO NỀN & BỐ CỤC:
 - bgm_enabled: true/false.
@@ -72,6 +74,11 @@ BẢNG TRA CỨU CÁC THAM SỐ BÊN TRONG `payload` (tất cả đều tùy ch�
 - bg_category: random | subway | minecraft | slime | carpet (hoặc bg_file cụ thể).
 - bg_fit_mode: cover_9_16 | fit_16_9, bg_dim (0.0..0.85), bg_zoom (1.0..1.6), bg_speed (1.0..2.0), card_y_offset (140..750).
 - show_post_images (true/false), post_image_duration (0.8..4.0s), custom_caption (nếu muốn tự viết caption TikTok).
+
+ĐĂNG NHẬP THREADS (KHI CẦN CÀO BÀI NHIỀU COMMENT HOẶC CHỐNG LOGIN WALL):
+1. Chạy local ./start.sh -> mở tab "Cài Đặt & Kết Nối" -> bấm "Mở Trình Duyệt Đăng Nhập Threads" rồi đăng nhập xong (cookie tự lưu vào storage/auth/threads_state.json).
+2. Đẩy cookie đó lên GitHub Actions Secret chỉ với 1 lệnh Terminal:
+   gh secret set THREADS_STATE_JSON < storage/auth/threads_state.json -R ngkha12/su-studio-muse
 
 KHI TÔI GỬI LINK BÀI THREADS HOẶC YÊU CẦU LÀM VIDEO:
 1. Gọi POST https://api.github.com/repos/ngkha12/su-studio-muse/dispatches

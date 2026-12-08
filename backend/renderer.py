@@ -15,7 +15,12 @@ import wave
 
 from PIL import Image
 
-from .analyzer import pick_sfx_for_card, resolve_default_boom_sfx
+from .analyzer import (
+    is_asset_excluded,
+    normalize_ban_tokens,
+    pick_sfx_for_card,
+    resolve_default_boom_sfx,
+)
 from .asset_manager import probe_media_info, to_media_url
 from .config import (
     AUDIO_EXTS,
@@ -132,48 +137,105 @@ def _mix_wav_into_buffer(
         master[start_idx + i] = mixed
 
 
-def _resolve_manual_sfx(sfx_name: str, prev_sfx: Optional[Path] = None) -> Optional[Path]:
-    """Tìm file SFX chuyển cảnh hoặc meme SFX theo tên (hỗ trợ tắt SFX bằng 'none'/'off'/'mute')."""
+def _match_single_sfx(
+    query: str,
+    trans_sfx: list[Path],
+    meme_sfx: list[Path],
+) -> Optional[Path]:
+    """Khớp 1 tên SFX theo stem/tên file/chuỗi con trong danh sách đã lọc."""
+    all_sfx = trans_sfx + meme_sfx
+    q = (query or "").strip().lower()
+    if not q:
+        return None
+    norm_q = q.removesuffix(".mp3").removesuffix(".wav").removesuffix(".m4a")
+    for p in all_sfx:
+        stem = p.stem.lower()
+        short_stem = stem.split("__", 1)[1] if "__" in stem else stem
+        if q == p.name.lower() or norm_q in {stem, short_stem}:
+            return p
+    for p in all_sfx:
+        if norm_q and norm_q in p.stem.lower():
+            return p
+    return None
+
+
+def _resolve_manual_sfx(
+    sfx_name: str,
+    prev_sfx: Optional[Path] = None,
+    exclude_sfx: Optional[set[str]] = None,
+) -> Optional[Path]:
+    """
+    Tìm file SFX chuyển cảnh hoặc meme SFX theo tên/chế độ:
+    - 'none'/'off'/'mute': tắt hẳn SFX.
+    - 'boom_slap_bonk' (alias 'bsb', 'boom_slap_bonk_shuffle'): shuffle 3 tiếng vine_boom/slap/bonk không lặp liền kề.
+    - Danh sách cách dấu phẩy (vd 'vine_boom,slap,quack'): shuffle trong danh sách đó.
+    - 'random_mix' / 'random_meme_sfx' / 'random_all': shuffle kho tương ứng (tránh exclude_sfx & prev_sfx).
+    """
     query = (sfx_name or "").strip().lower()
     if query in {"none", "off", "mute", "no_sfx", "false", "0"}:
         return None
 
     trans_sfx = (
-        [p for p in sorted(SFX_TRANSITIONS_DIR.iterdir()) if p.is_file() and p.suffix.lower() in AUDIO_EXTS]
+        [
+            p for p in sorted(SFX_TRANSITIONS_DIR.iterdir())
+            if p.is_file() and p.suffix.lower() in AUDIO_EXTS and not is_asset_excluded(p, exclude_sfx)
+        ]
         if SFX_TRANSITIONS_DIR.exists()
         else []
     )
     meme_sfx = (
-        [p for p in sorted(SFX_MEMES_DIR.iterdir()) if p.is_file() and p.suffix.lower() in AUDIO_EXTS]
+        [
+            p for p in sorted(SFX_MEMES_DIR.iterdir())
+            if p.is_file() and p.suffix.lower() in AUDIO_EXTS and not is_asset_excluded(p, exclude_sfx)
+        ]
         if SFX_MEMES_DIR.exists()
         else []
     )
     all_sfx = trans_sfx + meme_sfx
     if not all_sfx:
-        return resolve_default_boom_sfx()
+        boom = resolve_default_boom_sfx()
+        return None if (boom and is_asset_excluded(boom, exclude_sfx)) else boom
+
+    sys_rng = random.SystemRandom()
+
+    if query in {"boom_slap_bonk", "boom_slap_bonk_shuffle", "boom_slap_bonk_mix", "boom slap bonk", "bsb"}:
+        trio = []
+        for stem_target in ("vine_boom", "slap", "bonk"):
+            m = _match_single_sfx(stem_target, trans_sfx, meme_sfx)
+            if m and m not in trio:
+                trio.append(m)
+        src_pool = trio or trans_sfx or all_sfx
+        pool = [p for p in src_pool if prev_sfx is None or p.resolve() != prev_sfx.resolve()]
+        return sys_rng.choice(pool or src_pool)
+
+    if "," in query:
+        custom_pool = []
+        for part in query.split(","):
+            m = _match_single_sfx(part, trans_sfx, meme_sfx)
+            if m and m not in custom_pool:
+                custom_pool.append(m)
+        if custom_pool:
+            pool = [p for p in custom_pool if prev_sfx is None or p.resolve() != prev_sfx.resolve()]
+            return sys_rng.choice(pool or custom_pool)
 
     if query == "random_mix":
         src_pool = trans_sfx or all_sfx
         pool = [p for p in src_pool if prev_sfx is None or p.resolve() != prev_sfx.resolve()]
-        return random.choice(pool or src_pool)
+        return sys_rng.choice(pool or src_pool)
 
     if query in {"random_meme_sfx", "random_all"}:
         src_pool = meme_sfx if (query == "random_meme_sfx" and meme_sfx) else all_sfx
         pool = [p for p in src_pool if prev_sfx is None or p.resolve() != prev_sfx.resolve()]
-        return random.choice(pool or src_pool)
+        return sys_rng.choice(pool or src_pool)
 
-    norm_q = query.removesuffix(".mp3").removesuffix(".wav").removesuffix(".m4a")
-    for p in all_sfx:
-        stem = p.stem.lower()
-        short_stem = stem.split("__", 1)[1] if "__" in stem else stem
-        if query == p.name.lower() or norm_q in {stem, short_stem}:
-            return p
+    matched = _match_single_sfx(query, trans_sfx, meme_sfx)
+    if matched:
+        return matched
 
-    for p in all_sfx:
-        if norm_q and norm_q in p.stem.lower():
-            return p
-
-    return resolve_default_boom_sfx() or random.choice(trans_sfx or all_sfx)
+    boom = resolve_default_boom_sfx()
+    if boom and not is_asset_excluded(boom, exclude_sfx):
+        return boom
+    return sys_rng.choice(trans_sfx or all_sfx)
 
 
 def _pick_background_video(cfg: RenderConfig) -> Path:
@@ -253,7 +315,7 @@ def _pick_bgm_track(cfg: RenderConfig) -> Optional[Path]:
 
 
 def _detect_greenscreen_hex(video_path: Path, probe_png: Path) -> Optional[str]:
-    """Tự nhận diện clip meme phông xanh lá ở >= 3 góc để tách nền trong suốt bằng colorkey."""
+    """Tự nhận diện clip meme phông xanh lá đồng nhất ở >= 4/6 điểm biên để tách nền an toàn."""
     try:
         cmd = [
             FFMPEG_BIN,
@@ -281,17 +343,22 @@ def _detect_greenscreen_hex(video_path: Path, probe_png: Path) -> Optional[str]:
                 (w - 9, 8),
                 (8, h // 2),
                 (w - 9, h // 2),
+                (8, h - 9),
+                (w - 9, h - 9),
             ]
             green_samples: list[tuple[int, int, int]] = []
             for x, y in sample_pts:
                 r, g, b = rgb.getpixel((x, y))
-                if g >= 165 and r < 95 and b < 95 and g > r * 1.6 and g > b * 1.6:
+                if g >= 175 and r < 85 and b < 85 and g > r * 1.75 and g > b * 1.75:
                     green_samples.append((r, g, b))
-            if len(green_samples) >= 3:
-                avg_r = sum(c[0] for c in green_samples) // len(green_samples)
-                avg_g = sum(c[1] for c in green_samples) // len(green_samples)
-                avg_b = sum(c[2] for c in green_samples) // len(green_samples)
-                return f"0x{avg_r:02X}{avg_g:02X}{avg_b:02X}"
+            if len(green_samples) >= 4:
+                rs = [c[0] for c in green_samples]
+                gs = [c[1] for c in green_samples]
+                if max(gs) - min(gs) <= 38 and max(rs) - min(rs) <= 38:
+                    avg_r = sum(rs) // len(green_samples)
+                    avg_g = sum(gs) // len(green_samples)
+                    avg_b = sum(c[2] for c in green_samples) // len(green_samples)
+                    return f"0x{avg_r:02X}{avg_g:02X}{avg_b:02X}"
     except Exception:
         return None
     finally:
@@ -360,9 +427,11 @@ def _build_background_layer_filter(cfg: RenderConfig, bg_w: int, bg_h: int) -> l
 async def render_storyboard_video(
     project: StoryboardProject,
     progress_cb=None,
+    exclude_sfx: Optional[set[str]] = None,
 ) -> Path:
     """Render toàn bộ storyboard thành video MP4 dọc 1080x1920 chuẩn thứ tự lớp & âm thanh."""
     cfg = project.render_config
+    banned_sfx = normalize_ban_tokens(exclude_sfx) if (exclude_sfx and not isinstance(exclude_sfx, set)) else (exclude_sfx or set())
     job_dir = JOBS_DIR / project.job_id
     render_tmp = job_dir / "render_tmp"
     render_tmp.mkdir(parents=True, exist_ok=True)
@@ -445,6 +514,8 @@ async def render_storyboard_video(
             tts_dur = max(1.6, min(6.0, word_count * 0.18))
 
         card_end = cursor_t + 0.06 + tts_dur + 0.22
+        card.start_sec = round(cursor_t, 2)
+        card.end_sec = round(card_end, 2)
 
         # Lớp Bài viết / Bình luận đặt LÊN TRÊN lớp phủ tối tại vị trí thoáng (không che vùng 16:9 dưới)
         card_img = Path(card.image_path)
@@ -468,23 +539,34 @@ async def render_storyboard_video(
         if sfx_mode == "auto_boom":
             emo = card.meme.emotion if card.meme else "confused"
             conf = float(card.meme.confidence if card.meme else 0.0)
-            chosen_sfx = (
+            sel_cand = (
                 BASE_DIR / card.meme.selected_sfx_path
-                if (card.meme and card.meme.selected_sfx_path and (BASE_DIR / card.meme.selected_sfx_path).exists())
-                else pick_sfx_for_card(
+                if (card.meme and card.meme.selected_sfx_path)
+                else None
+            )
+            if sel_cand and sel_cand.exists() and not is_asset_excluded(sel_cand, banned_sfx):
+                chosen_sfx = sel_cand
+            else:
+                chosen_sfx = pick_sfx_for_card(
                     emotion=emo,
                     confidence=conf,
                     confidence_threshold=cfg.sfx_confidence_threshold,
                     used_sfx=used_sfx_rels,
                     rng=rng,
+                    exclude_sfx=banned_sfx,
                 )
-            )
         else:
-            chosen_sfx = _resolve_manual_sfx(sfx_mode, prev_sfx=prev_sfx_file)
+            chosen_sfx = _resolve_manual_sfx(
+                sfx_mode, prev_sfx=prev_sfx_file, exclude_sfx=banned_sfx
+            )
 
         if chosen_sfx:
             prev_sfx_file = chosen_sfx
         std_sfx = get_standard_sfx(chosen_sfx)
+        actual_sfx_name = chosen_sfx.name if (chosen_sfx and std_sfx and cfg.sfx_volume > 0) else None
+        card.rendered_sfx_name = actual_sfx_name
+        if card.meme:
+            card.meme.selected_sfx_name = actual_sfx_name
         sfx_dur = get_wav_duration(std_sfx) if std_sfx else 0.0
         sfx_start = max(0.0, card_end - 0.08)
 
@@ -507,8 +589,12 @@ async def render_storyboard_video(
                 att_mode = cfg.post_image_sfx or "auto_boom"
                 if att_mode == "auto_boom":
                     att_sfx_file = resolve_default_boom_sfx()
+                    if att_sfx_file and is_asset_excluded(att_sfx_file, banned_sfx):
+                        att_sfx_file = None
                 else:
-                    att_sfx_file = _resolve_manual_sfx(att_mode, prev_sfx=prev_sfx_file)
+                    att_sfx_file = _resolve_manual_sfx(
+                        att_mode, prev_sfx=prev_sfx_file, exclude_sfx=banned_sfx
+                    )
                 if att_sfx_file:
                     prev_sfx_file = att_sfx_file
                 att_sfx = get_standard_sfx(att_sfx_file)
@@ -531,6 +617,12 @@ async def render_storyboard_video(
             timeline_audio_events.append((std_sfx, sfx_start, cfg.sfx_volume, play_sfx_dur))
 
         # Chèn Meme Overlay ngắn gọn (mặc định <= 1.4s) ngay sau thẻ / ảnh đính kèm
+        if card.meme:
+            card.meme.rendered = False
+            card.meme.skip_reason = None
+            card.meme.start_sec = None
+            card.meme.end_sec = None
+
         if card.meme and card.meme.enabled:
             is_boom = chosen_sfx is not None and "boom" in chosen_sfx.name.lower()
             m_start = cursor_t + (0.04 if is_boom else 0.18)
@@ -541,7 +633,13 @@ async def render_storyboard_video(
                 if cand.exists():
                     meme_file = cand
 
-            if meme_file and meme_file.suffix.lower() in VIDEO_EXTS:
+            if not meme_file and not card.meme.fallback_sfx_path:
+                card.meme.skip_reason = "missing_meme_file"
+                print(
+                    f"[WARN] Bỏ qua meme thẻ @{card.username}: thiếu file {card.meme.meme_path}",
+                    flush=True,
+                )
+            elif meme_file and meme_file.suffix.lower() in VIDEO_EXTS:
                 info = probe_media_info(meme_file)
                 raw_dur = info.get("duration", 1.4) or 1.4
                 m_dur = max(0.75, min(cfg.meme_duration_limit, raw_dur))
@@ -558,18 +656,35 @@ async def render_storyboard_video(
                             greenscreen_hex=gs_hex,
                         )
                     )
-                if info.get("has_audio"):
-                    meme_wav = render_tmp / f"meme_a_{idx:02d}.wav"
-                    if _extract_standard_wav(meme_file, meme_wav, max_dur=m_dur, fade_out_sec=0.14):
-                        timeline_audio_events.append((meme_wav, m_start, cfg.meme_volume, m_dur))
-                elif card.meme.fallback_sfx_path:
-                    fb_sfx = get_standard_sfx(BASE_DIR / card.meme.fallback_sfx_path)
-                    if fb_sfx:
-                        timeline_audio_events.append((fb_sfx, m_start, cfg.meme_volume, m_dur))
+                    card.meme.rendered = True
+                    card.meme.start_sec = round(m_start, 2)
+                    card.meme.end_sec = round(m_start + m_dur, 2)
+                    if info.get("has_audio"):
+                        meme_wav = render_tmp / f"meme_a_{idx:02d}.wav"
+                        if _extract_standard_wav(meme_file, meme_wav, max_dur=m_dur, fade_out_sec=0.14):
+                            timeline_audio_events.append((meme_wav, m_start, cfg.meme_volume, m_dur))
+                    elif card.meme.fallback_sfx_path:
+                        fb_path = BASE_DIR / card.meme.fallback_sfx_path
+                        if not is_asset_excluded(fb_path, banned_sfx):
+                            fb_sfx = get_standard_sfx(fb_path)
+                            if fb_sfx:
+                                timeline_audio_events.append((fb_sfx, m_start, cfg.meme_volume, m_dur))
+                else:
+                    card.meme.rendered = False
+                    card.meme.skip_reason = f"prepare_clip_failed:{meme_file.name}"
+                    m_dur = 0.0
+                    print(
+                        f"[WARN] Bỏ qua meme video thẻ @{card.username}: chuẩn hóa thất bại ({meme_file.name})",
+                        flush=True,
+                    )
 
             elif meme_file and meme_file.suffix.lower() in IMAGE_EXTS:
-                sfx_path = BASE_DIR / card.meme.fallback_sfx_path if card.meme.fallback_sfx_path else None
-                std_m_sfx = get_standard_sfx(sfx_path)
+                fb_path = BASE_DIR / card.meme.fallback_sfx_path if card.meme.fallback_sfx_path else None
+                std_m_sfx = (
+                    get_standard_sfx(fb_path)
+                    if (fb_path and not is_asset_excluded(fb_path, banned_sfx))
+                    else None
+                )
                 m_dur = max(0.85, min(cfg.meme_duration_limit, 1.35))
                 if std_m_sfx:
                     timeline_audio_events.append((std_m_sfx, m_start, cfg.meme_volume, m_dur))
@@ -582,22 +697,35 @@ async def render_storyboard_video(
                         y_expr="(H-h)/2-110",
                     )
                 )
+                card.meme.rendered = True
+                card.meme.start_sec = round(m_start, 2)
+                card.meme.end_sec = round(m_start + m_dur, 2)
 
             else:
                 audio_cand = meme_file if (meme_file and meme_file.suffix.lower() in AUDIO_EXTS) else (
                     BASE_DIR / card.meme.fallback_sfx_path if card.meme.fallback_sfx_path else None
                 )
-                std_m_sfx = get_standard_sfx(audio_cand)
+                std_m_sfx = (
+                    get_standard_sfx(audio_cand)
+                    if (audio_cand and not is_asset_excluded(audio_cand, banned_sfx))
+                    else None
+                )
                 if std_m_sfx:
                     m_dur = max(0.80, min(cfg.meme_duration_limit, get_wav_duration(std_m_sfx) + 0.12))
                     timeline_audio_events.append((std_m_sfx, m_start, cfg.meme_volume, m_dur))
+                else:
+                    card.meme.skip_reason = f"unsupported_meme:{meme_file.name}" if meme_file else "missing_meme_file"
 
             if m_dur > 0:
                 cursor_t = m_start + m_dur + 0.10
+            else:
+                cursor_t += 0.10
         else:
+            if card.meme:
+                card.meme.skip_reason = "disabled"
             cursor_t += 0.10
 
-    total_duration = round(cursor_t + 0.35, 2)
+    total_duration = round(cursor_t + 0.65, 2)
 
     if progress_cb:
         progress_cb(48, "Đang trộn giọng 1.2x, Vine Boom SFX & Nhạc nền huyền thoại...")
