@@ -48,10 +48,10 @@ on:
         required: false
         default: "1.0"
         type: string
-      publish_platform:
-        description: "Nền tảng vừa đăng (chỉ dùng cho action=notify_published)"
+      comment_usernames:
+        description: "Chọn username comment cụ thể theo đúng thứ tự (vd: user_b, user_a) - trống = tự động"
         required: false
-        default: "TikTok"
+        default: ""
         type: string
       published_url:
         description: "Link video vừa đăng (chỉ dùng cho action=notify_published)"
@@ -106,6 +106,24 @@ jobs:
               s = str(val).replace("\r", " ").replace("\n", " ").strip()
               return s if s != "" else default
 
+          def as_usernames(val):
+              if val is None:
+                  return ""
+              if isinstance(val, (list, tuple)):
+                  parts = []
+                  for item in val:
+                      if isinstance(item, dict):
+                          u = str(item.get("username") or item.get("user") or item.get("handle") or "").strip()
+                          t = str(item.get("text") or item.get("hint") or item.get("keyword") or "").strip()
+                          if u:
+                              parts.append(f"{u}:{t}" if t else u)
+                      else:
+                          s = str(item).replace("\r", " ").replace("\n", " ").strip()
+                          if s:
+                              parts.append(s)
+                  return ",".join(parts)
+              return str(val).replace("\r", ",").replace("\n", ",").strip()
+
           if event_name == "repository_dispatch":
               payload = event_data.get("client_payload") or {}
               if event_data.get("action") == "muse_notify_published":
@@ -129,6 +147,20 @@ jobs:
               speed_raw = payload.get("voice_speed") if payload.get("voice_speed") not in (None, "") else payload.get("speed")
               voice_speed = as_text(speed_raw, "")
               speech_sps = as_text(payload.get("speech_sps"), "")
+              raw_cu = (
+                  payload.get("comment_usernames")
+                  or payload.get("usernames")
+                  or payload.get("selected_usernames")
+                  or payload.get("comment_users")
+                  or payload.get("specific_comments")
+              )
+              comment_usernames = as_usernames(raw_cu)
+              raw_inc = (
+                  payload.get("include_usernames")
+                  or payload.get("pin_usernames")
+                  or payload.get("pinned_usernames")
+              )
+              include_usernames = as_usernames(raw_inc)
           else:
               inputs = event_data.get("inputs") or {}
               action = as_text(inputs.get("action"), "auto_produce")
@@ -144,6 +176,8 @@ jobs:
               op_voice = ""
               voice_speed = as_text(inputs.get("voice_speed"), "1.0")
               speech_sps = ""
+              comment_usernames = as_usernames(inputs.get("comment_usernames", ""))
+              include_usernames = ""
 
           outputs = {
               "action": action,
@@ -159,6 +193,8 @@ jobs:
               "op_voice": op_voice,
               "voice_speed": voice_speed,
               "speech_sps": speech_sps,
+              "comment_usernames": comment_usernames,
+              "include_usernames": include_usernames,
           }
           with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as fh:
               for k, v in outputs.items():
@@ -221,6 +257,8 @@ jobs:
             --action "${{ steps.params.outputs.action }}" \
             --threads-url "${{ steps.params.outputs.threads_url }}" \
             --max-comments "${{ steps.params.outputs.max_comments }}" \
+            --comment-usernames "${{ steps.params.outputs.comment_usernames }}" \
+            --include-usernames "${{ steps.params.outputs.include_usernames }}" \
             --auto-moderate "${{ steps.params.outputs.auto_moderate }}" \
             --bg-category "${{ steps.params.outputs.bg_category }}" \
             --voice-mode "${{ steps.params.outputs.voice_mode }}" \

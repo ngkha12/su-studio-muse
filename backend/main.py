@@ -78,9 +78,11 @@ from .scraper import (
     comment_identity_key,
     create_demo_thread_cards,
     launch_threads_login_browser,
+    parse_comment_usernames,
     polish_attachment_image,
     render_synthetic_threads_card,
     scrape_threads_post,
+    select_comments_by_usernames,
 )
 from .telegram_notifier import (
     check_telegram_bot,
@@ -191,14 +193,25 @@ def _build_project_from_scraped(
     raw_cards: list,
     voice_mode: str,
     max_comments: int = 6,
+    comment_usernames: Any = None,
 ) -> tuple[StoryboardProject, str]:
     """Chuyển dữ liệu thẻ vừa cào thành StoryboardProject (tách phần chính và kho comment dự phòng)."""
     all_models = [_raw_to_story_card(raw) for raw in raw_cards]
     op_cards = [c for c in all_models if c.role in {"main_post", "author_chain"}]
     comment_cards = [c for c in all_models if c.role == "comment"]
 
-    active_cards = op_cards + comment_cards[:max_comments]
-    reserve_cards = comment_cards[max_comments:]
+    if parse_comment_usernames(comment_usernames):
+        selected_comments, _ = select_comments_by_usernames(comment_cards, comment_usernames)
+        if selected_comments:
+            selected_ids = {c.card_id for c in selected_comments}
+            active_cards = op_cards + selected_comments
+            reserve_cards = [c for c in comment_cards if c.card_id not in selected_ids]
+        else:
+            active_cards = op_cards + comment_cards[:max_comments]
+            reserve_cards = comment_cards[max_comments:]
+    else:
+        active_cards = op_cards + comment_cards[:max_comments]
+        reserve_cards = comment_cards[max_comments:]
 
     op_gender, active_cards, used_gemini, gemini_msg = analyze_thread_emotions(active_cards)
     active_cards = assign_voices_with_rules(active_cards, op_gender_guess=op_gender, voice_mode=voice_mode)
@@ -332,6 +345,7 @@ async def api_scrape(req: ScrapeRequest) -> dict[str, Any]:
             job_dir=job_dir,
             max_comments=req.max_comments,
             reserve_extra=8,
+            target_usernames=req.comment_usernames,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -344,6 +358,7 @@ async def api_scrape(req: ScrapeRequest) -> dict[str, Any]:
         raw_cards,
         req.voice_mode,
         req.max_comments,
+        req.comment_usernames,
     )
     return {"project": project.model_dump(), "analysis_note": gemini_msg}
 

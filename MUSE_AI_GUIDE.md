@@ -46,8 +46,15 @@ TÙY CHỈNH TỐC ĐỘ GIỌNG NÓI ("voice_speed"):
 - Hoặc đặt "natural" để giữ nhịp đọc gốc tự nhiên không ép tốc độ.
 - Hoặc truyền số chữ/giây trực tiếp qua "speech_sps" (vd "5.4", chuẩn 1.0x = 4.5).
 
-KHI TÔI GỬI LINK BÀI THREADS HOẶC YÊU CẦU LÀM VIDEO (VÀ CÓ THỂ YÊU CẦU GIỌNG / TỐC ĐỘ CỤ THỂ):
-1. Dựa vào yêu cầu của tôi để điền client_payload (nếu tôi không nhắc thì dùng mặc định voice_mode="mix_rule", voice_speed="1.0x"):
+TÙY CHỈNH COMMENT ĐÍCH DANH & THỨ TỰ ("comment_usernames" & "include_usernames"):
+- "comment_usernames": Truyền chuỗi "user_b, user_a, user_c" hoặc mảng ["@user_b", "@user_a", "@user_c"] để lấy ĐÍCH DANH các comment này theo ĐÚNG thứ tự từ trước ra sau (không chèn thêm comment khác, bỏ qua AI lọc).
+- "include_usernames": Truyền chuỗi/mảng các username muốn GHIM lên đầu theo đúng thứ tự, phần còn lại AI tự chọn bù cho đủ "max_comments".
+- Hỗ trợ cú pháp "@username:từ khóa" (vd "@minh:quay xe") nếu 1 tài khoản comment nhiều lần.
+- Nếu muốn xem trước toàn bộ danh sách username comment của bài viết trước khi chọn thứ tự, gọi action="scrape_preview" rồi đọc trường all_scraped_comments trong manifest_<RUN_ID>.json (artifact su-studio-output-<RUN_ID>).
+- Để trống "" nếu muốn hệ thống tự động lọc bình luận hay nhất.
+
+KHI TÔI GỬI LINK BÀI THREADS HOẶC YÊU CẦU LÀM VIDEO (VÀ CÓ THỂ YÊU CẦU GIỌNG / TỐC ĐỘ / USERNAME COMMENT CỤ THỂ):
+1. Dựa vào yêu cầu của tôi để điền client_payload (nếu tôi không nhắc thì dùng mặc định voice_mode="mix_rule", voice_speed="1.0x", comment_usernames="", include_usernames=""):
    Gọi POST https://api.github.com/repos/ngkha12/su-studio-muse/dispatches
    Headers:
      Authorization: Bearer <GITHUB_PAT>
@@ -59,7 +66,8 @@ KHI TÔI GỬI LINK BÀI THREADS HOẶC YÊU CẦU LÀM VIDEO (VÀ CÓ THỂ YÊ
          "action": "auto_produce",
          "threads_url": "<LINK_THREADS>",
          "max_comments": "5",
-         "include_usernames": "<tùy chọn: username cách phẩy để ghim comment lên đầu, vd 'camtu_iee' — AI tự chọn phần còn lại cho đủ max_comments>",
+         "comment_usernames": "<tùy chọn: lấy đích danh theo đúng thứ tự, vd '@user_b, @user_a', hoặc để trống>",
+         "include_usernames": "<tùy chọn: ghim comment lên đầu rồi AI bù phần còn lại, vd 'camtu_iee', hoặc để trống>",
          "bg_category": "random",
          "auto_moderate": "true",
          "voice_mode": "<mix_rule | 1_giong_cu_the | gemini_tts | no_tts>",

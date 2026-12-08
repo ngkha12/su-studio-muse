@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import html
+import json
 import re
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 from urllib.parse import urlparse, urlunparse
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
@@ -51,6 +52,135 @@ def normalize_threads_url(url: str) -> tuple[str, Optional[str], Optional[str]]:
 
     alt_match = re.search(r"/post/([^/?#]+)", parsed.path)
     return cleaned, None, alt_match.group(1) if alt_match else None
+
+
+def parse_comment_usernames(raw: Any) -> list[tuple[str, str]]:
+    """
+    Chuẩn hóa danh sách username comment do Muse AI truyền vào, giữ nguyên đúng thứ tự.
+    Hỗ trợ:
+    - Chuỗi phân cách bằng dấu phẩy, chấm phẩy, gạch đứng hoặc xuống dòng (hoặc dấu cách nếu không có ':')
+    - Chuỗi JSON hoặc list gồm string / dict {"username": "@abc", "text": "..."}
+    - Cú pháp "@username:từ khóa" để chọn đúng bình luận khi 1 tài khoản comment nhiều câu
+    - Link Threads dạng https://www.threads.com/@username/...
+    """
+    if raw is None:
+        return []
+
+    raw_items: list[Any] = []
+    if isinstance(raw, (list, tuple)):
+        raw_items = list(raw)
+    else:
+        text = str(raw).strip()
+        if not text:
+            return []
+        if text.startswith("[") and text.endswith("]"):
+            try:
+                loaded = json.loads(text)
+                raw_items = loaded if isinstance(loaded, list) else [text]
+            except Exception:
+                raw_items = re.split(r"[,;|\n\r]+", text)
+        elif any(sep in text for sep in (",", ";", "|", "\n", "\r")):
+            raw_items = re.split(r"[,;|\n\r]+", text)
+        elif ":" in text:
+            raw_items = [text]
+        else:
+            raw_items = re.split(r"\s+", text)
+
+    targets: list[tuple[str, str]] = []
+    url_user_re = re.compile(r"https?://(?:www\.)?threads\.(?:com|net)/@([^/?#:\s]+)", re.IGNORECASE)
+
+    for item in raw_items:
+        if isinstance(item, dict):
+            u_raw = str(item.get("username") or item.get("user") or item.get("handle") or "").strip()
+            h_raw = str(item.get("text") or item.get("hint") or item.get("keyword") or "").strip()
+        else:
+            s = str(item).strip()
+            if not s:
+                continue
+            url_m = url_user_re.search(s)
+            if url_m:
+                u_raw = url_m.group(1)
+                rest = s[url_m.end():]
+                h_raw = rest.split(":", 1)[1].strip() if ":" in rest else ""
+            elif ":" in s:
+                u_raw, h_raw = s.split(":", 1)
+            else:
+                u_raw, h_raw = s, ""
+
+        u_norm = u_raw.strip().lstrip("@").strip(" \t\r\n.,;\"'").lower()
+        h_norm = h_raw.strip().lower()
+        if u_norm:
+            targets.append((u_norm, h_norm))
+
+    return targets
+
+
+def select_comments_by_usernames(
+    comment_cards: list[Any],
+    raw_usernames: Any,
+) -> tuple[list[Any], list[str]]:
+    """
+    Lọc và sắp xếp comment_cards theo ĐÚNG thứ tự username trong raw_usernames.
+    Trả về (danh_sach_the_khop_theo_thu_tu, danh_sach_username_khong_tim_thay).
+    """
+    targets = parse_comment_usernames(raw_usernames)
+    if not targets:
+        return list(comment_cards), []
+
+    def _card_user(card: Any) -> str:
+        val = card.get("username", "") if isinstance(card, dict) else getattr(card, "username", "")
+        return str(val or "").strip().lstrip("@").lower()
+
+    def _card_text(card: Any) -> str:
+        if isinstance(card, dict):
+            val = card.get("raw_text") or card.get("text") or ""
+        else:
+            val = getattr(card, "raw_text", "") or getattr(card, "text", "")
+        return str(val or "").strip().lower()
+
+    used_indices: set[int] = set()
+    selected: list[Any] = []
+    missing: list[str] = []
+
+    indexed_cards = [(idx, _card_user(c), _card_text(c)) for idx, c in enumerate(comment_cards)]
+
+    for target_user, text_hint in targets:
+        chosen_idx: Optional[int] = None
+
+        # 1. Khớp chính xác username + từ khóa gợi ý (nếu có)
+        if text_hint:
+            for idx, c_user, c_text in indexed_cards:
+                if idx not in used_indices and c_user == target_user and text_hint in c_text:
+                    chosen_idx = idx
+                    break
+
+        # 2. Khớp chính xác username
+        if chosen_idx is None:
+            for idx, c_user, _ in indexed_cards:
+                if idx not in used_indices and c_user == target_user:
+                    chosen_idx = idx
+                    break
+
+        # 3. Khớp gần đúng một phần username (nếu username >= 3 ký tự)
+        if chosen_idx is None and len(target_user) >= 3:
+            if text_hint:
+                for idx, c_user, c_text in indexed_cards:
+                    if idx not in used_indices and (target_user in c_user or c_user in target_user) and text_hint in c_text:
+                        chosen_idx = idx
+                        break
+            if chosen_idx is None:
+                for idx, c_user, _ in indexed_cards:
+                    if idx not in used_indices and (target_user in c_user or c_user in target_user):
+                        chosen_idx = idx
+                        break
+
+        if chosen_idx is not None:
+            used_indices.add(chosen_idx)
+            selected.append(comment_cards[chosen_idx])
+        else:
+            missing.append(target_user)
+
+    return selected, missing
 
 
 def _load_ui_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -407,11 +537,14 @@ async def scrape_threads_post(
     reserve_extra: int = 8,
     exclude_keys: Optional[set[str]] = None,
     scroll_rounds: int = 5,
+    target_usernames: Any = None,
 ) -> tuple[str, list[ScrapedCardRaw]]:
-    """Cào bài gốc, chuỗi bài nối liên tiếp của tác giả và CHỈ bình luận cấp 1 (kèm kho dự phòng)."""
+    """Cào bài gốc, chuỗi bài nối liên tiếp của tác giả và CHỈ bình luận cấp 1 (kèm kho dự phòng hoặc theo username chỉ định)."""
     norm_url, url_author, url_shortcode = normalize_threads_url(url)
     job_dir.mkdir(parents=True, exist_ok=True)
     excluded = set(exclude_keys or set())
+    parsed_targets = parse_comment_usernames(target_usernames)
+    effective_scroll_rounds = max(scroll_rounds, 9) if parsed_targets else scroll_rounds
 
     context_kwargs: dict = {
         "viewport": {"width": 430, "height": 932},
@@ -450,7 +583,7 @@ async def scrape_threads_post(
                 pass
 
             # Cuộn nhiều nhịp để nạp đủ bình luận cấp 1 và kho dự phòng phía dưới
-            for _ in range(max(3, scroll_rounds)):
+            for _ in range(max(3, effective_scroll_rounds)):
                 await page.mouse.wheel(0, 1050)
                 await page.wait_for_timeout(950)
             await page.evaluate("window.scrollTo(0, 0)")
@@ -815,10 +948,10 @@ async def scrape_threads_post(
                 # Chỉ lấy bình luận CẤP 1 (trả lời trực tiếp trên bài chính),
                 # BỎ QUA hoàn toàn sub-reply lồng nhau & bài gợi ý ngoài luồng
                 total_comment_target = max_comments + max(0, reserve_extra)
-                comment_count = 0
                 seen_texts = {valid_blocks[idx]["text"].strip() for idx, _ in selected_plan}
+                candidate_comments: list[dict] = []
                 for raw_i in range(cursor_raw, len(valid_blocks)):
-                    if comment_count >= total_comment_target:
+                    if not parsed_targets and len(candidate_comments) >= total_comment_target:
                         break
                     blk = valid_blocks[raw_i]
                     if blk.get("isOutsideReplies"):
@@ -835,8 +968,33 @@ async def scrape_threads_post(
                         continue
                     seen_texts.add(txt)
                     excluded.add(key)
-                    comment_count += 1
-                    selected_plan.append((raw_i, "comment"))
+                    candidate_comments.append(
+                        {
+                            "raw_i": raw_i,
+                            "username": blk["username"],
+                            "text": txt,
+                        }
+                    )
+
+                if parsed_targets:
+                    matched_cands, _ = select_comments_by_usernames(candidate_comments, parsed_targets)
+                    picked_raw_indices = set()
+                    for cand in matched_cands:
+                        selected_plan.append((cand["raw_i"], "comment"))
+                        picked_raw_indices.add(cand["raw_i"])
+                    # Giữ thêm vài bình luận cấp 1 còn lại làm dự phòng (không ảnh hưởng thứ tự trên)
+                    extra_added = 0
+                    extra_limit = max(3, max_comments)
+                    for cand in candidate_comments:
+                        if cand["raw_i"] in picked_raw_indices:
+                            continue
+                        if extra_added >= extra_limit:
+                            break
+                        selected_plan.append((cand["raw_i"], "comment"))
+                        extra_added += 1
+                else:
+                    for cand in candidate_comments:
+                        selected_plan.append((cand["raw_i"], "comment"))
 
                 for out_idx, (raw_i, role) in enumerate(selected_plan):
                     blk = valid_blocks[raw_i]

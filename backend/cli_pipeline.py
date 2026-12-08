@@ -22,7 +22,12 @@ from .config import JOBS_DIR, ensure_directories
 from .main import _raw_to_story_card
 from .models import RenderConfig, StoryboardProject
 from .renderer import render_storyboard_video
-from .scraper import create_demo_thread_cards, scrape_threads_post
+from .scraper import (
+    create_demo_thread_cards,
+    parse_comment_usernames,
+    scrape_threads_post,
+    select_comments_by_usernames,
+)
 from .telegram_notifier import (
     send_publish_notification,
     send_telegram_message,
@@ -42,17 +47,77 @@ def _str2bool(v: str) -> bool:
 
 
 def _parse_include_usernames(value: str) -> list[str]:
-    """Parse a comma-separated include_usernames value, preserving order.
-
-    Usernames are matched case-insensitively, with an optional leading @
-    stripped. Duplicates in the request are dropped, keeping the first.
-    """
+    """Chuẩn hóa chuỗi include_usernames thành danh sách username duy nhất theo thứ tự."""
+    seen: set[str] = set()
     names: list[str] = []
-    for part in str(value or "").split(","):
-        name = part.strip().lstrip("@").lower()
-        if name and name not in names:
-            names.append(name)
+    for u, _ in parse_comment_usernames(value):
+        if u not in seen:
+            seen.add(u)
+            names.append(u)
     return names
+
+
+def _curate_comments_for_cli(
+    op_cards: list,
+    comment_cards: list,
+    max_comments: int,
+    auto_moderate: str,
+    comment_usernames: str = "",
+    include_usernames: str = "",
+) -> tuple[list, list[dict[str, str]], list[str], str]:
+    """
+    Chọn bình luận cho CLI theo 3 chế độ:
+    - strict_order (comment_usernames): chỉ lấy đúng các comment của username chỉ định theo đúng thứ tự.
+    - pin_and_fill (include_usernames): ghim các comment chỉ định lên đầu, phần còn lại AI/thủ công bù đủ max_comments.
+    - auto: lọc tự động bình luận hay nhất hoặc cắt theo max_comments.
+    """
+    requested_targets = parse_comment_usernames(comment_usernames)
+    include_targets = parse_comment_usernames(include_usernames)
+    rejected_info: list[dict[str, str]] = []
+    missing_usernames: list[str] = []
+
+    if requested_targets:
+        kept_comments, missing_usernames = select_comments_by_usernames(
+            comment_cards, comment_usernames
+        )
+        if kept_comments:
+            return kept_comments, rejected_info, missing_usernames, "strict_order"
+
+    if include_targets:
+        included_comments, missing_usernames = select_comments_by_usernames(
+            comment_cards, include_usernames
+        )
+        seen_ids = {c.card_id for c in included_comments}
+        remaining_comments = [c for c in comment_cards if c.card_id not in seen_ids]
+        remaining_slots = max(0, max_comments - len(included_comments))
+        if _str2bool(auto_moderate) and remaining_comments:
+            main_txt = "\n".join(c.raw_text for c in op_cards)
+            if remaining_slots > 0:
+                ai_kept, rejected_info = auto_curate_comments_with_ai(
+                    main_txt, remaining_comments, keep_count=remaining_slots
+                )
+            else:
+                ai_kept = []
+                rejected_info = [
+                    {
+                        "card_id": c.card_id,
+                        "username": c.username,
+                        "text": c.raw_text[:80],
+                        "reason": "Đã đủ số lượng nhờ comment chỉ định",
+                    }
+                    for c in remaining_comments
+                ]
+            return included_comments + ai_kept, rejected_info, missing_usernames, "pin_and_fill"
+        return included_comments + remaining_comments[:remaining_slots], rejected_info, missing_usernames, "pin_and_fill"
+
+    if _str2bool(auto_moderate) and comment_cards:
+        main_txt = "\n".join(c.raw_text for c in op_cards)
+        kept_comments, rejected_info = auto_curate_comments_with_ai(
+            main_txt, comment_cards, keep_count=max_comments
+        )
+        return kept_comments, rejected_info, missing_usernames, "auto"
+
+    return comment_cards[:max_comments], rejected_info, missing_usernames, "auto"
 
 
 def _build_telegram_messages(
@@ -84,10 +149,21 @@ def _build_telegram_messages(
             parts.append(f"Tốc độ: <b>{html.escape(str(v_spd))}</b>")
         voice_summary = "\n🎙 <b>Cấu hình giọng:</b> " + " · ".join(parts)
 
+    comment_sel = manifest.get("comment_selection") or {}
+    sel_requested = comment_sel.get("requested_usernames") or []
+    sel_missing = comment_sel.get("missing_usernames") or []
+    comment_sel_summary = ""
+    if sel_requested:
+        order_str = " → ".join(f"@{u}" for u in sel_requested)
+        comment_sel_summary = f"\n🎯 <b>Thứ tự comment chỉ định:</b> <code>{html.escape(order_str)}</code>"
+        if sel_missing:
+            miss_str = ", ".join(f"@{u}" for u in sel_missing)
+            comment_sel_summary += f" (Không thấy: <code>{html.escape(miss_str)}</code>)"
+
     caption_html = (
         f"🎬 <b>SU STUDIO ĐÃ XUẤT XONG VIDEO MỚI!</b>\n"
         f"👤 Chủ tus: <code>@{html.escape(op_user)}</code> · ⏱ {dur}s · 💬 {len(kept)} bình luận cấp 1"
-        f"{voice_summary}\n\n"
+        f"{voice_summary}{comment_sel_summary}\n\n"
         f"📝 <b>Caption gợi ý đăng bài:</b>\n<code>{html.escape(caption_ai[:550])}</code>"
     )
     if publish_note:
@@ -96,6 +172,8 @@ def _build_telegram_messages(
     detail_lines = ["📋 <b>CHI TIẾT KIỂM DUYỆT & LINK TẢI (MUSE AI)</b>"]
     if voice_summary:
         detail_lines.append(voice_summary.lstrip("\n"))
+    if comment_sel_summary:
+        detail_lines.append(comment_sel_summary.lstrip("\n"))
     if src_url:
         detail_lines.append(f"• <b>Bài Threads gốc:</b> {html.escape(src_url)}")
     if release_url:
@@ -127,10 +205,14 @@ async def _run_produce(args: argparse.Namespace) -> int:
     job_id = f"ci_{uuid.uuid4().hex[:8]}"
     job_dir = JOBS_DIR / job_id
 
-    include_names = _parse_include_usernames(getattr(args, "include_usernames", ""))
-    # Scrape enough candidates to find pinned comments even when they are
-    # not among the very top comments; reserve_extra=8 already adds headroom.
-    scrape_limit = max(1, args.max_comments, len(include_names))
+    comment_usernames_raw = getattr(args, "comment_usernames", "")
+    include_usernames_raw = getattr(args, "include_usernames", "")
+    requested_targets = parse_comment_usernames(comment_usernames_raw)
+    include_targets = parse_comment_usernames(include_usernames_raw)
+    combined_target_raw = ",".join(
+        part for part in (comment_usernames_raw, include_usernames_raw) if str(part or "").strip()
+    )
+    scrape_limit = max(1, args.max_comments, len(requested_targets), len(include_targets))
 
     use_demo = args.demo or not (args.threads_url or "").strip()
     if use_demo:
@@ -144,53 +226,21 @@ async def _run_produce(args: argparse.Namespace) -> int:
             max_comments=scrape_limit,
             reserve_extra=8,
             scroll_rounds=6,
+            target_usernames=combined_target_raw,
         )
 
     all_models = [_raw_to_story_card(rc) for rc in raw_cards]
     op_cards = [c for c in all_models if c.role in {"main_post", "author_chain"}]
     comment_cards = [c for c in all_models if c.role == "comment"]
 
-    # Pinned comments: match include_usernames (case-insensitive, in the
-    # order given) against top-level comments, first match per username.
-    # They go to the front of the kept list. Duplicates are excluded via
-    # card_id; the AI fill below still filters sales/trash comments.
-    included_comments: list = []
-    if include_names:
-        seen_ids: set[str] = set()
-        for name in include_names:
-            for c in comment_cards:
-                if c.card_id not in seen_ids and (c.username or "").strip().lstrip("@").lower() == name:
-                    included_comments.append(c)
-                    seen_ids.add(c.card_id)
-                    break
-        remaining_comments = [c for c in comment_cards if c.card_id not in seen_ids]
-    else:
-        remaining_comments = comment_cards
-
-    rejected_info: list[dict[str, str]] = []
-    remaining_slots = max(0, args.max_comments - len(included_comments))
-    if _str2bool(args.auto_moderate) and len(remaining_comments) > 0:
-        main_txt = "\n".join(c.raw_text for c in op_cards)
-        if remaining_slots > 0:
-            ai_kept, rejected_info = auto_curate_comments_with_ai(
-                main_txt,
-                remaining_comments,
-                keep_count=remaining_slots,
-            )
-        else:
-            ai_kept = []
-            rejected_info = [
-                {
-                    "card_id": c.card_id,
-                    "username": c.username,
-                    "text": c.raw_text[:80],
-                    "reason": "Đã đủ số lượng nhờ comment chỉ định",
-                }
-                for c in remaining_comments
-            ]
-        kept_comments = included_comments + ai_kept
-    else:
-        kept_comments = included_comments + remaining_comments[:remaining_slots]
+    kept_comments, rejected_info, missing_usernames, selection_mode = _curate_comments_for_cli(
+        op_cards=op_cards,
+        comment_cards=comment_cards,
+        max_comments=args.max_comments,
+        auto_moderate=args.auto_moderate,
+        comment_usernames=comment_usernames_raw,
+        include_usernames=include_usernames_raw,
+    )
 
     resolved_mode, allowed_voices, resolved_op_voice = resolve_voice_selection(
         args.voice_mode, args.voices, args.op_voice
@@ -250,8 +300,18 @@ async def _run_produce(args: argparse.Namespace) -> int:
                 {"id": vid, "label": info["label"]} for vid, info in VOICE_PERSONAS.items()
             ],
         },
+        "include_usernames": [u for u, _ in include_targets],
+        "comment_selection": {
+            "mode": selection_mode,
+            "requested_usernames": [u for u, _ in (requested_targets or include_targets)],
+            "matched_usernames": [c.username for c in kept_comments],
+            "missing_usernames": missing_usernames,
+        },
+        "all_scraped_comments": [
+            {"username": c.username, "text": c.raw_text}
+            for c in comment_cards
+        ],
         "caption": caption_viral,
-        "include_usernames": include_names,
         "kept_comments": [
             {
                 "username": c.username,
@@ -357,10 +417,11 @@ def main() -> int:
     parser.add_argument("--threads-url", default="")
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--max-comments", type=int, default=5)
+    parser.add_argument("--comment-usernames", default="")
     parser.add_argument(
-        "--include-usernames", default="",
-        help="comma-separated usernames to pin first, e.g. 'camtu_iee'; "
-             "AI fills the remaining slots up to --max-comments",
+        "--include-usernames",
+        default="",
+        help="comma-separated usernames to pin first in order, AI fills the remaining slots up to --max-comments",
     )
     parser.add_argument("--auto-moderate", default="true")
     parser.add_argument("--bg-category", default="random")

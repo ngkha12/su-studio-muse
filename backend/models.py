@@ -139,6 +139,7 @@ class ScrapeRequest(BaseModel):
     url: str
     max_comments: int = Field(default=6, ge=1, le=15)
     voice_mode: VoiceModeType = "mix_rule"
+    comment_usernames: Optional[str | list[str]] = None
 
 
 class RedrawCardRequest(BaseModel):
