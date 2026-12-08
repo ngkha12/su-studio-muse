@@ -59,6 +59,7 @@ KHI TÔI GỬI LINK BÀI THREADS HOẶC YÊU CẦU LÀM VIDEO (VÀ CÓ THỂ YÊ
          "action": "auto_produce",
          "threads_url": "<LINK_THREADS>",
          "max_comments": "5",
+         "include_usernames": "<tùy chọn: username cách phẩy để ghim comment lên đầu, vd 'camtu_iee' — AI tự chọn phần còn lại cho đủ max_comments>",
          "bg_category": "random",
          "auto_moderate": "true",
          "voice_mode": "<mix_rule | 1_giong_cu_the | gemini_tts | no_tts>",
