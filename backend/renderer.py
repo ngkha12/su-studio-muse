@@ -27,6 +27,7 @@ from .config import (
     IMAGE_EXTS,
     JOBS_DIR,
     OUTPUTS_DIR,
+    SFX_MEMES_DIR,
     SFX_TRANSITIONS_DIR,
     VIDEO_EXTS,
 )
@@ -132,31 +133,68 @@ def _mix_wav_into_buffer(
 
 
 def _resolve_manual_sfx(sfx_name: str, prev_sfx: Optional[Path] = None) -> Optional[Path]:
-    """Tìm file SFX chuyển cảnh khi người dùng chọn thủ công hoặc chế độ random_mix."""
-    all_sfx = [
-        p for p in sorted(SFX_TRANSITIONS_DIR.iterdir())
-        if p.is_file() and p.suffix.lower() in AUDIO_EXTS
-    ]
+    """Tìm file SFX chuyển cảnh hoặc meme SFX theo tên (hỗ trợ tắt SFX bằng 'none'/'off'/'mute')."""
+    query = (sfx_name or "").strip().lower()
+    if query in {"none", "off", "mute", "no_sfx", "false", "0"}:
+        return None
+
+    trans_sfx = (
+        [p for p in sorted(SFX_TRANSITIONS_DIR.iterdir()) if p.is_file() and p.suffix.lower() in AUDIO_EXTS]
+        if SFX_TRANSITIONS_DIR.exists()
+        else []
+    )
+    meme_sfx = (
+        [p for p in sorted(SFX_MEMES_DIR.iterdir()) if p.is_file() and p.suffix.lower() in AUDIO_EXTS]
+        if SFX_MEMES_DIR.exists()
+        else []
+    )
+    all_sfx = trans_sfx + meme_sfx
     if not all_sfx:
         return resolve_default_boom_sfx()
 
-    if sfx_name == "random_mix":
-        pool = [p for p in all_sfx if prev_sfx is None or p.resolve() != prev_sfx.resolve()]
-        return random.choice(pool or all_sfx)
+    if query == "random_mix":
+        src_pool = trans_sfx or all_sfx
+        pool = [p for p in src_pool if prev_sfx is None or p.resolve() != prev_sfx.resolve()]
+        return random.choice(pool or src_pool)
 
-    for ext in [".mp3", ".wav", ".m4a"]:
-        candidate = SFX_TRANSITIONS_DIR / f"{sfx_name}{ext}"
-        if candidate.exists():
-            return candidate
-    return resolve_default_boom_sfx() or random.choice(all_sfx)
+    if query in {"random_meme_sfx", "random_all"}:
+        src_pool = meme_sfx if (query == "random_meme_sfx" and meme_sfx) else all_sfx
+        pool = [p for p in src_pool if prev_sfx is None or p.resolve() != prev_sfx.resolve()]
+        return random.choice(pool or src_pool)
+
+    norm_q = query.removesuffix(".mp3").removesuffix(".wav").removesuffix(".m4a")
+    for p in all_sfx:
+        stem = p.stem.lower()
+        short_stem = stem.split("__", 1)[1] if "__" in stem else stem
+        if query == p.name.lower() or norm_q in {stem, short_stem}:
+            return p
+
+    for p in all_sfx:
+        if norm_q and norm_q in p.stem.lower():
+            return p
+
+    return resolve_default_boom_sfx() or random.choice(trans_sfx or all_sfx)
 
 
 def _pick_background_video(cfg: RenderConfig) -> Path:
-    """Chọn video nền theo cấu hình hoặc ngẫu nhiên, ưu tiên video thật nếu có."""
-    if cfg.bg_file:
-        explicit = (BASE_DIR / cfg.bg_file).resolve()
+    """Chọn video nền theo cấu hình (đường dẫn, tên file/stem hoặc ngẫu nhiên), ưu tiên video thật nếu có."""
+    bg_q = (cfg.bg_file or "").strip()
+    if bg_q and bg_q.lower() not in {"random", "auto"}:
+        explicit = (BASE_DIR / bg_q).resolve()
         if explicit.exists() and explicit.is_file():
             return explicit
+        norm_bg = bg_q.lower().removesuffix(".mp4").removesuffix(".mov").removesuffix(".webm")
+        all_bg = (
+            [p for p in sorted(BACKGROUNDS_DIR.rglob("*")) if p.is_file() and p.suffix.lower() in VIDEO_EXTS]
+            if BACKGROUNDS_DIR.exists()
+            else []
+        )
+        for p in all_bg:
+            if p.name.lower() == bg_q.lower() or p.stem.lower() == norm_bg:
+                return p
+        for p in all_bg:
+            if norm_bg and norm_bg in p.stem.lower():
+                return p
 
     cats = (
         [cfg.bg_category]
@@ -187,13 +225,25 @@ def _pick_background_video(cfg: RenderConfig) -> Path:
 
 
 def _pick_bgm_track(cfg: RenderConfig) -> Optional[Path]:
-    """Chọn bản nhạc nền huyền thoại trong assets/bgm/ (chỉ định sẵn hoặc random)."""
+    """Chọn bản nhạc nền huyền thoại trong assets/bgm/ (tắt, theo tên file/stem hoặc random)."""
     if not cfg.bgm_enabled:
         return None
-    if cfg.bgm_file:
-        explicit = (BASE_DIR / cfg.bgm_file).resolve()
+    bgm_q = (cfg.bgm_file or "").strip()
+    if bgm_q.lower() in {"none", "off", "false", "mute", "0"}:
+        return None
+    if bgm_q and bgm_q.lower() not in {"random", "auto"}:
+        explicit = (BASE_DIR / bgm_q).resolve()
         if explicit.exists() and explicit.is_file():
             return explicit
+        if BGM_DIR.exists():
+            tracks = [p for p in sorted(BGM_DIR.iterdir()) if p.is_file() and p.suffix.lower() in AUDIO_EXTS]
+            norm_bgm = bgm_q.lower().removesuffix(".mp3").removesuffix(".wav").removesuffix(".m4a")
+            for p in tracks:
+                if p.name.lower() == bgm_q.lower() or p.stem.lower() == norm_bgm:
+                    return p
+            for p in tracks:
+                if norm_bgm and norm_bgm in p.stem.lower():
+                    return p
     if not BGM_DIR.exists():
         return None
     pool = [p for p in sorted(BGM_DIR.iterdir()) if p.is_file() and p.suffix.lower() in AUDIO_EXTS]

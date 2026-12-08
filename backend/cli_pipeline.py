@@ -10,15 +10,17 @@ import json
 from pathlib import Path
 import shutil
 import sys
+from typing import Any, Optional
 import uuid
 
 from .analyzer import (
     analyze_thread_emotions,
     auto_curate_comments_with_ai,
     generate_viral_caption,
+    pick_memes_for_cards,
 )
-from .asset_manager import ensure_starter_assets, probe_media_info
-from .config import JOBS_DIR, ensure_directories
+from .asset_manager import ensure_starter_assets, probe_media_info, to_media_url, to_rel_path
+from .config import EMOTIONS, IMAGE_EXTS, JOBS_DIR, MEMES_DIR, VIDEO_EXTS, ensure_directories
 from .main import _raw_to_story_card
 from .models import RenderConfig, StoryboardProject
 from .renderer import render_storyboard_video
@@ -35,15 +37,293 @@ from .telegram_notifier import (
 )
 from .tts_engine import (
     VOICE_PERSONAS,
+    _voice_label,
     assign_voices_with_rules,
     format_speed_label,
+    normalize_voice_token,
     resolve_speech_sps,
     resolve_voice_selection,
 )
 
 
-def _str2bool(v: str) -> bool:
+def _str2bool(v: Any) -> bool:
+    if isinstance(v, bool):
+        return v
     return str(v).strip().lower() in {"1", "true", "yes", "y", "on", "bat"}
+
+
+def _unwrap_payload_dict(data: Any) -> dict[str, Any]:
+    """Giải nén một lớp dict/chuỗi JSON nếu payload được bọc thêm trong khóa 'payload'/'config'."""
+    if isinstance(data, str):
+        s = data.strip()
+        if not s:
+            return {}
+        try:
+            data = json.loads(s)
+        except Exception:
+            return {}
+    if not isinstance(data, dict):
+        return {}
+
+    merged = dict(data)
+    for wrapper_key in ("payload", "config", "config_json", "data"):
+        inner = merged.get(wrapper_key)
+        if inner is not None:
+            inner_dict = _unwrap_payload_dict(inner)
+            if inner_dict:
+                base = dict(inner_dict)
+                for k, v in merged.items():
+                    if k != wrapper_key and k not in base:
+                        base[k] = v
+                return base
+    return merged
+
+
+def load_json_payload(config_file: str = "", config_json: str = "") -> dict[str, Any]:
+    """Nạp toàn bộ cấu hình JSON từ file (--config-file) và/hoặc chuỗi (--config-json)."""
+    result: dict[str, Any] = {}
+    cf = (config_file or "").strip()
+    if cf and Path(cf).exists():
+        loaded = json.loads(Path(cf).read_text(encoding="utf-8"))
+        result.update(_unwrap_payload_dict(loaded))
+    cj = (config_json or "").strip()
+    if cj:
+        result.update(_unwrap_payload_dict(cj))
+    return result
+
+
+def _clamp_float(val: Any, lo: float, hi: float, default: float) -> float:
+    if val is None or val == "":
+        return default
+    try:
+        return max(lo, min(hi, float(val)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _clamp_int(val: Any, lo: int, hi: int, default: int) -> int:
+    if val is None or val == "":
+        return default
+    try:
+        return max(lo, min(hi, int(round(float(val)))))
+    except (TypeError, ValueError):
+        return default
+
+
+def _opt_bool(val: Any, default: bool) -> bool:
+    if val is None or val == "":
+        return default
+    return _str2bool(val)
+
+
+def _filter_excluded_comments(comment_cards: list, exclude_usernames: Any) -> list:
+    """Loại bỏ toàn bộ bình luận thuộc các username trong exclude_usernames."""
+    excluded = {u for u, _ in parse_comment_usernames(exclude_usernames)}
+    if not excluded:
+        return list(comment_cards)
+    return [
+        c for c in comment_cards
+        if (getattr(c, "username", "") or "").strip().lstrip("@").lower() not in excluded
+    ]
+
+
+def _resolve_meme_by_query(query: str) -> Optional[Path]:
+    """Tìm file meme (video hoặc ảnh) trong assets/memes/ theo tên hoặc một phần tên."""
+    q = (query or "").strip()
+    if not q or not MEMES_DIR.exists():
+        return None
+    explicit = Path(q)
+    if explicit.exists() and explicit.is_file():
+        return explicit
+
+    norm_q = q.lower().removesuffix(".mp4").removesuffix(".gif").removesuffix(".png").removesuffix(".jpg")
+    all_memes = [
+        p for p in sorted(MEMES_DIR.rglob("*"))
+        if p.is_file() and p.suffix.lower() in (VIDEO_EXTS | IMAGE_EXTS)
+    ]
+    for p in all_memes:
+        if p.name.lower() == q.lower() or p.stem.lower() == norm_q:
+            return p
+    for p in all_memes:
+        if norm_q and norm_q in p.stem.lower():
+            return p
+    return None
+
+
+def _apply_single_override(card, ov: dict[str, Any]) -> None:
+    """Áp dụng cấu hình ghi đè (giọng, SFX, meme, cảm xúc, lời đọc) lên 1 thẻ StoryCard."""
+    if not isinstance(ov, dict):
+        return
+
+    v_raw = ov.get("voice") if ov.get("voice") is not None else ov.get("voice_id")
+    if v_raw is not None and str(v_raw).strip():
+        norm_v = normalize_voice_token(str(v_raw))
+        if norm_v and norm_v != "mix_rule":
+            card.voice_id = norm_v
+            card.voice_label = _voice_label(norm_v)
+
+    sfx_raw = ov.get("transition_sfx") if ov.get("transition_sfx") is not None else ov.get("sfx")
+    if sfx_raw is not None and str(sfx_raw).strip():
+        card.transition_sfx = str(sfx_raw).strip()
+
+    tts_raw = ov.get("tts_text") if ov.get("tts_text") is not None else ov.get("clean_tts_text")
+    if tts_raw is not None and str(tts_raw).strip():
+        card.clean_tts_text = str(tts_raw).strip()
+
+    emo_raw = ov.get("emotion")
+    meme_raw = ov.get("meme")
+    if emo_raw is not None and str(emo_raw).strip().lower() in EMOTIONS:
+        card.meme.emotion = str(emo_raw).strip().lower()
+        card.meme.confidence = max(card.meme.confidence or 0.0, 0.90)
+        if not meme_raw:
+            pick_memes_for_cards([card])
+
+    if meme_raw is not None and str(meme_raw).strip():
+        mq = str(meme_raw).strip()
+        if mq.lower() in {"none", "off", "false", "0", "no_meme"}:
+            card.meme.enabled = False
+        else:
+            found = _resolve_meme_by_query(mq)
+            if found:
+                card.meme.enabled = True
+                card.meme.meme_path = to_rel_path(found)
+                card.meme.meme_url = to_media_url(found)
+                card.meme.meme_name = found.name
+                card.meme.meme_kind = "video" if found.suffix.lower() in VIDEO_EXTS else "image"
+
+    if "meme_enabled" in ov and ov["meme_enabled"] is not None:
+        card.meme.enabled = _opt_bool(ov["meme_enabled"], card.meme.enabled)
+
+
+def apply_card_overrides(cards: list, cfg: dict[str, Any]) -> list:
+    """Áp dụng tùy chỉnh toàn cục và chi tiết từng thẻ (OP & từng comment) từ JSON payload."""
+    if not cards or not cfg:
+        return cards
+
+    sfx_enabled = _opt_bool(cfg.get("sfx_enabled"), True)
+    global_sfx = cfg.get("transition_sfx") or cfg.get("sfx") or cfg.get("sfx_mode")
+    op_sfx = cfg.get("op_sfx")
+    memes_enabled = _opt_bool(cfg.get("memes_enabled"), True)
+    op_meme_enabled = cfg.get("op_meme_enabled")
+
+    for c in cards:
+        if not sfx_enabled:
+            c.transition_sfx = "none"
+        elif global_sfx:
+            c.transition_sfx = str(global_sfx).strip()
+        if op_sfx and c.role in {"main_post", "author_chain"}:
+            c.transition_sfx = str(op_sfx).strip()
+        if not memes_enabled:
+            c.meme.enabled = False
+        elif op_meme_enabled is not None and c.role in {"main_post", "author_chain"}:
+            c.meme.enabled = _opt_bool(op_meme_enabled, c.meme.enabled)
+
+    op_override = cfg.get("op_override")
+    if isinstance(op_override, dict):
+        for c in cards:
+            if c.role in {"main_post", "author_chain"}:
+                _apply_single_override(c, op_override)
+
+    comment_overrides_norm: dict[str, dict[str, Any]] = {}
+    raw_cov = cfg.get("comment_overrides")
+    if isinstance(raw_cov, dict):
+        for k, v in raw_cov.items():
+            if isinstance(v, dict):
+                uk = str(k).strip().lstrip("@").lower()
+                if uk:
+                    comment_overrides_norm[uk] = v
+
+    # Gom các dict override viết trực tiếp trong comment_usernames / include_usernames
+    inline_items: list[tuple[str, str, dict[str, Any]]] = []
+    for key in ("comment_usernames", "usernames", "selected_usernames", "include_usernames", "pin_usernames"):
+        raw_list = cfg.get(key)
+        if isinstance(raw_list, list):
+            for item in raw_list:
+                if isinstance(item, dict):
+                    u = str(item.get("username") or item.get("user") or item.get("handle") or "").strip().lstrip("@").lower()
+                    h = str(item.get("text") or item.get("hint") or item.get("keyword") or "").strip().lower()
+                    if u:
+                        inline_items.append((u, h, item))
+
+    consumed_inline: set[int] = set()
+    for c in cards:
+        if c.role != "comment":
+            continue
+        cu = (getattr(c, "username", "") or "").strip().lstrip("@").lower()
+        ct = (getattr(c, "raw_text", "") or "").strip().lower()
+        if cu in comment_overrides_norm:
+            _apply_single_override(c, comment_overrides_norm[cu])
+        for idx, (iu, ih, iov) in enumerate(inline_items):
+            if idx in consumed_inline or iu != cu:
+                continue
+            if ih and ih not in ct:
+                continue
+            _apply_single_override(c, iov)
+            consumed_inline.add(idx)
+            break
+
+    return cards
+
+
+def build_render_config_from_payload(
+    cfg: dict[str, Any],
+    resolved_mode: str,
+    allowed_voices: list[str],
+    resolved_op_voice: Optional[str],
+    resolved_sps: float,
+    fallback_args: argparse.Namespace,
+) -> RenderConfig:
+    """Ánh xạ toàn bộ thông số RenderConfig từ JSON payload của Muse AI."""
+    sfx_enabled = _opt_bool(cfg.get("sfx_enabled"), True)
+    bgm_raw = cfg.get("bgm_file") if cfg.get("bgm_file") is not None else cfg.get("bgm")
+    bgm_str = str(bgm_raw).strip() if bgm_raw is not None else ""
+    bgm_disabled_by_name = bgm_str.lower() in {"none", "off", "false", "mute", "0"}
+    bgm_enabled = _opt_bool(cfg.get("bgm_enabled"), True) and not bgm_disabled_by_name
+    bgm_file = None if bgm_str.lower() in {"", "random", "auto", "none", "off", "false", "mute", "0"} else bgm_str
+
+    bg_file_raw = cfg.get("bg_file")
+    bg_file = None
+    if bg_file_raw is not None:
+        bfs = str(bg_file_raw).strip()
+        if bfs and bfs.lower() not in {"random", "auto", "none"}:
+            bg_file = bfs
+
+    bg_fit = str(cfg.get("bg_fit_mode") or "cover_9_16").strip()
+    if bg_fit not in {"cover_9_16", "fit_16_9"}:
+        bg_fit = "cover_9_16"
+
+    post_img_sfx = "none" if not sfx_enabled else str(cfg.get("post_image_sfx") or "auto_boom").strip()
+
+    return RenderConfig(
+        bg_category=str(cfg.get("bg_category") or getattr(fallback_args, "bg_category", "random") or "random"),
+        bg_file=bg_file,
+        bg_fit_mode=bg_fit,  # type: ignore[arg-type]
+        bg_zoom=_clamp_float(cfg.get("bg_zoom"), 1.0, 1.6, 1.0),
+        bg_speed=_clamp_float(cfg.get("bg_speed"), 1.0, 2.0, 1.25),
+        bg_dim=_clamp_float(cfg.get("bg_dim"), 0.0, 0.85, 0.38),
+        voice_mode=resolved_mode,  # type: ignore[arg-type]
+        allowed_voices=allowed_voices,
+        op_voice=resolved_op_voice,
+        speech_sps=resolved_sps,
+        meme_duration_limit=_clamp_float(cfg.get("meme_duration_limit"), 0.6, 5.0, 1.4),
+        show_post_images=_opt_bool(cfg.get("show_post_images"), True),
+        post_image_duration=_clamp_float(cfg.get("post_image_duration"), 0.8, 4.0, 1.6),
+        post_image_sfx=post_img_sfx,
+        card_y_offset=_clamp_int(cfg.get("card_y_offset"), 140, 750, 340),
+        use_bg_audio=_opt_bool(cfg.get("use_bg_audio"), False),
+        sfx_confidence_threshold=_clamp_float(cfg.get("sfx_confidence_threshold"), 0.50, 0.98, 0.80),
+        sfx_volume=0.0 if not sfx_enabled else _clamp_float(cfg.get("sfx_volume"), 0.0, 1.0, 0.60),
+        meme_volume=_clamp_float(cfg.get("meme_volume"), 0.0, 1.0, 0.95),
+        tts_volume=_clamp_float(cfg.get("tts_volume"), 0.0, 1.5, 1.0),
+        bgm_enabled=bgm_enabled,
+        bgm_file=bgm_file,
+        bgm_volume=_clamp_float(
+            cfg.get("bgm_volume") if cfg.get("bgm_volume") is not None else getattr(fallback_args, "bgm_volume", 0.09),
+            0.0,
+            0.45,
+            0.09,
+        ),
+    )
 
 
 def _parse_include_usernames(value: str) -> list[str]:
@@ -205,16 +485,39 @@ async def _run_produce(args: argparse.Namespace) -> int:
     job_id = f"ci_{uuid.uuid4().hex[:8]}"
     job_dir = JOBS_DIR / job_id
 
-    comment_usernames_raw = getattr(args, "comment_usernames", "")
-    include_usernames_raw = getattr(args, "include_usernames", "")
+    payload_cfg = getattr(args, "payload_cfg", None)
+    if payload_cfg is None:
+        payload_cfg = load_json_payload(
+            getattr(args, "config_file", ""), getattr(args, "config_json", "")
+        )
+
+    comment_usernames_raw = (
+        payload_cfg.get("comment_usernames")
+        or payload_cfg.get("usernames")
+        or payload_cfg.get("selected_usernames")
+        or payload_cfg.get("comment_users")
+        or payload_cfg.get("specific_comments")
+        or getattr(args, "comment_usernames", "")
+    )
+    include_usernames_raw = (
+        payload_cfg.get("include_usernames")
+        or payload_cfg.get("pin_usernames")
+        or payload_cfg.get("pinned_usernames")
+        or getattr(args, "include_usernames", "")
+    )
+    exclude_usernames_raw = payload_cfg.get("exclude_usernames") or ""
+
     requested_targets = parse_comment_usernames(comment_usernames_raw)
     include_targets = parse_comment_usernames(include_usernames_raw)
-    combined_target_raw = ",".join(
-        part for part in (comment_usernames_raw, include_usernames_raw) if str(part or "").strip()
-    )
+    combined_targets_list = []
+    for raw_val in (comment_usernames_raw, include_usernames_raw):
+        for u, h in parse_comment_usernames(raw_val):
+            combined_targets_list.append(f"{u}:{h}" if h else u)
+    combined_target_raw = ",".join(combined_targets_list)
     scrape_limit = max(1, args.max_comments, len(requested_targets), len(include_targets))
+    scroll_rounds = _clamp_int(payload_cfg.get("scroll_rounds"), 3, 20, 6)
 
-    use_demo = args.demo or not (args.threads_url or "").strip()
+    use_demo = bool(args.demo) or not (args.threads_url or "").strip()
     if use_demo:
         source_url = "demo://su-studio-sample"
         op_username, raw_cards = await create_demo_thread_cards(job_dir)
@@ -225,13 +528,14 @@ async def _run_produce(args: argparse.Namespace) -> int:
             job_dir=job_dir,
             max_comments=scrape_limit,
             reserve_extra=8,
-            scroll_rounds=6,
+            scroll_rounds=scroll_rounds,
             target_usernames=combined_target_raw,
         )
 
     all_models = [_raw_to_story_card(rc) for rc in raw_cards]
     op_cards = [c for c in all_models if c.role in {"main_post", "author_chain"}]
-    comment_cards = [c for c in all_models if c.role == "comment"]
+    raw_comment_cards = [c for c in all_models if c.role == "comment"]
+    comment_cards = _filter_excluded_comments(raw_comment_cards, exclude_usernames_raw)
 
     kept_comments, rejected_info, missing_usernames, selection_mode = _curate_comments_for_cli(
         op_cards=op_cards,
@@ -243,13 +547,28 @@ async def _run_produce(args: argparse.Namespace) -> int:
     )
 
     resolved_mode, allowed_voices, resolved_op_voice = resolve_voice_selection(
-        args.voice_mode, args.voices, args.op_voice
+        payload_cfg.get("voice_mode") or payload_cfg.get("voice") or payload_cfg.get("voice_id") or args.voice_mode,
+        payload_cfg.get("voices") if payload_cfg.get("voices") is not None else (payload_cfg.get("allowed_voices") or args.voices),
+        payload_cfg.get("op_voice") or args.op_voice,
     )
-    resolved_sps = resolve_speech_sps(args.voice_speed, args.speech_sps)
+    resolved_sps = resolve_speech_sps(
+        payload_cfg.get("voice_speed") if payload_cfg.get("voice_speed") not in (None, "") else (payload_cfg.get("speed") or args.voice_speed),
+        payload_cfg.get("speech_sps") if payload_cfg.get("speech_sps") not in (None, "") else args.speech_sps,
+    )
     speed_label = format_speed_label(resolved_sps)
 
     active_cards = op_cards + kept_comments
-    op_gender, analyzed_cards, _, gemini_note = analyze_thread_emotions(active_cards)
+    render_cfg = build_render_config_from_payload(
+        cfg=payload_cfg,
+        resolved_mode=resolved_mode,
+        allowed_voices=allowed_voices,
+        resolved_op_voice=resolved_op_voice,
+        resolved_sps=resolved_sps,
+        fallback_args=args,
+    )
+    op_gender, analyzed_cards, _, gemini_note = analyze_thread_emotions(
+        active_cards, confidence_threshold=render_cfg.sfx_confidence_threshold
+    )
     voiced_cards = assign_voices_with_rules(
         analyzed_cards,
         op_gender_guess=op_gender,
@@ -257,21 +576,7 @@ async def _run_produce(args: argparse.Namespace) -> int:
         allowed_voices=allowed_voices,
         op_voice=resolved_op_voice,
     )
-
-    render_cfg = RenderConfig(
-        bg_category=args.bg_category or "random",
-        bg_fit_mode="cover_9_16",
-        bg_zoom=1.0,
-        bg_speed=1.25,
-        bg_dim=0.38,
-        voice_mode=resolved_mode,
-        allowed_voices=allowed_voices,
-        op_voice=resolved_op_voice,
-        speech_sps=resolved_sps,
-        meme_duration_limit=1.4,
-        bgm_enabled=True,
-        bgm_volume=float(args.bgm_volume),
-    )
+    voiced_cards = apply_card_overrides(voiced_cards, payload_cfg)
 
     project = StoryboardProject(
         job_id=job_id,
@@ -283,7 +588,8 @@ async def _run_produce(args: argparse.Namespace) -> int:
         created_at=datetime.datetime.now().isoformat(timespec="seconds"),
     )
 
-    caption_viral = generate_viral_caption(project)
+    custom_cap = str(payload_cfg.get("custom_caption") or "").strip()
+    caption_viral = custom_cap or generate_viral_caption(project)
     manifest: dict = {
         "job_id": job_id,
         "action": args.action,
@@ -300,6 +606,7 @@ async def _run_produce(args: argparse.Namespace) -> int:
                 {"id": vid, "label": info["label"]} for vid, info in VOICE_PERSONAS.items()
             ],
         },
+        "applied_config": render_cfg.model_dump(),
         "include_usernames": [u for u, _ in include_targets],
         "comment_selection": {
             "mode": selection_mode,
@@ -309,7 +616,7 @@ async def _run_produce(args: argparse.Namespace) -> int:
         },
         "all_scraped_comments": [
             {"username": c.username, "text": c.raw_text}
-            for c in comment_cards
+            for c in raw_comment_cards
         ],
         "caption": caption_viral,
         "kept_comments": [
@@ -318,9 +625,10 @@ async def _run_produce(args: argparse.Namespace) -> int:
                 "text": c.raw_text,
                 "voice_id": c.voice_id,
                 "voice_label": c.voice_label,
+                "transition_sfx": c.transition_sfx,
                 "emotion": c.meme.emotion,
                 "confidence": c.meme.confidence,
-                "meme": c.meme.meme_name,
+                "meme": c.meme.meme_name if c.meme.enabled else None,
                 "sfx": c.meme.selected_sfx_name,
             }
             for c in voiced_cards
@@ -407,6 +715,42 @@ def _run_notify_published(args: argparse.Namespace) -> int:
     return 0
 
 
+def _apply_payload_to_args(args: argparse.Namespace, payload: dict[str, Any], raw_argv: list[str]) -> argparse.Namespace:
+    """Hợp nhất các khóa cấp cao từ JSON payload vào argparse Namespace (tôn trọng cờ CLI tường minh)."""
+    args.payload_cfg = payload
+    if not payload:
+        return args
+
+    def has_flag(*names: str) -> bool:
+        return any(tok.split("=", 1)[0] in names for tok in raw_argv)
+
+    if not has_flag("--action") and payload.get("action"):
+        cand = str(payload["action"]).strip()
+        if cand in {"auto_produce", "scrape_preview", "notify_published", "send_telegram_manifest"}:
+            args.action = cand
+    if not has_flag("--threads-url") and payload.get("threads_url") is not None:
+        args.threads_url = str(payload["threads_url"]).strip()
+    if not has_flag("--demo") and payload.get("demo") is not None:
+        args.demo = _str2bool(payload["demo"])
+    if not has_flag("--max-comments") and payload.get("max_comments") not in (None, ""):
+        args.max_comments = _clamp_int(payload["max_comments"], 1, 20, args.max_comments)
+    if not has_flag("--auto-moderate") and payload.get("auto_moderate") is not None:
+        args.auto_moderate = "true" if _str2bool(payload["auto_moderate"]) else "false"
+    if not has_flag("--bg-category") and payload.get("bg_category"):
+        args.bg_category = str(payload["bg_category"]).strip()
+    if not has_flag("--send-telegram") and payload.get("send_telegram") is not None:
+        args.send_telegram = "true" if _str2bool(payload["send_telegram"]) else "false"
+    if not has_flag("--platform") and (payload.get("platform") or payload.get("publish_platform")):
+        args.platform = str(payload.get("platform") or payload.get("publish_platform")).strip()
+    if not has_flag("--published-url") and payload.get("published_url") is not None:
+        args.published_url = str(payload["published_url"]).strip()
+    if not has_flag("--publish-note") and payload.get("publish_note") is not None:
+        args.publish_note = str(payload["publish_note"]).strip()
+    if not has_flag("--video-title") and payload.get("video_title") is not None:
+        args.video_title = str(payload["video_title"]).strip()
+    return args
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Su Studio Headless CLI cho GitHub Actions & Muse AI")
     parser.add_argument(
@@ -414,6 +758,8 @@ def main() -> int:
         default="auto_produce",
         choices=["auto_produce", "scrape_preview", "notify_published", "send_telegram_manifest"],
     )
+    parser.add_argument("--config-file", default="")
+    parser.add_argument("--config-json", default="")
     parser.add_argument("--threads-url", default="")
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--max-comments", type=int, default=5)
@@ -439,7 +785,10 @@ def main() -> int:
     parser.add_argument("--publish-note", default="")
     parser.add_argument("--video-title", default="")
 
-    args = parser.parse_args()
+    raw_argv = sys.argv[1:]
+    args = parser.parse_args(raw_argv)
+    payload_cfg = load_json_payload(args.config_file, args.config_json)
+    args = _apply_payload_to_args(args, payload_cfg, raw_argv)
 
     if args.action == "notify_published":
         return _run_notify_published(args)

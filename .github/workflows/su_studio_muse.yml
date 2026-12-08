@@ -3,69 +3,14 @@ name: Su Studio Cloud Pipeline (Muse AI)
 on:
   workflow_dispatch:
     inputs:
-      action:
-        description: "Hành động: auto_produce | scrape_preview | notify_published"
-        required: true
-        default: "auto_produce"
-        type: choice
-        options:
-          - auto_produce
-          - scrape_preview
-          - notify_published
-      threads_url:
-        description: "Link bài viết Meta Threads (để trống nếu muốn chạy kịch bản mẫu)"
+      payload:
+        description: "JSON cấu hình toàn diện Su Studio (action, threads_url, giọng, tốc độ, sfx, meme, bgm, comment...)"
         required: false
-        default: ""
-        type: string
-      max_comments:
-        description: "Số lượng bình luận cấp 1 tối đa đưa vào video"
-        required: false
-        default: "5"
-        type: string
-      bg_category:
-        description: "Nhóm video nền (random | subway | minecraft | slime | carpet)"
-        required: false
-        default: "random"
-        type: choice
-        options:
-          - random
-          - subway
-          - minecraft
-          - slime
-          - carpet
-      auto_moderate:
-        description: "Tự động lọc comment quảng cáo/nhạt bằng AI (true/false)"
-        required: false
-        default: "true"
-        type: string
-      voice_mode:
-        description: "Giọng đọc: mix_rule | nam_hong_bien | nu_ke_chuyen | chi_google_speed | ba_hang_xom | khua_tau_hai | ong_chu_tram_cam | gemini_tts | no_tts (hoặc ds cách phẩy)"
-        required: false
-        default: "mix_rule"
-        type: string
-      voice_speed:
-        description: "Tốc độ nói: vd 0.9x, 1.0x, 1.15x, 1.2x, 1.4x, chữ/s (5.4), hoặc natural"
-        required: false
-        default: "1.0"
-        type: string
-      comment_usernames:
-        description: "Chọn username comment cụ thể theo đúng thứ tự (vd: user_b, user_a) - trống = tự động"
-        required: false
-        default: ""
-        type: string
-      published_url:
-        description: "Link video vừa đăng (chỉ dùng cho action=notify_published)"
-        required: false
-        default: ""
-        type: string
-      publish_note:
-        description: "Ghi chú từ Muse AI"
-        required: false
-        default: ""
+        default: '{"action":"auto_produce"}'
         type: string
 
   repository_dispatch:
-    types: [muse_produce, muse_notify_published]
+    types: [muse_produce, muse_notify_published, muse_run]
 
 permissions:
   contents: write
@@ -83,122 +28,72 @@ jobs:
       THREADS_STATE_JSON: ${{ secrets.THREADS_STATE_JSON }}
 
     steps:
-      - name: Chuẩn hóa tham số từ Workflow hoặc Muse AI
+      - name: Chuẩn hóa JSON Payload từ Muse AI hoặc Workflow
         id: params
         shell: bash
         run: |
           python3 - <<'PY'
           import json
           import os
+          import tempfile
           from pathlib import Path
 
           event_name = os.environ.get("GITHUB_EVENT_NAME", "")
           event_path = os.environ.get("GITHUB_EVENT_PATH", "")
           event_data = json.loads(Path(event_path).read_text(encoding="utf-8")) if event_path else {}
 
-          def as_text(val, default=""):
-              if val is None:
-                  return default
-              if isinstance(val, bool):
-                  return "true" if val else "false"
-              if isinstance(val, (list, tuple)):
-                  return ",".join(str(x).strip() for x in val if str(x).strip()) or default
-              s = str(val).replace("\r", " ").replace("\n", " ").strip()
-              return s if s != "" else default
+          def parse_obj(val):
+              if isinstance(val, dict):
+                  return dict(val)
+              if isinstance(val, str):
+                  s = val.strip()
+                  if s:
+                      try:
+                          loaded = json.loads(s)
+                          if isinstance(loaded, dict):
+                              return loaded
+                      except Exception:
+                          pass
+              return {}
 
-          def as_usernames(val):
-              if val is None:
-                  return ""
-              if isinstance(val, (list, tuple)):
-                  parts = []
-                  for item in val:
-                      if isinstance(item, dict):
-                          u = str(item.get("username") or item.get("user") or item.get("handle") or "").strip()
-                          t = str(item.get("text") or item.get("hint") or item.get("keyword") or "").strip()
-                          if u:
-                              parts.append(f"{u}:{t}" if t else u)
-                      else:
-                          s = str(item).replace("\r", " ").replace("\n", " ").strip()
-                          if s:
-                              parts.append(s)
-                  return ",".join(parts)
-              return str(val).replace("\r", ",").replace("\n", ",").strip()
-
+          cfg = {}
           if event_name == "repository_dispatch":
-              payload = event_data.get("client_payload") or {}
-              if event_data.get("action") == "muse_notify_published":
-                  action = "notify_published"
-              else:
-                  action = as_text(payload.get("action"), "auto_produce")
-              threads_url = as_text(payload.get("threads_url"), "")
-              max_comments = as_text(payload.get("max_comments"), "5")
-              bg_category = as_text(payload.get("bg_category"), "random")
-              auto_moderate = as_text(payload.get("auto_moderate"), "true")
-              platform = as_text(payload.get("platform") or payload.get("publish_platform"), "TikTok")
-              published_url = as_text(payload.get("published_url"), "")
-              publish_note = as_text(payload.get("publish_note"), "")
-              voice_mode = as_text(
-                  payload.get("voice_mode") or payload.get("voice") or payload.get("voice_id"),
-                  "mix_rule",
-              )
-              voices_raw = payload.get("voices") if payload.get("voices") is not None else payload.get("allowed_voices")
-              voices = as_text(voices_raw, "")
-              op_voice = as_text(payload.get("op_voice"), "")
-              speed_raw = payload.get("voice_speed") if payload.get("voice_speed") not in (None, "") else payload.get("speed")
-              voice_speed = as_text(speed_raw, "")
-              speech_sps = as_text(payload.get("speech_sps"), "")
-              raw_cu = (
-                  payload.get("comment_usernames")
-                  or payload.get("usernames")
-                  or payload.get("selected_usernames")
-                  or payload.get("comment_users")
-                  or payload.get("specific_comments")
-              )
-              comment_usernames = as_usernames(raw_cu)
-              raw_inc = (
-                  payload.get("include_usernames")
-                  or payload.get("pin_usernames")
-                  or payload.get("pinned_usernames")
-              )
-              include_usernames = as_usernames(raw_inc)
+              cp = event_data.get("client_payload") or {}
+              if isinstance(cp, dict):
+                  cfg.update({k: v for k, v in cp.items() if k not in {"payload", "config", "config_json", "data"}})
+                  for wrapper_key in ("payload", "config", "config_json", "data"):
+                      if wrapper_key in cp:
+                          inner = parse_obj(cp[wrapper_key])
+                          if inner:
+                              cfg.update(inner)
+              if event_data.get("action") == "muse_notify_published" and not cfg.get("action"):
+                  cfg["action"] = "notify_published"
           else:
               inputs = event_data.get("inputs") or {}
-              action = as_text(inputs.get("action"), "auto_produce")
-              threads_url = as_text(inputs.get("threads_url"), "")
-              max_comments = as_text(inputs.get("max_comments"), "5")
-              bg_category = as_text(inputs.get("bg_category"), "random")
-              auto_moderate = as_text(inputs.get("auto_moderate"), "true")
-              platform = as_text(inputs.get("publish_platform"), "TikTok")
-              published_url = as_text(inputs.get("published_url"), "")
-              publish_note = as_text(inputs.get("publish_note"), "")
-              voice_mode = as_text(inputs.get("voice_mode"), "mix_rule")
-              voices = ""
-              op_voice = ""
-              voice_speed = as_text(inputs.get("voice_speed"), "1.0")
-              speech_sps = ""
-              comment_usernames = as_usernames(inputs.get("comment_usernames", ""))
-              include_usernames = ""
+              cfg.update(parse_obj(inputs.get("payload")))
 
-          outputs = {
-              "action": action,
-              "threads_url": threads_url,
-              "max_comments": max_comments,
-              "bg_category": bg_category,
-              "auto_moderate": auto_moderate,
-              "platform": platform,
-              "published_url": published_url,
-              "publish_note": publish_note,
-              "voice_mode": voice_mode,
-              "voices": voices,
-              "op_voice": op_voice,
-              "voice_speed": voice_speed,
-              "speech_sps": speech_sps,
-              "comment_usernames": comment_usernames,
-              "include_usernames": include_usernames,
-          }
+          action = str(cfg.get("action") or "auto_produce").strip() or "auto_produce"
+          if action not in {"auto_produce", "scrape_preview", "notify_published", "send_telegram_manifest"}:
+              action = "auto_produce"
+          cfg["action"] = action
+
+          raw_tg = cfg.get("send_telegram", True)
+          if isinstance(raw_tg, bool):
+              send_tg = "true" if raw_tg else "false"
+          else:
+              send_tg = "false" if str(raw_tg).strip().lower() in {"0", "false", "no", "off"} else "true"
+
+          runner_tmp = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir())
+          runner_tmp.mkdir(parents=True, exist_ok=True)
+          config_file = runner_tmp / "su_muse_config.json"
+          config_file.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+
+          publish_note = str(cfg.get("publish_note") or "").replace("\r", " ").replace("\n", " ").strip()
           with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as fh:
-              for k, v in outputs.items():
-                  fh.write(f"{k}={v}\n")
+              fh.write(f"action={action}\n")
+              fh.write(f"config_file={config_file}\n")
+              fh.write(f"send_telegram={send_tg}\n")
+              fh.write(f"publish_note={publish_note}\n")
           PY
 
       - name: Checkout mã nguồn & kho meme/nhạc nền Su Studio
@@ -216,11 +111,8 @@ jobs:
         run: |
           pip install --quiet httpx python-dotenv pydantic google-genai edge-tts gTTS Pillow beautifulsoup4 playwright
           python -m backend.cli_pipeline \
-            --action notify_published \
-            --platform "${{ steps.params.outputs.platform }}" \
-            --published-url "${{ steps.params.outputs.published_url }}" \
-            --threads-url "${{ steps.params.outputs.threads_url }}" \
-            --publish-note "${{ steps.params.outputs.publish_note }}"
+            --config-file "${{ steps.params.outputs.config_file }}" \
+            --action notify_published
 
       # Nhánh đầy đủ: Cào Threads -> Lọc comment AI -> Phân tích 10 biểu cảm -> Render MP4 -> Release -> Telegram
       - name: Cài FFmpeg & Font Tiếng Việt (Linux Ubuntu)
@@ -254,19 +146,7 @@ jobs:
         run: |
           mkdir -p ci_output
           python -m backend.cli_pipeline \
-            --action "${{ steps.params.outputs.action }}" \
-            --threads-url "${{ steps.params.outputs.threads_url }}" \
-            --max-comments "${{ steps.params.outputs.max_comments }}" \
-            --comment-usernames "${{ steps.params.outputs.comment_usernames }}" \
-            --include-usernames "${{ steps.params.outputs.include_usernames }}" \
-            --auto-moderate "${{ steps.params.outputs.auto_moderate }}" \
-            --bg-category "${{ steps.params.outputs.bg_category }}" \
-            --voice-mode "${{ steps.params.outputs.voice_mode }}" \
-            --voices "${{ steps.params.outputs.voices }}" \
-            --op-voice "${{ steps.params.outputs.op_voice }}" \
-            --voice-speed "${{ steps.params.outputs.voice_speed }}" \
-            --speech-sps "${{ steps.params.outputs.speech_sps }}" \
-            --publish-note "${{ steps.params.outputs.publish_note }}" \
+            --config-file "${{ steps.params.outputs.config_file }}" \
             --send-telegram false \
             --out-dir ci_output
 
@@ -291,14 +171,14 @@ jobs:
           echo "VIDEO_DOWNLOAD_URL=$RELEASE_URL"
 
       - name: Gửi Video MP4, Caption & Báo Cáo Kiểm Duyệt về Telegram
-        if: steps.params.outputs.action == 'auto_produce'
+        if: steps.params.outputs.action == 'auto_produce' && steps.params.outputs.send_telegram == 'true'
         run: |
           if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
             python -m backend.cli_pipeline \
+              --config-file "${{ steps.params.outputs.config_file }}" \
               --action send_telegram_manifest \
               --out-dir ci_output \
-              --release-url "${{ steps.release.outputs.release_url }}" \
-              --publish-note "${{ steps.params.outputs.publish_note }}"
+              --release-url "${{ steps.release.outputs.release_url }}"
           else
             echo "Bỏ qua gửi Telegram vì chưa cấu hình TELEGRAM_BOT_TOKEN hoặc TELEGRAM_CHAT_ID trong Secrets."
           fi
