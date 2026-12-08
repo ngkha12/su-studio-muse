@@ -41,6 +41,20 @@ def _str2bool(v: str) -> bool:
     return str(v).strip().lower() in {"1", "true", "yes", "y", "on", "bat"}
 
 
+def _parse_include_usernames(value: str) -> list[str]:
+    """Parse a comma-separated include_usernames value, preserving order.
+
+    Usernames are matched case-insensitively, with an optional leading @
+    stripped. Duplicates in the request are dropped, keeping the first.
+    """
+    names: list[str] = []
+    for part in str(value or "").split(","):
+        name = part.strip().lstrip("@").lower()
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
 def _build_telegram_messages(
     manifest: dict,
     release_url: str = "",
@@ -113,6 +127,11 @@ async def _run_produce(args: argparse.Namespace) -> int:
     job_id = f"ci_{uuid.uuid4().hex[:8]}"
     job_dir = JOBS_DIR / job_id
 
+    include_names = _parse_include_usernames(getattr(args, "include_usernames", ""))
+    # Scrape enough candidates to find pinned comments even when they are
+    # not among the very top comments; reserve_extra=8 already adds headroom.
+    scrape_limit = max(1, args.max_comments, len(include_names))
+
     use_demo = args.demo or not (args.threads_url or "").strip()
     if use_demo:
         source_url = "demo://su-studio-sample"
@@ -122,7 +141,7 @@ async def _run_produce(args: argparse.Namespace) -> int:
         op_username, raw_cards = await scrape_threads_post(
             source_url,
             job_dir=job_dir,
-            max_comments=max(1, args.max_comments),
+            max_comments=scrape_limit,
             reserve_extra=8,
             scroll_rounds=6,
         )
@@ -131,16 +150,47 @@ async def _run_produce(args: argparse.Namespace) -> int:
     op_cards = [c for c in all_models if c.role in {"main_post", "author_chain"}]
     comment_cards = [c for c in all_models if c.role == "comment"]
 
-    rejected_info: list[dict[str, str]] = []
-    if _str2bool(args.auto_moderate) and len(comment_cards) > 0:
-        main_txt = "\n".join(c.raw_text for c in op_cards)
-        kept_comments, rejected_info = auto_curate_comments_with_ai(
-            main_txt,
-            comment_cards,
-            keep_count=args.max_comments,
-        )
+    # Pinned comments: match include_usernames (case-insensitive, in the
+    # order given) against top-level comments, first match per username.
+    # They go to the front of the kept list. Duplicates are excluded via
+    # card_id; the AI fill below still filters sales/trash comments.
+    included_comments: list = []
+    if include_names:
+        seen_ids: set[str] = set()
+        for name in include_names:
+            for c in comment_cards:
+                if c.card_id not in seen_ids and (c.username or "").strip().lstrip("@").lower() == name:
+                    included_comments.append(c)
+                    seen_ids.add(c.card_id)
+                    break
+        remaining_comments = [c for c in comment_cards if c.card_id not in seen_ids]
     else:
-        kept_comments = comment_cards[: args.max_comments]
+        remaining_comments = comment_cards
+
+    rejected_info: list[dict[str, str]] = []
+    remaining_slots = max(0, args.max_comments - len(included_comments))
+    if _str2bool(args.auto_moderate) and len(remaining_comments) > 0:
+        main_txt = "\n".join(c.raw_text for c in op_cards)
+        if remaining_slots > 0:
+            ai_kept, rejected_info = auto_curate_comments_with_ai(
+                main_txt,
+                remaining_comments,
+                keep_count=remaining_slots,
+            )
+        else:
+            ai_kept = []
+            rejected_info = [
+                {
+                    "card_id": c.card_id,
+                    "username": c.username,
+                    "text": c.raw_text[:80],
+                    "reason": "Đã đủ số lượng nhờ comment chỉ định",
+                }
+                for c in remaining_comments
+            ]
+        kept_comments = included_comments + ai_kept
+    else:
+        kept_comments = included_comments + remaining_comments[:remaining_slots]
 
     resolved_mode, allowed_voices, resolved_op_voice = resolve_voice_selection(
         args.voice_mode, args.voices, args.op_voice
@@ -201,6 +251,7 @@ async def _run_produce(args: argparse.Namespace) -> int:
             ],
         },
         "caption": caption_viral,
+        "include_usernames": include_names,
         "kept_comments": [
             {
                 "username": c.username,
@@ -306,6 +357,11 @@ def main() -> int:
     parser.add_argument("--threads-url", default="")
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--max-comments", type=int, default=5)
+    parser.add_argument(
+        "--include-usernames", default="",
+        help="comma-separated usernames to pin first, e.g. 'camtu_iee'; "
+             "AI fills the remaining slots up to --max-comments",
+    )
     parser.add_argument("--auto-moderate", default="true")
     parser.add_argument("--bg-category", default="random")
     parser.add_argument("--voice-mode", default="mix_rule")
