@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -140,4 +141,9 @@ def ensure_directories() -> None:
     # Hỗ trợ nạp session cookie Threads từ biến môi trường / GitHub Secret nếu chạy trên Cloud CI
     threads_state_env = os.getenv("THREADS_STATE_JSON", "").strip()
     if threads_state_env and not THREADS_STATE_FILE.exists():
-        THREADS_STATE_FILE.write_text(threads_state_env, encoding="utf-8")
+        try:
+            parsed_state = json.loads(threads_state_env)
+            if isinstance(parsed_state, dict) and isinstance(parsed_state.get("cookies"), list):
+                THREADS_STATE_FILE.write_text(threads_state_env, encoding="utf-8")
+        except Exception:
+            pass
