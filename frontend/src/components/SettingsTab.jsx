@@ -1,10 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Bot, CheckCircle2, Cloud, KeyRound, Loader2, LogIn, LogOut, Send, ShieldCheck } from 'lucide-react';
+import { Bot, CheckCircle2, Cloud, Loader2, LogIn, LogOut, Send } from 'lucide-react';
 import { api } from '../api';
 
 export default function SettingsTab({ health, onRefreshHealth, onToast }) {
-  const [testingGemini, setTestingGemini] = useState(false);
-  const [geminiResult, setGeminiResult] = useState(null);
   const [loggingThreads, setLoggingThreads] = useState(false);
 
   const [tgToken, setTgToken] = useState('');
@@ -17,19 +15,6 @@ export default function SettingsTab({ health, onRefreshHealth, onToast }) {
       setTgChatId(health.telegram_chat_id);
     }
   }, [health?.telegram_chat_id, tgChatId]);
-
-  const handleTestGemini = async () => {
-    setTestingGemini(true);
-    try {
-      const res = await api.testGemini();
-      setGeminiResult(res);
-      onToast(res.message, res.status === 'ok' ? 'success' : 'error');
-    } catch (err) {
-      onToast(err.message, 'error');
-    } finally {
-      setTestingGemini(false);
-    }
-  };
 
   const handleThreadsLogin = async () => {
     setLoggingThreads(true);
@@ -87,57 +72,21 @@ export default function SettingsTab({ health, onRefreshHealth, onToast }) {
 
   return (
     <div className="max-w-3xl space-y-5">
-      {/* Trạng thái Gemini Free API */}
-      <section className="rounded-2xl bg-[#121217] border border-white/[0.08] p-5 space-y-4">
+      {/* Kiến trúc Muse AI Chief Editor */}
+      <section className="rounded-2xl bg-[#121217] border border-white/[0.08] p-5 space-y-2">
         <div className="flex items-start justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#C4F82A]/15 text-[#C4F82A] flex items-center justify-center shrink-0">
-              <KeyRound className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="font-display text-base font-bold text-white">
-                Kết Nối Gemini Free API (Phân Loại Cảm Xúc & Làm Sạch Chữ)
-              </h2>
-              <p className="text-xs text-zinc-400 mt-1">
-                API Key đang được lưu bảo mật trong file <code className="font-mono text-zinc-200">.env</code>{' '}
-                phía máy chủ local, model mặc định{' '}
-                <span className="font-mono text-cyan-300">{health?.gemini_model || 'gemini-2.5-flash'}</span>.
-              </p>
-            </div>
+          <div>
+            <h2 className="font-display text-base font-bold text-white">
+              Su Studio v3 — Máy Render Thuần Túy Cho Muse AI
+            </h2>
+            <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
+              Muse AI đóng vai trò biên tập chính: chọn comment từ pool raw, viết text TTS, chỉ định giọng đọc, biểu cảm, SFX, nhạc nền và khung cảnh Việt Nam qua 1 trường JSON <code className="font-mono text-zinc-200">payload</code> duy nhất.
+            </p>
           </div>
-
-          <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${
-              health?.gemini_configured
-                ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
-                : 'bg-rose-500/10 text-rose-300 border-rose-500/30'
-            }`}
-          >
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border bg-emerald-500/10 text-emerald-300 border-emerald-500/30 shrink-0">
             <CheckCircle2 className="w-3.5 h-3.5" />
-            {health?.gemini_configured ? 'Đã Cấu Hình' : 'Thiếu Key'}
+            Sẵn Sàng
           </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={handleTestGemini}
-            disabled={testingGemini}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#C4F82A] hover:bg-[#d2ff4d] disabled:opacity-60 text-[#09090B] font-semibold text-sm"
-          >
-            {testingGemini ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
-            Kiểm Tra Kết Nối Gemini Ngay
-          </button>
-
-          {geminiResult && (
-            <span
-              className={`text-xs font-mono ${
-                geminiResult.status === 'ok' ? 'text-emerald-300' : 'text-rose-400'
-              }`}
-            >
-              {geminiResult.message}
-            </span>
-          )}
         </div>
       </section>
 
@@ -146,11 +95,11 @@ export default function SettingsTab({ health, onRefreshHealth, onToast }) {
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 className="font-display text-base font-bold text-white">
-              Phiên Đăng Nhập Meta Threads (Tuỳ Chọn)
+              Phiên Đăng Nhập Meta Threads (Cào Sâu Comment)
             </h2>
             <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
-              Mặc định Su Studio cào bài viết ở chế độ Khách (không cần đăng nhập). Tuy nhiên nếu gặp bài viết bị Threads chặn xem nhiều bình luận, bạn có thể đăng nhập 1 lần bằng tài khoản phụ để lưu cookie cục bộ tại{' '}
-              <code className="font-mono text-zinc-300">storage/auth/threads_state.json</code>.
+              Đăng nhập 1 lần để lưu cookie cục bộ tại{' '}
+              <code className="font-mono text-zinc-300">storage/auth/threads_state.json</code> giúp cào sâu pool bình luận cấp 1 mà không bị Login Wall.
             </p>
           </div>
 
@@ -201,7 +150,7 @@ export default function SettingsTab({ health, onRefreshHealth, onToast }) {
                 Thông Báo Telegram & Chạy Cloud 0đ (GitHub Actions + Muse AI)
               </h2>
               <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
-                Nhận video MP4, caption gợi ý, báo cáo lọc comment và thông báo khi Muse AI đăng video xong ngay trên Telegram — không cần bật máy 24/24.
+                Nhận video MP4, caption và thông báo khi Muse AI đăng video xong ngay trên Telegram — không cần bật máy 24/24.
               </p>
             </div>
           </div>
@@ -275,7 +224,7 @@ export default function SettingsTab({ health, onRefreshHealth, onToast }) {
             cd /Users/nguyennguyenkha/Documents/titkok && ./setup_github.sh su-studio-muse --public
           </code>
           <p className="text-[11px] text-zinc-400">
-            Lệnh này tự động tạo repo, nạp GEMINI_API_KEY + Telegram Secrets lên GitHub Actions (0đ) để Muse AI gọi xuất video và báo Telegram 24/24 mà bạn không cần mở máy. Chi tiết prompt dán cho Muse AI nằm trong file{' '}
+            Lệnh này tự động đẩy code và nạp Telegram + Threads Secrets lên GitHub Actions (0đ) để Muse AI gọi xuất video và báo Telegram 24/24. Chi tiết cấu hình xem tại{' '}
             <code className="font-mono text-zinc-200">MUSE_AI_GUIDE.md</code>.
           </p>
         </div>

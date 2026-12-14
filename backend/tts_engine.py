@@ -1,9 +1,8 @@
-"""Bộ sinh giọng đọc Tiếng Việt theo quy luật 'Mix Random Có Quy Luật' (Edge-TTS, gTTS, Gemini TTS)."""
+"""Bộ sinh giọng đọc Tiếng Việt miễn phí theo quy luật 'Mix Random Có Quy Luật' (Edge-TTS + gTTS)."""
 
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 from pathlib import Path
 import random
@@ -16,18 +15,17 @@ import wave
 
 import aiohttp
 import edge_tts
-from google import genai
-from google.genai import types
 from gtts import gTTS
 
-from .config import FFMPEG_BIN, GEMINI_API_KEY, GEMINI_TTS_MODEL
+from .config import FFMPEG_BIN
 from .models import StoryCard, VoiceModeType
 
-# Tốc độ đọc chuẩn 1.0x = 4.5 âm tiết/giây (không khóa cứng preset)
+# Tốc độ đọc chuẩn 1.0x = 4.5 âm tiết/giây; mặc định Su Studio là 1.2x = 5.4 âm tiết/giây
 BASE_SPS = 4.5
+DEFAULT_SPEED_MULT = 1.2
+DEFAULT_SPS = round(BASE_SPS * DEFAULT_SPEED_MULT, 2)
 
-# Đủ 6 Persona giọng đọc tự nhiên cho TikTok (100% Miễn phí, tốc độ nền chuẩn 1.0x)
-# Pitch chỉ tinh chỉnh nhẹ (-3Hz..+3Hz) để không bị the thé hoặc méo tiếng
+# Đủ 6 Persona giọng đọc tự nhiên cho TikTok (100% Miễn phí)
 VOICE_PERSONAS: dict[str, dict[str, Any]] = {
     "nam_hong_bien": {
         "id": "nam_hong_bien",
@@ -37,7 +35,6 @@ VOICE_PERSONAS: dict[str, dict[str, Any]] = {
         "rate_offset_pct": 2,
         "rate": "+2%",
         "pitch": "+0Hz",
-        "gemini_voice": "Puck",
         "fallback_tempo": 1.02,
     },
     "nu_ke_chuyen": {
@@ -48,7 +45,6 @@ VOICE_PERSONAS: dict[str, dict[str, Any]] = {
         "rate_offset_pct": 0,
         "rate": "+0%",
         "pitch": "+0Hz",
-        "gemini_voice": "Aoede",
         "fallback_tempo": 1.00,
     },
     "chi_google_speed": {
@@ -56,7 +52,6 @@ VOICE_PERSONAS: dict[str, dict[str, Any]] = {
         "label": "Chị Google Vô Tri",
         "engine": "gtts",
         "tempo": 1.00,
-        "gemini_voice": "Aoede",
         "fallback_tempo": 1.00,
     },
     "ba_hang_xom": {
@@ -67,7 +62,6 @@ VOICE_PERSONAS: dict[str, dict[str, Any]] = {
         "rate_offset_pct": 4,
         "rate": "+4%",
         "pitch": "+3Hz",
-        "gemini_voice": "Kore",
         "fallback_tempo": 1.04,
     },
     "khua_tau_hai": {
@@ -78,7 +72,6 @@ VOICE_PERSONAS: dict[str, dict[str, Any]] = {
         "rate_offset_pct": 6,
         "rate": "+6%",
         "pitch": "+3Hz",
-        "gemini_voice": "Puck",
         "fallback_tempo": 1.05,
     },
     "ong_chu_tram_cam": {
@@ -89,7 +82,6 @@ VOICE_PERSONAS: dict[str, dict[str, Any]] = {
         "rate_offset_pct": -4,
         "rate": "-4%",
         "pitch": "-3Hz",
-        "gemini_voice": "Charon",
         "fallback_tempo": 0.98,
     },
 }
@@ -107,10 +99,6 @@ _VOICE_ALIASES: dict[str, str] = {
     "tat_giong": "no_tts",
     "sfx": "no_tts",
     "chi_sfx": "no_tts",
-    "gemini_cam_xuc": "gemini_cam_xuc",
-    "gemini_tts": "gemini_cam_xuc",
-    "gemini": "gemini_cam_xuc",
-    "ai": "gemini_cam_xuc",
     "chi_google_speed": "chi_google_speed",
     "chi_google": "chi_google_speed",
     "google": "chi_google_speed",
@@ -120,11 +108,13 @@ _VOICE_ALIASES: dict[str, str] = {
     "thanh_nien": "nam_hong_bien",
     "hong_bien": "nam_hong_bien",
     "nam_minh": "nam_hong_bien",
+    "nam": "nam_hong_bien",
     "nu_ke_chuyen": "nu_ke_chuyen",
     "chi_dep_ke_phot": "nu_ke_chuyen",
     "chi_dep": "nu_ke_chuyen",
     "ke_phot": "nu_ke_chuyen",
     "hoai_my": "nu_ke_chuyen",
+    "nu": "nu_ke_chuyen",
     "ba_hang_xom": "ba_hang_xom",
     "ba_hang_xom_xeo_xat": "ba_hang_xom",
     "hang_xom": "ba_hang_xom",
@@ -137,19 +127,6 @@ _VOICE_ALIASES: dict[str, str] = {
     "ong_chu": "ong_chu_tram_cam",
     "bat_luc": "ong_chu_tram_cam",
     "tram_cam": "ong_chu_tram_cam",
-}
-
-GEMINI_EMOTION_PROMPTS: dict[str, str] = {
-    "laugh": "Đọc bằng giọng tiếng Việt vui nhộn, cười cợt, tấu hài nhanh gọn",
-    "happy": "Đọc bằng giọng tiếng Việt vui tươi, phấn khích, tràn đầy năng lượng",
-    "sad": "Đọc bằng giọng tiếng Việt buồn bã, trầm lắng, đồng cảm",
-    "confused": "Đọc bằng giọng tiếng Việt ngơ ngác, khó hiểu, tò mò",
-    "angry": "Đọc bằng giọng tiếng Việt bức xúc, cay cú, gay gắt",
-    "shock": "Đọc bằng giọng tiếng Việt cực kỳ bất ngờ, hốt hoảng như vừa quay xe gắt",
-    "sarcasm": "Đọc bằng giọng tiếng Việt mỉa mai, cà khịa, châm biếm sâu cay",
-    "cringe": "Đọc bằng giọng tiếng Việt ngại ngùng, sượng trân, cạn lời",
-    "approve": "Đọc bằng giọng tiếng Việt hào hứng, tán thưởng, gật gù đồng ý",
-    "fear": "Đọc bằng giọng tiếng Việt hoảng hốt, lo lắng như sắp toang",
 }
 
 
@@ -199,7 +176,7 @@ def parse_voice_list(raw: Any) -> list[str]:
         else:
             tokens = re.split(r"[,;|]+", s)
 
-    valid_pool = set(VOICE_PERSONAS.keys()) | {"gemini_cam_xuc"}
+    valid_pool = set(VOICE_PERSONAS.keys())
     norm_tokens = [normalize_voice_token(tok) for tok in tokens]
     if any(t == "mix_rule" for t in norm_tokens) and not any(t in valid_pool for t in norm_tokens):
         return []
@@ -222,7 +199,6 @@ def resolve_voice_selection(
     allowed = parse_voice_list(voices)
     raw_mode_str = str(voice_mode or "").strip()
 
-    # Trường hợp voice_mode chứa danh sách nhiều giọng cách nhau bằng dấu phẩy
     if raw_mode_str and (
         any(sep in raw_mode_str for sep in (",", ";", "|"))
         or raw_mode_str.startswith("[")
@@ -237,18 +213,15 @@ def resolve_voice_selection(
             raw_mode_str = "mix_rule"
 
     norm_mode = normalize_voice_token(raw_mode_str)
-    if norm_mode == "gemini_cam_xuc":
-        resolved_mode: VoiceModeType = "gemini_tts"
-    elif norm_mode in VOICE_PERSONAS or norm_mode in {"mix_rule", "no_tts"}:
-        resolved_mode = norm_mode  # type: ignore[assignment]
+    if norm_mode in VOICE_PERSONAS or norm_mode in {"mix_rule", "no_tts"}:
+        resolved_mode: VoiceModeType = norm_mode  # type: ignore[assignment]
     elif len(allowed) == 1:
-        single = allowed[0]
-        resolved_mode = "gemini_tts" if single == "gemini_cam_xuc" else single  # type: ignore[assignment]
+        resolved_mode = allowed[0]  # type: ignore[assignment]
     else:
         resolved_mode = "mix_rule"
 
     norm_op = normalize_voice_token(op_voice)
-    if norm_op not in (set(VOICE_PERSONAS.keys()) | {"gemini_cam_xuc"}):
+    if norm_op not in VOICE_PERSONAS:
         norm_op = None
 
     return resolved_mode, allowed, norm_op
@@ -257,12 +230,13 @@ def resolve_voice_selection(
 def resolve_speech_sps(
     voice_speed: Any = None,
     speech_sps: Any = None,
-    default_sps: float = BASE_SPS,
+    default_sps: float = DEFAULT_SPS,
 ) -> float:
     """
     Chuẩn hóa tốc độ nói từ Muse AI / CLI về chữ/giây (SPS).
+    Mặc định 1.2x (5.4 chữ/giây).
     - 'natural' / 'tu_nhien' / '0' -> 0.0 (giữ nguyên nhịp đọc tự nhiên của engine)
-    - Hệ số nhân ('0.9', '1.0x', '1.25x', '1.5', <= 2.5) -> nhân với BASE_SPS (4.5)
+    - Hệ số nhân ('0.9', '1.0x', '1.2x', '1.35', <= 2.5) -> nhân với BASE_SPS (4.5)
     - Giá trị SPS trực tiếp (> 2.5, ví dụ '5.4', '6.8') -> giữ nguyên trong khoảng 2.7..11.0
     """
     for candidate in (voice_speed, speech_sps):
@@ -297,25 +271,20 @@ def format_speed_label(speech_sps: float) -> str:
 
 
 def get_voice_catalog() -> list[dict[str, str]]:
-    """Trả về đầy đủ danh sách giọng đọc để hiển thị trên giao diện."""
-    items = [
+    """Trả về đầy đủ danh sách 6 giọng đọc miễn phí."""
+    return [
         {"id": vid, "label": info["label"], "engine": info["engine"]}
         for vid, info in VOICE_PERSONAS.items()
     ]
-    items.append({"id": "gemini_cam_xuc", "label": "Gemini Cảm Xúc AI", "engine": "gemini"})
-    return items
 
 
 def _weighted_pick(rng: random.Random, weights: dict[str, int]) -> str:
-    """Chọn ngẫu nhiên có trọng số theo bảng điểm."""
     choices = list(weights.keys())
     vals = [max(1, weights[c]) for c in choices]
     return rng.choices(choices, weights=vals, k=1)[0]
 
 
 def _voice_label(voice_id: str) -> str:
-    if voice_id == "gemini_cam_xuc":
-        return "Gemini Cảm Xúc AI"
     if voice_id == "no_tts":
         return "Tắt giọng (Chỉ SFX)"
     return VOICE_PERSONAS.get(voice_id, {}).get("label", voice_id)
@@ -331,19 +300,17 @@ def assign_voices_with_rules(
     pinned_card_voices: Optional[dict[str, str]] = None,
 ) -> list[StoryCard]:
     """
-    Gán giọng đọc linh hoạt (tham số payload > phân tích sơ bộ):
-    - Hỗ trợ ghim cứng giọng theo từng card_id qua pinned_card_voices (luôn ưu tiên tuyệt đối).
-    - Hỗ trợ tắt giọng (no_tts), dùng 1 giọng cố định, hoặc mix theo quy luật trên 6 giọng / allowed_voices.
-    1. Chủ tus (main_post + author_chain) giữ đúng 1 giọng nhất quán (hoặc op_voice / pinned nếu chỉ định).
-    2. Cùng 1 người comment xuất hiện lại giữ nguyên giọng cũ của người đó nếu không đụng giọng liền kề.
-    3. Hai thẻ liên tiếp không trùng giọng (kể cả né giọng đã ghim ở thẻ trước và thẻ kế tiếp).
-    4. Trọng số chọn giọng ưu tiên theo nhãn biểu cảm từng câu.
+    Gán giọng đọc theo quy luật (giọng Muse ghim từng thẻ qua pinned_card_voices luôn được ưu tiên tuyệt đối):
+    1. Chủ tus (main_post + author_chain) giữ nhất quán 1 giọng (hoặc op_voice / pinned).
+    2. Cùng 1 người bình luận giữ nguyên giọng cũ nếu không trùng liền kề.
+    3. Hai thẻ liên tiếp không trùng giọng.
+    4. Ưu tiên trọng số giọng phù hợp biểu cảm từng thẻ.
     """
     if not cards:
         return cards
 
     norm_mode = normalize_voice_token(voice_mode) or "mix_rule"
-    valid_pool = set(VOICE_PERSONAS.keys()) | {"gemini_cam_xuc"}
+    valid_pool = set(VOICE_PERSONAS.keys())
     pinned: dict[str, str] = {}
     for cid, raw_v in (pinned_card_voices or {}).items():
         nv = normalize_voice_token(raw_v)
@@ -361,7 +328,6 @@ def assign_voices_with_rules(
     if norm_op_override not in valid_pool:
         norm_op_override = None
 
-    # Chế độ chọn cố định 1 giọng duy nhất (áp dụng cho bất kỳ giọng nào hoặc Gemini TTS)
     if norm_mode in valid_pool:
         for c in cards:
             if c.card_id in pinned:
@@ -382,7 +348,6 @@ def assign_voices_with_rules(
     if not pool:
         pool = list(VOICE_PERSONAS.keys())
 
-    # Quy luật 1: Chọn giọng chủ tus (ưu tiên op_voice chỉ định, nếu không thì chọn hợp giới tính trong pool)
     if norm_op_override:
         chosen_op_voice = norm_op_override
     elif op_gender_guess == "female":
@@ -405,7 +370,6 @@ def assign_voices_with_rules(
             vid = chosen_op_voice
         else:
             next_pinned = pinned.get(cards[idx + 1].card_id) if idx + 1 < len(cards) else None
-            # Quy luật 2: Nếu người bình luận đã có giọng nằm trong pool và không đụng thẻ trước/kế tiếp thì giữ lại
             existing = user_voice_map.get(card.username)
             if (
                 existing in pool
@@ -414,11 +378,9 @@ def assign_voices_with_rules(
             ):
                 vid = existing
             else:
-                # Quy luật 3 & 4: Trọng số đồng đều + ưu tiên theo cảm xúc + né prev_voice & next_pinned
-                emo = card.meme.emotion if card.meme else "laugh"
+                emo = card.emotion or (card.meme.emotion if card.meme else "laugh")
                 base_weights: dict[str, int] = {v: 3 for v in pool}
 
-                boosts: dict[str, int] = {}
                 if emo in {"sarcasm", "cringe"}:
                     boosts = {"chi_google_speed": 4, "ba_hang_xom": 3}
                 elif emo in {"laugh", "happy", "approve"}:
@@ -461,12 +423,10 @@ def get_wav_duration(wav_path: Path) -> float:
 
 
 def _count_vietnamese_syllables(text: str) -> int:
-    """Đếm số âm tiết (chữ) tiếng Việt để tính tốc độ đọc chuẩn."""
     return len(re.findall(r"[0-9A-Za-zÀ-ỹ]+", text or ""))
 
 
 def _build_atempo_filter(ratio: float) -> list[str]:
-    """Tạo chuỗi filter atempo an toàn cho mọi tỷ lệ tốc độ (FFmpeg giới hạn 0.5..2.0 mỗi bước)."""
     r = max(0.55, min(3.2, float(ratio)))
     parts: list[str] = []
     while r > 1.95:
@@ -484,38 +444,22 @@ def _normalize_wav_to_reading_speed(
     src_path: Path,
     dst_wav: Path,
     spoken_text: str,
-    target_sps: float = BASE_SPS,
+    target_sps: float = DEFAULT_SPS,
     base_tempo: float = 1.0,
 ) -> float:
-    """
-    Chuẩn hóa file audio về WAV 44100Hz stereo 16-bit, cắt khoảng lặng thừa đầu/cuối
-    và điều chỉnh WSOLA atempo theo tốc độ target_sps yêu cầu (nếu target_sps <= 0 thì giữ tốc độ gốc).
-    """
+    """Chuẩn hóa file audio về WAV 44100Hz stereo 16-bit, cắt khoảng lặng thừa và chỉnh tốc độ đọc."""
     step1_wav = dst_wav.with_suffix(".step1.wav")
     filters: list[str] = []
     filters.extend(_build_atempo_filter(base_tempo))
-
-    # Chỉ cắt khoảng lặng chết ở đầu và cuối câu để không nuốt chữ ở giữa
     filters.append(
         "silenceremove=start_periods=1:start_duration=0.02:start_threshold=-48dB,"
         "areverse,silenceremove=start_periods=1:start_duration=0.03:start_threshold=-48dB,areverse"
     )
 
     cmd1 = [
-        FFMPEG_BIN,
-        "-y",
-        "-i",
-        str(src_path),
-        "-af",
-        ",".join(filters),
-        "-ar",
-        "44100",
-        "-ac",
-        "2",
-        "-sample_fmt",
-        "s16",
-        "-c:a",
-        "pcm_s16le",
+        FFMPEG_BIN, "-y", "-i", str(src_path),
+        "-af", ",".join(filters),
+        "-ar", "44100", "-ac", "2", "-sample_fmt", "s16", "-c:a", "pcm_s16le",
         str(step1_wav),
     ]
     subprocess.run(cmd1, capture_output=True, check=True, timeout=45)
@@ -529,20 +473,9 @@ def _normalize_wav_to_reading_speed(
             tempo_chain = _build_atempo_filter(pace_ratio)
             if tempo_chain:
                 cmd2 = [
-                    FFMPEG_BIN,
-                    "-y",
-                    "-i",
-                    str(step1_wav),
-                    "-af",
-                    ",".join(tempo_chain),
-                    "-ar",
-                    "44100",
-                    "-ac",
-                    "2",
-                    "-sample_fmt",
-                    "s16",
-                    "-c:a",
-                    "pcm_s16le",
+                    FFMPEG_BIN, "-y", "-i", str(step1_wav),
+                    "-af", ",".join(tempo_chain),
+                    "-ar", "44100", "-ac", "2", "-sample_fmt", "s16", "-c:a", "pcm_s16le",
                     str(dst_wav),
                 ]
                 subprocess.run(cmd2, capture_output=True, check=True, timeout=45)
@@ -558,9 +491,8 @@ def _synthesize_gtts_to_wav(
     text: str,
     dst_wav: Path,
     tempo: float = 1.0,
-    target_sps: float = BASE_SPS,
+    target_sps: float = DEFAULT_SPS,
 ) -> float:
-    """Sinh audio bằng gTTS giữ nguyên tông chuẩn (không pitch-up) rồi chuẩn hóa tốc độ."""
     tmp_mp3 = dst_wav.with_suffix(".gtts.mp3")
     tts = gTTS(text=text, lang="vi", slow=False)
     tts.save(str(tmp_mp3))
@@ -578,9 +510,8 @@ async def _synthesize_edge_to_wav(
     edge_voice: str,
     rate: str,
     pitch: str,
-    target_sps: float = BASE_SPS,
+    target_sps: float = DEFAULT_SPS,
 ) -> float:
-    """Sinh audio bằng Microsoft Edge-TTS (IPv4 + timeout 24s) rồi chuẩn hóa tốc độ."""
     tmp_mp3 = dst_wav.with_suffix(".edge.mp3")
     last_exc: Optional[Exception] = None
     try:
@@ -607,99 +538,22 @@ async def _synthesize_edge_to_wav(
     raise last_exc or RuntimeError("Edge-TTS không phản hồi")
 
 
-def _synthesize_gemini_tts_to_wav(
-    text: str,
-    dst_wav: Path,
-    emotion: str = "laugh",
-    api_key: Optional[str] = None,
-    target_sps: float = BASE_SPS,
-    voice_name: Optional[str] = None,
-    base_tempo: float = 1.0,
-) -> float:
-    """Sinh audio biểu cảm tiếng Việt bằng Gemini 2.5 Flash Preview TTS (v1alpha)."""
-    key = (api_key or GEMINI_API_KEY).strip()
-    if not key:
-        raise ValueError("Thiếu GEMINI_API_KEY")
-
-    style_prompt = GEMINI_EMOTION_PROMPTS.get(emotion, GEMINI_EMOTION_PROMPTS["laugh"])
-    chosen_voice = voice_name or ("Kore" if emotion in {"sad", "sarcasm", "cringe"} else "Puck")
-
-    client = genai.Client(api_key=key, http_options={"api_version": "v1alpha"})
-    response = client.models.generate_content(
-        model=GEMINI_TTS_MODEL,
-        contents=f"{style_prompt}. Hãy đọc tự nhiên, rõ ràng câu tiếng Việt sau:\n{text}",
-        config=types.GenerateContentConfig(
-            response_modalities=["AUDIO"],
-            speech_config=types.SpeechConfig(
-                voice_config=types.VoiceConfig(
-                    prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=chosen_voice)
-                )
-            ),
-        ),
-    )
-
-    inline = response.candidates[0].content.parts[0].inline_data
-    raw_bytes = inline.data if isinstance(inline.data, bytes) else base64.b64decode(inline.data)
-    mime = (inline.mime_type or "").lower()
-
-    tmp_pcm = dst_wav.with_suffix(".gemini.raw")
-    tmp_wav = dst_wav.with_suffix(".gemini.wav")
-    try:
-        if "pcm" in mime or "l16" in mime or not raw_bytes.startswith(b"RIFF"):
-            tmp_pcm.write_bytes(raw_bytes)
-            with wave.open(str(tmp_wav), "wb") as wf:
-                wf.setnchannels(1)
-                wf.setsampwidth(2)
-                wf.setframerate(24000)
-                wf.writeframes(raw_bytes)
-            return _normalize_wav_to_reading_speed(tmp_wav, dst_wav, text, target_sps=target_sps, base_tempo=base_tempo)
-        else:
-            tmp_wav.write_bytes(raw_bytes)
-            return _normalize_wav_to_reading_speed(tmp_wav, dst_wav, text, target_sps=target_sps, base_tempo=base_tempo)
-    finally:
-        tmp_pcm.unlink(missing_ok=True)
-        tmp_wav.unlink(missing_ok=True)
-
-
 async def synthesize_voice_wav(
     text: str,
     voice_id: str,
     dst_wav: Path,
     emotion: str = "laugh",
-    target_sps: float = BASE_SPS,
+    target_sps: float = DEFAULT_SPS,
 ) -> float:
-    """
-    Hàm tổng hợp tạo giọng đọc WAV chuẩn hóa tốc độ cho một câu tiếng Việt.
-    Nếu Edge-TTS lỗi trên giọng Nam/Nữ -> fallback ưu tiên sang Gemini TTS đúng giới tính Nam/Nữ trước,
-    tránh tình trạng giọng Nam bị biến thành Chị Google tăng pitch.
-    """
+    """Tổng hợp giọng đọc WAV chuẩn hóa tốc độ bằng Edge-TTS (fallback tự động sang gTTS)."""
     dst_wav.parent.mkdir(parents=True, exist_ok=True)
-    spoken = (text or "").strip()
-    if not spoken:
-        spoken = "Nội dung bài viết"
+    spoken = (text or "").strip() or "Nội dung bài viết"
 
     norm_vid = normalize_voice_token(voice_id) or "nam_hong_bien"
     if norm_vid == "no_tts":
         return 0.0
 
-    if target_sps > 0:
-        speed_mult = max(0.6, min(2.5, float(target_sps) / BASE_SPS))
-    else:
-        speed_mult = 1.0
-
-    gemini_tempo = max(0.85, min(1.5, speed_mult)) if target_sps > 0 else 1.0
-
-    if norm_vid == "gemini_cam_xuc":
-        try:
-            dur = await asyncio.to_thread(
-                _synthesize_gemini_tts_to_wav, spoken, dst_wav, emotion, None, target_sps, None, gemini_tempo
-            )
-            if dur > 0.2:
-                return dur
-        except Exception:
-            pass
-        norm_vid = "chi_google_speed" if emotion in {"sarcasm", "cringe"} else "nam_hong_bien"
-
+    speed_mult = max(0.6, min(2.5, float(target_sps) / BASE_SPS)) if target_sps > 0 else 1.0
     persona = VOICE_PERSONAS.get(norm_vid, VOICE_PERSONAS["nam_hong_bien"])
     gtts_tempo = (
         max(0.75, min(1.85, float(persona.get("tempo", 1.0)) * speed_mult))
@@ -709,11 +563,7 @@ async def synthesize_voice_wav(
 
     if persona["engine"] == "gtts":
         return await asyncio.to_thread(
-            _synthesize_gtts_to_wav,
-            spoken,
-            dst_wav,
-            gtts_tempo,
-            target_sps,
+            _synthesize_gtts_to_wav, spoken, dst_wav, gtts_tempo, target_sps
         )
 
     if target_sps > 0:
@@ -737,33 +587,12 @@ async def synthesize_voice_wav(
     except Exception:
         pass
 
-    # Fallback 1: Thử Gemini TTS với giọng đúng giới tính (Puck/Charon cho nam, Aoede/Kore cho nữ)
-    try:
-        dur = await asyncio.to_thread(
-            _synthesize_gemini_tts_to_wav,
-            spoken,
-            dst_wav,
-            emotion,
-            None,
-            target_sps,
-            persona.get("gemini_voice"),
-            gemini_tempo,
-        )
-        if dur > 0.2:
-            return dur
-    except Exception:
-        pass
-
-    # Fallback 2: Cuối cùng mới dùng gTTS chuẩn (tuyệt đối không pitch-up làm méo giọng)
+    # Fallback sang gTTS chuẩn khi Edge-TTS tạm thời gián đoạn
     fallback_tempo = (
         max(0.75, min(1.85, float(persona.get("fallback_tempo", 1.0)) * speed_mult))
         if target_sps > 0
         else float(persona.get("fallback_tempo", 1.0))
     )
     return await asyncio.to_thread(
-        _synthesize_gtts_to_wav,
-        spoken,
-        dst_wav,
-        fallback_tempo,
-        target_sps,
+        _synthesize_gtts_to_wav, spoken, dst_wav, fallback_tempo, target_sps
     )

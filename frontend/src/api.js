@@ -185,7 +185,6 @@ export const api = {
       method: 'DELETE',
     }),
 
-  testGemini: () => request('/api/settings/test-gemini'),
   threadsLogin: () => request('/api/settings/threads-login', { method: 'POST' }),
   threadsLogout: () => request('/api/settings/threads-login', { method: 'DELETE' }),
 

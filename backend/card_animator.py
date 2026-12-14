@@ -1,0 +1,372 @@
+"""Engine tạo animation xếp hàng thẻ (card_stack) mượt với vật lý lò xo giảm chấn.
+
+Áp dụng trực tiếp nguyên tắc từ 2 bộ skill motion design trên GitHub:
+- LottieFiles/motion-design-skill: card entrance 300-420ms, vật liệu giấy overshoot nhẹ 3.5-4.5%,
+  exit bằng ~70% thời gian entrance, thứ tự chiều sâu rõ ràng.
+- kylezantos/design-motion-principles (Emil Kowalski / Sonner stack): KHÔNG bao giờ scale từ 0
+  (bắt đầu từ scale 0.91 -> 1.00), thẻ mới nổi bật phía trước, thẻ cũ trượt lùi ra sau thu nhỏ
+  và phủ tối mượt theo từng bậc chiều sâu.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+from pathlib import Path
+import subprocess
+from typing import Optional
+
+from PIL import Image, ImageEnhance
+
+from .config import FFMPEG_BIN
+
+FPS = 30
+FRAME_W = 1080
+STACK_CANVAS_H = 1520
+STACK_CANVAS_Y = 160  # Vùng an toàn 9:16 (tránh thanh trạng thái trên & cụm nút TikTok dưới)
+
+TRANSITION_DUR = 0.42
+IMAGE_POP_DUR = 0.30
+MAX_VISIBLE_BEHIND = 2  # Tổng 3 thẻ cùng lúc: 1 thẻ chính sáng phía trước + 2 thẻ cũ xếp hàng sau
+
+# Cấu hình hình học từng bậc chiều sâu trong hàng đợi
+# slot 0: thẻ chính sáng nổi bật ở trước
+# slot 1: thẻ ngay trước bị đẩy lùi ra sau & phủ tối
+# slot 2: thẻ cũ hơn ở phía sau nữa & phủ tối sâu hơn
+# slot 3: trạng thái trượt thoát khỏi hàng
+SLOT_CONFIGS = [
+    {"dy": 0.0, "scale": 1.00, "dim": 0.00, "alpha": 1.00},
+    {"dy": -78.0, "scale": 0.92, "dim": 0.46, "alpha": 0.94},
+    {"dy": -142.0, "scale": 0.84, "dim": 0.66, "alpha": 0.76},
+    {"dy": -192.0, "scale": 0.76, "dim": 0.80, "alpha": 0.00},
+]
+
+
+@dataclass
+class StackClipSegment:
+    """Một đoạn overlay (clip chuyển cảnh RGBA ngắn hoặc ảnh tĩnh đứng yên) cho FFmpeg."""
+
+    file_path: Path
+    start_t: float
+    end_t: float
+    is_animated_video: bool
+    y_pos: int = STACK_CANVAS_Y
+
+
+def _spring_underdamped(u: float, stiffness: float = 240.0, damping: float = 18.5, mass: float = 1.0) -> float:
+    """
+    Dao động điều hòa tắt dần (underdamped spring) chuẩn vật lý cho độ nảy nhẹ ~4% của thẻ giấy.
+    Chuẩn hóa để p(0) = 0 và p(1) = 1 mượt không khựng ở khung cuối.
+    """
+    if u <= 0.0:
+        return 0.0
+    if u >= 1.0:
+        return 1.0
+
+    # Quy đổi u in [0, 1] sang thời gian vật lý t in [0, 0.56s]
+    t_max = 0.56
+    t = u * t_max
+    w0 = math.sqrt(stiffness / mass)
+    zeta = damping / (2.0 * math.sqrt(stiffness * mass))
+
+    def _raw(tv: float) -> float:
+        if zeta < 1.0:
+            wd = w0 * math.sqrt(1.0 - zeta * zeta)
+            return 1.0 - math.exp(-zeta * w0 * tv) * (
+                math.cos(wd * tv) + (zeta * w0 / wd) * math.sin(wd * tv)
+            )
+        return 1.0 - math.exp(-w0 * tv) * (1.0 + w0 * tv)
+
+    val = _raw(t)
+    end_val = _raw(t_max)
+    if abs(end_val) > 1e-6:
+        val = val / end_val
+    # Blend nhẹ ở 12% cuối để khớp tuyệt đối 1.0 tại u=1
+    if u > 0.88:
+        blend = (u - 0.88) / 0.12
+        val = val * (1.0 - blend) + 1.0 * blend
+    return val
+
+
+def _ease_out_cubic(u: float) -> float:
+    u = max(0.0, min(1.0, u))
+    return 1.0 - (1.0 - u) ** 3
+
+
+def _ease_in_quad(u: float) -> float:
+    u = max(0.0, min(1.0, u))
+    return u * u
+
+
+def _lerp(a: float, b: float, t: float) -> float:
+    return a + (b - a) * t
+
+
+def _transform_card_rgba(
+    card_img: Image.Image,
+    scale: float,
+    dim: float,
+    alpha: float,
+) -> Optional[Image.Image]:
+    """Scale, phủ tối mượt trên nền thẻ (giữ nguyên viền trong suốt) và áp opacity."""
+    if alpha <= 0.01 or scale <= 0.1:
+        return None
+
+    orig_w, orig_h = card_img.size
+    new_w = max(8, int(round(orig_w * scale)))
+    new_h = max(8, int(round(orig_h * scale)))
+
+    if new_w != orig_w or new_h != orig_h:
+        im = card_img.resize((new_w, new_h), Image.Resampling.BILINEAR)
+    else:
+        im = card_img.copy()
+
+    if dim > 0.01:
+        r, g, b, a = im.split()
+        rgb = Image.merge("RGB", (r, g, b))
+        # Giảm độ sáng vùng thẻ phía sau để tạo chiều sâu rõ rệt và làm nổi thẻ chính phía trước
+        dark_rgb = ImageEnhance.Brightness(rgb).enhance(max(0.12, 1.0 - dim))
+        dr, dg, db = dark_rgb.split()
+        im = Image.merge("RGBA", (dr, dg, db, a))
+
+    if alpha < 0.995:
+        r, g, b, a = im.split()
+        a = a.point(lambda px: int(px * alpha))
+        im = Image.merge("RGBA", (r, g, b, a))
+
+    return im
+
+
+def _paste_centered(canvas: Image.Image, layer: Optional[Image.Image], y_top: float) -> None:
+    if layer is None:
+        return
+    x = (FRAME_W - layer.width) // 2
+    y = int(round(y_top))
+    canvas.alpha_composite(layer, dest=(x, y))
+
+
+def _compute_active_y_local(card_h: int, preferred_screen_y: int) -> float:
+    """Tính tọa độ Y trong canvas stack sao cho cả thẻ chính lẫn 2 thẻ xếp phía sau đều nằm gọn vùng an toàn."""
+    preferred_local = float(preferred_screen_y - STACK_CANVAS_Y)
+    min_local = 200.0  # Chừa chỗ cho 2 thẻ xếp lùi phía trên (-78px, -142px) hiển thị rõ header/mép thẻ
+    max_local = max(min_local, float(STACK_CANVAS_H - card_h - 36))
+    return max(min_local, min(preferred_local, max_local))
+
+
+def _render_stack_frame(
+    history_imgs: list[Image.Image],
+    new_img: Image.Image,
+    u: float,
+    active_y_local: float,
+) -> Image.Image:
+    """
+    Vẽ 1 khung hình RGBA 1080xSTACK_CANVAS_H tại tiến độ chuyển cảnh u in [0, 1].
+    history_imgs: danh sách thẻ cũ gần nhất trước đó, sắp xếp từ mới nhất -> cũ nhất:
+      history_imgs[0] đang từ slot 0 -> slot 1
+      history_imgs[1] đang từ slot 1 -> slot 2
+      history_imgs[2] đang từ slot 2 -> slot 3 (trượt thoát & mờ dần)
+    """
+    canvas = Image.new("RGBA", (FRAME_W, STACK_CANVAS_H), (0, 0, 0, 0))
+    sp_front = _spring_underdamped(u, stiffness=245.0, damping=18.2)
+    sp_back = _spring_underdamped(u, stiffness=215.0, damping=21.5)
+
+    # Vẽ từ xa tới gần (Painter's Algorithm): slot 2->3, slot 1->2, slot 0->1, rồi thẻ mới vào slot 0
+    max_hist = min(len(history_imgs), MAX_VISIBLE_BEHIND + 1)
+    for depth in range(max_hist - 1, -1, -1):
+        img = history_imgs[depth]
+        src_cfg = SLOT_CONFIGS[depth]
+        dst_cfg = SLOT_CONFIGS[min(depth + 1, len(SLOT_CONFIGS) - 1)]
+
+        if depth >= MAX_VISIBLE_BEHIND:
+            # Thẻ ở cuối hàng thoát nhanh hơn (70% thời gian vào)
+            eu = min(1.0, u / 0.70)
+            p_move = _ease_out_cubic(eu)
+            p_alpha = 1.0 - _ease_in_quad(eu)
+            dy = _lerp(src_cfg["dy"], dst_cfg["dy"], p_move)
+            sc = _lerp(src_cfg["scale"], dst_cfg["scale"], p_move)
+            dm = _lerp(src_cfg["dim"], dst_cfg["dim"], p_move)
+            al = src_cfg["alpha"] * p_alpha
+        else:
+            dy = _lerp(src_cfg["dy"], dst_cfg["dy"], sp_back)
+            sc = _lerp(src_cfg["scale"], dst_cfg["scale"], sp_back)
+            dm = _lerp(src_cfg["dim"], dst_cfg["dim"], _ease_out_cubic(u))
+            al = _lerp(src_cfg["alpha"], dst_cfg["alpha"], _ease_out_cubic(u))
+
+        layer = _transform_card_rgba(img, scale=sc, dim=dm, alpha=al)
+        _paste_centered(canvas, layer, active_y_local + dy)
+
+    # Thẻ mới ở phía trước: trồi lên từ dưới + scale 0.91 -> 1.00 (overshoot nhẹ) + sáng nổi bật
+    front_dy = 128.0 * (1.0 - sp_front)
+    front_scale = 0.91 + 0.09 * sp_front
+    front_alpha = _ease_out_cubic(min(1.0, u / 0.42))
+    front_layer = _transform_card_rgba(new_img, scale=front_scale, dim=0.0, alpha=front_alpha)
+    _paste_centered(canvas, front_layer, active_y_local + front_dy)
+
+    return canvas
+
+
+def _encode_frames_to_rgba_mov(frames: list[Image.Image], dst_mov: Path, fps: int = FPS) -> bool:
+    """Đóng gói chuỗi khung hình RGBA (10-14 frame) thành file .mov codec PNG lossless có kênh alpha."""
+    if not frames:
+        return False
+    w, h = frames[0].size
+    cmd = [
+        FFMPEG_BIN, "-y",
+        "-f", "rawvideo",
+        "-pix_fmt", "rgba",
+        "-s", f"{w}x{h}",
+        "-r", str(fps),
+        "-i", "pipe:0",
+        "-c:v", "png",
+        "-pix_fmt", "rgba",
+        str(dst_mov),
+    ]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    assert proc.stdin is not None
+    try:
+        for fr in frames:
+            proc.stdin.write(fr.tobytes())
+        proc.stdin.close()
+    except Exception:
+        proc.kill()
+        return False
+    _, _ = proc.communicate(timeout=60)
+    return proc.returncode == 0 and dst_mov.exists() and dst_mov.stat().st_size > 200
+
+
+def build_card_stack_segments(
+    card_entries: list[tuple[Path, float, float]],
+    render_tmp: Path,
+    preferred_screen_y: int = 430,
+) -> list[StackClipSegment]:
+    """
+    Sinh toàn bộ các đoạn animation xếp hàng cho danh sách thẻ [(card_png, start_t, end_t), ...].
+    Mỗi thẻ gồm:
+      1) Clip chuyển cảnh 0.42s (~13 frame RGBA mượt 30fps với spring bounce)
+      2) 1 ảnh PNG tĩnh cho phần còn lại của thẻ để FFmpeg render siêu nhanh.
+    """
+    segments: list[StackClipSegment] = []
+    history_imgs: list[Image.Image] = []  # Mới nhất ở đầu danh sách
+
+    for idx, (card_path, start_t, end_t) in enumerate(card_entries):
+        if not card_path.exists() or end_t <= start_t + 0.05:
+            continue
+        with Image.open(card_path) as raw_im:
+            new_img = raw_im.convert("RGBA")
+
+        active_y_local = _compute_active_y_local(new_img.height, preferred_screen_y)
+        dur = end_t - start_t
+        trans_dur = min(TRANSITION_DUR, max(0.18, dur * 0.45))
+        n_frames = max(6, int(round(trans_dur * FPS)))
+        actual_trans_dur = n_frames / float(FPS)
+
+        # Sinh n_frames khung hình chuyển cảnh lò xo
+        anim_frames: list[Image.Image] = []
+        for f_idx in range(n_frames):
+            u = f_idx / float(max(1, n_frames - 1))
+            anim_frames.append(_render_stack_frame(history_imgs, new_img, u, active_y_local))
+
+        mov_path = render_tmp / f"stack_anim_{idx:02d}.mov"
+        if _encode_frames_to_rgba_mov(anim_frames, mov_path, fps=FPS):
+            segments.append(
+                StackClipSegment(
+                    file_path=mov_path,
+                    start_t=start_t,
+                    end_t=min(end_t, start_t + actual_trans_dur),
+                    is_animated_video=True,
+                    y_pos=STACK_CANVAS_Y,
+                )
+            )
+            hold_start = start_t + actual_trans_dur
+        else:
+            hold_start = start_t
+
+        # Khung tĩnh sau khi thẻ đã nảy ổn định tại vị trí chính
+        if hold_start < end_t - 0.01:
+            settled_frame = anim_frames[-1]
+            hold_png = render_tmp / f"stack_hold_{idx:02d}.png"
+            settled_frame.save(hold_png, "PNG")
+            segments.append(
+                StackClipSegment(
+                    file_path=hold_png,
+                    start_t=hold_start,
+                    end_t=end_t,
+                    is_animated_video=False,
+                    y_pos=STACK_CANVAS_Y,
+                )
+            )
+
+        # Đẩy thẻ vừa hiển thị vào đầu hàng lịch sử để làm thẻ nền cho lượt tiếp theo
+        history_imgs.insert(0, new_img)
+        if len(history_imgs) > MAX_VISIBLE_BEHIND + 1:
+            history_imgs.pop()
+
+    return segments
+
+
+def build_attachment_pop_segments(
+    att_entries: list[tuple[Path, float, float]],
+    render_tmp: Path,
+) -> list[StackClipSegment]:
+    """Tạo hiệu ứng pop-in lò xo mượt cho ảnh đính kèm của bài viết/comment."""
+    segments: list[StackClipSegment] = []
+    for idx, (img_path, start_t, end_t) in enumerate(att_entries):
+        if not img_path.exists() or end_t <= start_t + 0.1:
+            continue
+        with Image.open(img_path) as raw_im:
+            im = raw_im.convert("RGBA")
+        # Đảm bảo ảnh đính kèm gọn trong chiều rộng 944px và cao tối đa 1240px
+        scale_fit = min(944.0 / max(1, im.width), 1240.0 / max(1, im.height), 1.0)
+        if scale_fit < 0.999:
+            im = im.resize(
+                (int(round(im.width * scale_fit)), int(round(im.height * scale_fit))),
+                Image.Resampling.LANCZOS,
+            )
+
+        dur = end_t - start_t
+        pop_dur = min(IMAGE_POP_DUR, max(0.16, dur * 0.35))
+        n_frames = max(5, int(round(pop_dur * FPS)))
+        actual_pop = n_frames / float(FPS)
+        target_y = (STACK_CANVAS_H - im.height) / 2.0
+
+        frames: list[Image.Image] = []
+        for f_idx in range(n_frames):
+            u = f_idx / float(max(1, n_frames - 1))
+            sp = _spring_underdamped(u, stiffness=260.0, damping=19.5)
+            sc = 0.92 + 0.08 * sp
+            dy = 56.0 * (1.0 - sp)
+            al = _ease_out_cubic(min(1.0, u / 0.45))
+            canvas = Image.new("RGBA", (FRAME_W, STACK_CANVAS_H), (0, 0, 0, 0))
+            layer = _transform_card_rgba(im, scale=sc, dim=0.0, alpha=al)
+            _paste_centered(canvas, layer, target_y + dy)
+            frames.append(canvas)
+
+        mov_path = render_tmp / f"att_anim_{idx:02d}.mov"
+        if _encode_frames_to_rgba_mov(frames, mov_path, fps=FPS):
+            segments.append(
+                StackClipSegment(
+                    file_path=mov_path,
+                    start_t=start_t,
+                    end_t=min(end_t, start_t + actual_pop),
+                    is_animated_video=True,
+                    y_pos=STACK_CANVAS_Y,
+                )
+            )
+            hold_start = start_t + actual_pop
+        else:
+            hold_start = start_t
+
+        if hold_start < end_t - 0.01:
+            hold_png = render_tmp / f"att_hold_{idx:02d}.png"
+            frames[-1].save(hold_png, "PNG")
+            segments.append(
+                StackClipSegment(
+                    file_path=hold_png,
+                    start_t=hold_start,
+                    end_t=end_t,
+                    is_animated_video=False,
+                    y_pos=STACK_CANVAS_Y,
+                )
+            )
+
+    return segments

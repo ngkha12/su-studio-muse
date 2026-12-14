@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       payload:
-        description: "JSON cấu hình toàn diện Su Studio (action, threads_url, giọng, tốc độ, sfx, meme, bgm, comment...)"
+        description: "JSON cấu hình Su Studio (mode: scrape|storyboard, threads_url, cards, skip_author_chain, bg_category, bgm_track, voice_speed, transition, max_comments)"
         required: false
-        default: '{"action":"auto_produce"}'
+        default: '{"mode":"scrape"}'
         type: string
 
   repository_dispatch:
@@ -21,8 +21,6 @@ jobs:
     timeout-minutes: 20
 
     env:
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      GEMINI_MODEL: gemini-2.5-flash
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       THREADS_STATE_JSON: ${{ secrets.THREADS_STATE_JSON }}
@@ -72,10 +70,23 @@ jobs:
               inputs = event_data.get("inputs") or {}
               cfg.update(parse_obj(inputs.get("payload")))
 
-          action = str(cfg.get("action") or "auto_produce").strip() or "auto_produce"
-          if action not in {"auto_produce", "scrape_preview", "notify_published", "send_telegram_manifest"}:
-              action = "auto_produce"
-          cfg["action"] = action
+          mode = str(cfg.get("mode") or "").strip().lower()
+          action = str(cfg.get("action") or "").strip()
+
+          if action == "notify_published":
+              eff_action = "notify_published"
+          elif action == "send_telegram_manifest":
+              eff_action = "send_telegram_manifest"
+          elif mode in {"scrape", "scrape_preview", "pool"} or action == "scrape_preview":
+              eff_action = "scrape_preview"
+              cfg["mode"] = "scrape"
+          elif mode in {"storyboard", "render", "cards"} or (isinstance(cfg.get("cards"), list) and len(cfg["cards"]) > 0):
+              eff_action = "auto_produce"
+              cfg["mode"] = "storyboard"
+          else:
+              eff_action = "auto_produce"
+
+          cfg["action"] = eff_action
 
           raw_tg = cfg.get("send_telegram", True)
           if isinstance(raw_tg, bool):
@@ -90,13 +101,14 @@ jobs:
 
           publish_note = str(cfg.get("publish_note") or "").replace("\r", " ").replace("\n", " ").strip()
           with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as fh:
-              fh.write(f"action={action}\n")
+              fh.write(f"action={eff_action}\n")
+              fh.write(f"mode={cfg.get('mode', '')}\n")
               fh.write(f"config_file={config_file}\n")
               fh.write(f"send_telegram={send_tg}\n")
               fh.write(f"publish_note={publish_note}\n")
           PY
 
-      - name: Checkout mã nguồn & kho meme/nhạc nền Su Studio
+      - name: Checkout mã nguồn & kho tài nguyên Su Studio
         uses: actions/checkout@v4
 
       - name: Cài Python 3.12
@@ -109,12 +121,12 @@ jobs:
       - name: Gửi thông báo đã đăng bài qua Telegram
         if: steps.params.outputs.action == 'notify_published'
         run: |
-          pip install --quiet httpx python-dotenv pydantic google-genai edge-tts gTTS Pillow beautifulsoup4 playwright
+          pip install --quiet fastapi httpx python-dotenv pydantic edge-tts gTTS Pillow beautifulsoup4 playwright
           python -m backend.cli_pipeline \
             --config-file "${{ steps.params.outputs.config_file }}" \
             --action notify_published
 
-      # Nhánh đầy đủ: Cào Threads -> Lọc comment AI -> Phân tích 10 biểu cảm -> Render MP4 -> Release -> Telegram
+      # Nhánh đầy đủ: Cào sâu raw / Render Storyboard card_stack + Nhạc Việt + Nền VN
       - name: Cài FFmpeg & Font Tiếng Việt (Linux Ubuntu)
         if: steps.params.outputs.action != 'notify_published'
         run: |
@@ -141,7 +153,7 @@ jobs:
           playwright install chromium
           playwright install-deps chromium
 
-      - name: Chạy Su Studio Headless (Cào + Kiểm Duyệt + Render MP4 9:16)
+      - name: Chạy Su Studio Headless (Scrape Pool hoặc Render Storyboard MP4 9:16)
         if: steps.params.outputs.action != 'notify_published'
         run: |
           mkdir -p ci_output
@@ -177,7 +189,7 @@ jobs:
           fi
           echo "MANIFEST_DOWNLOAD_URL=https://github.com/${{ github.repository }}/releases/download/${TAG}/${MAN_NAME}"
 
-      - name: Gửi Video MP4, Caption & Báo Cáo Kiểm Duyệt về Telegram
+      - name: Gửi Video MP4 & Báo Cáo về Telegram
         if: steps.params.outputs.action == 'auto_produce' && steps.params.outputs.send_telegram == 'true'
         run: |
           if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then

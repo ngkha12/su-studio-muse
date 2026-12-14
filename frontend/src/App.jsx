@@ -83,7 +83,7 @@ export default function App() {
                 </span>
               </div>
               <p className="text-[11px] text-zinc-500 hidden sm:block">
-                Chụp Threads Dark Mode · Gemini Cảm Xúc · Giọng Mix Tự Động
+                Máy Render Thuần Túy cho Muse AI · Card Stack · Nền & Nhạc Việt
               </p>
             </div>
           </div>
@@ -111,26 +111,20 @@ export default function App() {
           </nav>
 
           <div className="hidden lg:flex items-center gap-2 text-xs font-mono">
-            <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border ${
-                health?.gemini_configured
-                  ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
-                  : 'bg-rose-500/10 text-rose-300 border-rose-500/25'
-              }`}
-            >
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border bg-emerald-500/10 text-emerald-300 border-emerald-500/25">
               <Sparkles className="w-3 h-3" />
-              {health?.gemini_configured ? 'Gemini Sẵn Sàng' : 'Thiếu Gemini Key'}
+              Muse AI Render Engine v3
             </span>
           </div>
         </div>
       </header>
 
       {/* Cảnh báo nếu máy đang chạy tiến trình server bản cũ */}
-      {health && health.version !== '2.0.0' && (
+      {health && health.version !== '3.0.0' && (
         <div className="bg-amber-500/15 border-b border-amber-400/30 px-4 py-2 text-center text-xs text-amber-200">
           Phát hiện máy chủ đang chạy phiên bản cũ trong bộ nhớ. Hãy tắt và chạy lại{' '}
           <code className="font-mono px-1.5 py-0.5 rounded bg-black/40 text-[#C4F82A]">./start.sh</code>{' '}
-          để áp dụng đầy đủ bản nâng cấp Su Studio v2.0!
+          để áp dụng đầy đủ bản nâng cấp Su Studio v3.0!
         </div>
       )}
 

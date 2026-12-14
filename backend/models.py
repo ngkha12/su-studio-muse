@@ -1,4 +1,4 @@
-"""Các schema dữ liệu Pydantic cho Su Studio."""
+"""Các schema dữ liệu Pydantic cho Su Studio (Máy render cho Muse AI)."""
 
 from __future__ import annotations
 
@@ -28,32 +28,20 @@ VoiceModeType = Literal[
     "ba_hang_xom",       # Toàn bộ dùng Bà Hàng Xóm Xéo Xắt
     "khua_tau_hai",      # Toàn bộ dùng Khứa Tấu Hài Nhây
     "ong_chu_tram_cam",  # Toàn bộ dùng Ông Chú Bất Lực
-    "gemini_tts",        # Toàn bộ dùng Gemini 2.5 Flash TTS theo cảm xúc
-    "gemini_cam_xuc",    # Alias đồng nhất với catalog voice_id
     "no_tts",            # Tắt giọng đọc, chỉ dùng SFX + thời gian tự đọc
 ]
 
 
 class MemeChoice(BaseModel):
-    """Thông tin meme và SFX được gán theo biểu cảm từng câu."""
+    """Thông tin biểu cảm và SFX được gán cho từng thẻ (chỉ dùng SFX, không chèn ảnh/video meme)."""
 
     enabled: bool = True
     emotion: EmotionType = "laugh"
-    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
     intensity: int = Field(default=3, ge=1, le=5)
     reason_vi: str = ""
-    meme_path: Optional[str] = None      # Đường dẫn tương đối từ thư mục gốc dự án
-    meme_url: Optional[str] = None       # URL hiển thị trên giao diện (/media/...)
-    meme_kind: Optional[str] = None      # video | image | audio
-    meme_name: Optional[str] = None
-    fallback_sfx_path: Optional[str] = None  # SFX meme đi kèm nếu meme là ảnh tĩnh hoặc video không tiếng
-    selected_sfx_path: Optional[str] = None  # SFX chính thức sau câu (Vine Boom hoặc biểu cảm tin cậy cao)
+    selected_sfx_path: Optional[str] = None
     selected_sfx_name: Optional[str] = None
-    rendered: bool = False
-    skip_reason: Optional[str] = None
-    start_sec: Optional[float] = None
-    end_sec: Optional[float] = None
-    rendered_audio_source: Optional[str] = None
 
 
 class AttachedImage(BaseModel):
@@ -66,6 +54,7 @@ class AttachedImage(BaseModel):
     height: int = 900
     enabled: bool = True
     duration: Optional[float] = None
+    screentime: Literal["normal", "long"] = "normal"
 
 
 class StoryCard(BaseModel):
@@ -78,23 +67,26 @@ class StoryCard(BaseModel):
     raw_text: str
     clean_tts_text: str = ""
     likes_str: str = ""
+    likes_count: int = 0
     permalink: str = ""
-    image_path: str = ""                 # Đường dẫn ảnh PNG trên ổ đĩa
-    image_url: str = ""                  # URL ảnh (/media/...)
+    image_path: str = ""                 # Đường dẫn ảnh PNG thẻ trên ổ đĩa
+    image_url: str = ""                  # URL ảnh (/media/...) hoặc link gốc
     image_width: int = 940
     image_height: int = 360
     attached_images: list[AttachedImage] = Field(default_factory=list)
+    image_screentime: Literal["normal", "long"] = "normal"
     enabled: bool = True
     voice_id: str = "nam_hong_bien"
     voice_label: str = "Thanh Niên Hóng Biến"
+    emotion: EmotionType = "laugh"
+    sfx: Optional[str] = None            # SFX Muse AI chọn cho thẻ này (có thể trống)
     audio_path: Optional[str] = None
     audio_url: Optional[str] = None
     audio_duration: float = 0.0
-    transition_sfx: str = "auto_boom"
+    transition_sfx: str = ""             # "" = theo card.sfx / không ép SFX nếu storyboard để trống
     start_sec: Optional[float] = None
     end_sec: Optional[float] = None
     rendered_sfx_name: Optional[str] = None
-    gemini_emotion_guess: Optional[str] = None
     overrides_applied: list[str] = Field(default_factory=list)
     meme: MemeChoice = Field(default_factory=MemeChoice)
 
@@ -102,29 +94,29 @@ class StoryCard(BaseModel):
 class RenderConfig(BaseModel):
     """Cấu hình dựng video 9:16."""
 
-    bg_category: str = "random"          # random | subway | minecraft | slime | carpet
-    bg_file: Optional[str] = None        # Đường dẫn tương đối nếu chọn file cụ thể
-    bg_fit_mode: Literal["cover_9_16", "fit_16_9"] = "cover_9_16"
+    bg_category: str = "random"          # random | saigon_street | hanoi_street | vn_nature
+    bg_file: Optional[str] = None        # Đường dẫn tương đối hoặc tên file cụ thể
+    bg_fit_mode: Literal["cover_9_16"] = "cover_9_16"
     bg_zoom: float = Field(default=1.0, ge=1.0, le=1.6)
-    bg_speed: float = Field(default=1.25, ge=1.0, le=2.0)
-    bg_dim: float = Field(default=0.38, ge=0.0, le=0.85)
+    bg_speed: float = Field(default=1.0, ge=0.8, le=2.0)
+    bg_dim: float = Field(default=0.24, ge=0.0, le=0.85)
+    transition: Literal["card_stack", "cut"] = "card_stack"
+    skip_author_chain: bool = False
     voice_mode: VoiceModeType = "mix_rule"
     allowed_voices: list[str] = Field(default_factory=list)
     op_voice: Optional[str] = None
-    speech_sps: float = Field(default=4.5, ge=0.0, le=11.0)
-    meme_duration_limit: float = Field(default=1.4, ge=0.6, le=5.0)
+    speech_sps: float = Field(default=5.4, ge=0.0, le=11.0)  # Mặc định 1.2x (5.4 âm tiết/s)
     show_post_images: bool = True
-    post_image_duration: float = Field(default=1.6, ge=0.8, le=4.0)
-    post_image_sfx: str = "auto_boom"
-    card_y_offset: int = Field(default=340, ge=140, le=750)
-    use_bg_audio: bool = False           # Nền gameplay tắt tiếng gốc để khỏi dính bản quyền
-    sfx_confidence_threshold: float = Field(default=0.80, ge=0.50, le=0.98)
-    sfx_volume: float = Field(default=0.60, ge=0.0, le=1.0)
-    meme_volume: float = Field(default=0.95, ge=0.0, le=1.0)
+    post_image_duration: float = Field(default=2.0, ge=0.8, le=6.0)
+    post_image_long_duration: float = Field(default=4.0, ge=1.5, le=8.0)
+    post_image_sfx: str = "none"
+    card_y_offset: int = Field(default=430, ge=160, le=780)
+    use_bg_audio: bool = False
+    sfx_volume: float = Field(default=0.68, ge=0.0, le=1.0)
     tts_volume: float = Field(default=1.0, ge=0.0, le=1.5)
     bgm_enabled: bool = True
     bgm_file: Optional[str] = None
-    bgm_volume: float = Field(default=0.09, ge=0.0, le=0.45)
+    bgm_volume: float = Field(default=0.11, ge=0.0, le=0.45)
 
 
 class StoryboardProject(BaseModel):
@@ -147,9 +139,10 @@ class ScrapeRequest(BaseModel):
     """Yêu cầu quét link Meta Threads."""
 
     url: str
-    max_comments: int = Field(default=6, ge=1, le=15)
+    max_comments: int = Field(default=30, ge=1, le=100)
     voice_mode: VoiceModeType = "mix_rule"
     comment_usernames: Optional[str | list[str]] = None
+    skip_author_chain: bool = False
 
 
 class RedrawCardRequest(BaseModel):
@@ -167,19 +160,11 @@ class PreviewVoiceRequest(BaseModel):
     voice_id: str
     voice_mode: VoiceModeType = "mix_rule"
     emotion: EmotionType = "laugh"
-    speech_sps: float = Field(default=4.5, ge=0.0, le=11.0)
-
-
-class YoutubeShortMemeRequest(BaseModel):
-    """Yêu cầu tìm & tải nhanh 1 clip meme viral ngắn từ YouTube về kho cảm xúc."""
-
-    query: str
-    emotion: EmotionType = "laugh"
-    max_clip_dur: float = Field(default=2.0, ge=0.8, le=5.0)
+    speech_sps: float = Field(default=5.4, ge=0.0, le=11.0)
 
 
 class YoutubeBgmRequest(BaseModel):
-    """Yêu cầu tìm & tải 1 bản nhạc nền từ YouTube về kho BGM."""
+    """Yêu cầu tìm & tải 1 bản nhạc nền về kho BGM."""
 
     query: str
     title_hint: Optional[str] = None
@@ -201,34 +186,18 @@ class SendOutputTelegramRequest(BaseModel):
 
 
 class BackgroundDownloadRequest(BaseModel):
-    """Yêu cầu tải video nền qua yt-dlp."""
+    """Yêu cầu tải video nền khung cảnh Việt Nam qua yt-dlp."""
 
     url: str
-    category: Literal["subway", "minecraft", "slime", "carpet"] = "subway"
+    category: Literal["saigon_street", "hanoi_street", "vn_nature"] = "saigon_street"
     start_time: Optional[str] = None
     end_time: Optional[str] = None
 
 
-class SplitMemePackRequest(BaseModel):
-    """Yêu cầu tách video tổng hợp meme thành nhiều clip lẻ."""
-
-    url: str
-    min_dur: float = Field(default=1.0, ge=0.5, le=4.0)
-    max_dur: float = Field(default=5.0, ge=2.0, le=10.0)
-    scene_threshold: float = Field(default=0.32, ge=0.15, le=0.7)
-
-
-class AssignUntaggedMemeRequest(BaseModel):
-    """Yêu cầu phân loại 1 clip vừa tách vào thư mục cảm xúc."""
-
-    filename: str
-    emotion: EmotionType
-
-
 class MyinstantsImportRequest(BaseModel):
-    """Yêu cầu tải âm thanh từ Myinstants về kho."""
+    """Yêu cầu tải âm thanh SFX từ Myinstants về kho."""
 
     mp3_url: str
     title: str
-    target_type: Literal["sfx_transition", "sfx_meme", "meme_emotion"] = "sfx_meme"
+    target_type: Literal["sfx_transition", "sfx_meme"] = "sfx_meme"
     emotion: Optional[EmotionType] = None

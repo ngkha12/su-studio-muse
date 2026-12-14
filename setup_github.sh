@@ -36,10 +36,6 @@ set -a
 [ -f .env ] && source .env
 set +a
 
-if [ -n "${GEMINI_API_KEY:-}" ]; then
-  gh secret set GEMINI_API_KEY -b "$GEMINI_API_KEY" -R "${GH_USER}/${REPO_NAME}"
-  echo "  ✓ Đã nạp GEMINI_API_KEY"
-fi
 if [ -n "${TELEGRAM_BOT_TOKEN:-}" ]; then
   gh secret set TELEGRAM_BOT_TOKEN -b "$TELEGRAM_BOT_TOKEN" -R "${GH_USER}/${REPO_NAME}"
   echo "  ✓ Đã nạp TELEGRAM_BOT_TOKEN"

@@ -1,4 +1,4 @@
-"""Cấu hình trung tâm cho Su Studio."""
+"""Cấu hình trung tâm cho Su Studio (Máy render thuần túy cho Muse AI)."""
 
 from __future__ import annotations
 
@@ -13,11 +13,6 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 # Nạp biến môi trường từ .env
 load_dotenv(BASE_DIR / ".env")
-
-# Cấu hình Gemini API
-GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
-GEMINI_TTS_MODEL: str = os.getenv("GEMINI_TTS_MODEL", "gemini-2.5-flash-preview-tts").strip()
 
 # Cấu hình Telegram Bot thông báo & gửi video
 TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
@@ -44,26 +39,23 @@ BACKGROUNDS_DIR = ASSETS_DIR / "backgrounds"
 SFX_DIR = ASSETS_DIR / "sfx"
 SFX_TRANSITIONS_DIR = SFX_DIR / "transitions"
 SFX_MEMES_DIR = SFX_DIR / "memes"
-MEMES_DIR = ASSETS_DIR / "memes"
 BGM_DIR = ASSETS_DIR / "bgm"
 
 STORAGE_DIR = BASE_DIR / "storage"
 AUTH_DIR = STORAGE_DIR / "auth"
 THREADS_STATE_FILE = AUTH_DIR / "threads_state.json"
 JOBS_DIR = STORAGE_DIR / "jobs"
-UNTAGGED_MEMES_DIR = JOBS_DIR / "untagged_memes"
 OUTPUTS_DIR = STORAGE_DIR / "outputs"
 FRONTEND_DIST_DIR = BASE_DIR / "frontend" / "dist"
 
-# Danh mục video nền
+# Danh mục video nền khung cảnh Việt Nam sắc nét 9:16
 BACKGROUND_CATEGORIES: dict[str, str] = {
-    "subway": "Subway Surfers",
-    "minecraft": "Minecraft Parkour",
-    "slime": "Slime ASMR",
-    "carpet": "Dọn Thảm ASMR",
+    "saigon_street": "Đường Phố Sài Gòn",
+    "hanoi_street": "Đường Phố Hà Nội",
+    "vn_nature": "Thiên Nhiên Việt Nam",
 }
 
-# 10 nhãn biểu cảm chuẩn để Gemini phân loại từng câu và map kho meme/SFX
+# 10 nhãn biểu cảm chuẩn để Muse AI gắn cho từng thẻ và ánh xạ kho SFX biểu cảm
 EMOTIONS: list[str] = [
     "laugh",
     "happy",
@@ -90,7 +82,7 @@ EMOTION_LABELS_VI: dict[str, str] = {
     "fear": "Hoảng Sợ / Toang Rồi",
 }
 
-# Bảng chuyển biểu cảm dự phòng nếu thư mục chính tạm thiếu clip chưa lặp
+# Bảng chuyển biểu cảm dự phòng khi tìm SFX trong kho
 EMOTION_FALLBACKS: dict[str, list[str]] = {
     "laugh": ["happy", "sarcasm", "approve", "shock"],
     "happy": ["laugh", "approve", "shock"],
@@ -104,12 +96,11 @@ EMOTION_FALLBACKS: dict[str, list[str]] = {
     "fear": ["shock", "sad", "angry", "confused"],
 }
 
-# Ánh xạ từ khóa tìm kiếm YouTube không bản quyền gợi ý cho người dùng
+# Ánh xạ từ khóa tìm kiếm video khung cảnh Việt Nam gợi ý
 BACKGROUND_SEARCH_QUERIES: dict[str, str] = {
-    "subway": "Subway Surfers 4K 60fps no commentary free to use",
-    "minecraft": "Minecraft Parkour gameplay no copyright vertical 4K",
-    "slime": "Slime ASMR satisfying no talking compilation",
-    "carpet": "Carpet cleaning ASMR satisfying no talking",
+    "saigon_street": "Saigon Ho Chi Minh city night street walk 4K vertical no copyright",
+    "hanoi_street": "Hanoi Old Quarter Hoan Kiem street walk 4K vertical no copyright",
+    "vn_nature": "Vietnam nature Ha Long Bay Ninh Binh Sapa 4K drone no copyright",
 }
 
 # Định dạng tập tin hỗ trợ
@@ -124,21 +115,17 @@ def ensure_directories() -> None:
         BACKGROUNDS_DIR,
         SFX_TRANSITIONS_DIR,
         SFX_MEMES_DIR,
-        MEMES_DIR,
         BGM_DIR,
         AUTH_DIR,
         JOBS_DIR,
-        UNTAGGED_MEMES_DIR,
         OUTPUTS_DIR,
     ]
     for cat in BACKGROUND_CATEGORIES:
         dirs.append(BACKGROUNDS_DIR / cat)
-    for emo in EMOTIONS:
-        dirs.append(MEMES_DIR / emo)
     for d in dirs:
         d.mkdir(parents=True, exist_ok=True)
 
-    # Hỗ trợ nạp session cookie Threads từ biến môi trường / GitHub Secret nếu chạy trên Cloud CI
+    # Hỗ trợ nạp session cookie Threads từ biến môi trường / GitHub Secret khi chạy trên Cloud CI
     threads_state_env = os.getenv("THREADS_STATE_JSON", "").strip()
     if threads_state_env and not THREADS_STATE_FILE.exists():
         try:

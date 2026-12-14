@@ -46,8 +46,7 @@ export const EMOTION_META = {
 };
 
 export const BG_FIT_MODES = [
-  { id: 'cover_9_16', label: 'Full Khung Hình (Crop 2 bên - Mặc định)' },
-  { id: 'fit_16_9', label: 'Khung 16:9 Thu Gọn + Nền Mờ' },
+  { id: 'cover_9_16', label: 'Full Khung Hình 9:16 Sắc Nét (Không Làm Mờ)' },
 ];
 
 export const VOICE_MODES = [
@@ -58,16 +57,14 @@ export const VOICE_MODES = [
   { id: 'ba_hang_xom', label: 'Full Bà Hàng Xóm Xéo Xắt' },
   { id: 'khua_tau_hai', label: 'Full Khứa Tấu Hài Nhây' },
   { id: 'ong_chu_tram_cam', label: 'Full Ông Chú Bất Lực' },
-  { id: 'gemini_tts', label: 'Full Gemini Cảm Xúc AI' },
   { id: 'no_tts', label: 'Chỉ SFX (Không Giọng Đọc)' },
 ];
 
 export const BG_CATEGORIES = [
-  { id: 'random', label: 'Ngẫu Nhiên Toàn Kho' },
-  { id: 'subway', label: 'Subway Surfers' },
-  { id: 'minecraft', label: 'Minecraft Parkour' },
-  { id: 'slime', label: 'Slime ASMR' },
-  { id: 'carpet', label: 'Dọn Thảm ASMR' },
+  { id: 'random', label: 'Ngẫu Nhiên Khung Cảnh Việt Nam' },
+  { id: 'saigon_street', label: 'Đường Phố Sài Gòn' },
+  { id: 'hanoi_street', label: 'Đường Phố Hà Nội' },
+  { id: 'vn_nature', label: 'Thiên Nhiên Việt Nam' },
 ];
 
 export const ROLE_LABELS = {

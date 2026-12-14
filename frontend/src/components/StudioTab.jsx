@@ -132,7 +132,7 @@ export default function StudioTab({ voices, inventory, outputs, onRefreshOutputs
       setProject(res.project);
       setSelectedCardId(res.project?.cards?.[0]?.card_id || null);
       setAnalysisNote(res.analysis_note || '');
-      onToast('Đã quét bài viết Dark Mode & phân tích cảm xúc Gemini!', 'success');
+      onToast('Đã quét bài viết Dark Mode raw thành công!', 'success');
     } catch (err) {
       onToast(err.message, 'error');
     } finally {
@@ -207,7 +207,7 @@ export default function StudioTab({ voices, inventory, outputs, onRefreshOutputs
       const res = await api.reanalyzeProject(project.job_id);
       setProject(res.project);
       setAnalysisNote(res.analysis_note || '');
-      onToast('Gemini đã phân tích lại cảm xúc và chọn meme mới!', 'success');
+      onToast('Đã đảo lại bộ SFX biểu cảm và giọng đọc!', 'success');
     } catch (err) {
       onToast(err.message, 'error');
     } finally {
@@ -398,7 +398,7 @@ export default function StudioTab({ voices, inventory, outputs, onRefreshOutputs
                 1. Nhập Link Bài Viết Meta Threads
               </h2>
               <p className="text-xs text-zinc-400 mt-0.5">
-                Tự chụp thẻ Dark Mode, gom chuỗi bài nối của chủ tus và phân loại cảm xúc bằng Gemini Free.
+                Cào sâu comment raw từ Threads, vẽ thẻ Dark Mode và dựng hiệu ứng xếp hàng card_stack.
               </p>
             </div>
             <button
@@ -976,7 +976,7 @@ export default function StudioTab({ voices, inventory, outputs, onRefreshOutputs
 
                         <div>
                           <label className="block text-[11px] text-zinc-400 mb-1">
-                            Văn bản đọc TTS (Gemini đã dịch viết tắt)
+                            Văn bản đọc TTS (Muse AI / chuẩn hóa viết tắt)
                           </label>
                           <textarea
                             rows={2}
