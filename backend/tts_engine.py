@@ -451,9 +451,12 @@ def _normalize_wav_to_reading_speed(
     step1_wav = dst_wav.with_suffix(".step1.wav")
     filters: list[str] = []
     filters.extend(_build_atempo_filter(base_tempo))
+    # Cắt khoảng lặng chết đầu/cuối + EQ nhẹ & chuẩn hóa độ lớn -16 LUFS đồng bộ 1:1 với SFX meme
     filters.append(
+        "highpass=f=80,"
         "silenceremove=start_periods=1:start_duration=0.02:start_threshold=-48dB,"
-        "areverse,silenceremove=start_periods=1:start_duration=0.03:start_threshold=-48dB,areverse"
+        "areverse,silenceremove=start_periods=1:start_duration=0.03:start_threshold=-48dB,areverse,"
+        "loudnorm=I=-16:TP=-1.5:LRA=9"
     )
 
     cmd1 = [

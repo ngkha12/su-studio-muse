@@ -121,7 +121,7 @@ class RenderConfig(BaseModel):
     post_image_sfx: str = "none"
     card_y_offset: int = Field(default=460, ge=160, le=780)
     use_bg_audio: bool = False
-    sfx_volume: float = Field(default=0.68, ge=0.0, le=1.0)
+    sfx_volume: float = Field(default=1.0, ge=0.0, le=1.5)
     tts_volume: float = Field(default=1.0, ge=0.0, le=1.5)
     bgm_enabled: bool = True
     bgm_file: Optional[str] = None

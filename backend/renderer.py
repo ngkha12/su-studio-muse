@@ -94,11 +94,13 @@ def _extract_standard_wav(
     bgm_total_dur: Optional[float] = None,
     bgm_start_sec: float = 0.0,
     bgm_fade_out_sec: float = 2.0,
+    is_sfx: bool = False,
 ) -> bool:
     """
     Chuyển file âm thanh sang WAV 44100Hz 16-bit stereo.
-    - Với BGM (bgm_total_dur > 0): mặc định bắt đầu từ đầu track (t=0, hoặc bgm_start_sec nếu Muse chỉnh),
-      chỉ loop nếu video dài hơn phần còn lại của track, fade-in nhẹ 0.25s và fade-out mượt ở cuối video.
+    - Với BGM (bgm_total_dur > 0): phát từ đầu track (t=0, hoặc bgm_start_sec), fade-in nhẹ và fade-out mượt ở cuối.
+    - Với SFX (is_sfx=True): áp bộ Equalizer + Compressor + cắt khoảng lặng thừa + loudnorm -16 LUFS
+      để âm lượng SFX meme chuẩn hóa ngang bằng 1:1 với tiếng dub TTS (không quá bé cũng không chói gắt).
     """
     cmd = [FFMPEG_BIN, "-y"]
     af_parts: list[str] = []
@@ -122,6 +124,14 @@ def _extract_standard_wav(
         cmd.extend(["-i", str(src_path), "-vn"])
         if max_dur and max_dur > 0:
             cmd.extend(["-t", f"{max_dur:.3f}"])
+        if is_sfx:
+            af_parts.append(
+                "highpass=f=90,lowpass=f=12000,"
+                "silenceremove=start_periods=1:start_duration=0.015:start_threshold=-46dB,"
+                "areverse,silenceremove=start_periods=1:start_duration=0.03:start_threshold=-46dB,areverse,"
+                "acompressor=threshold=-18dB:ratio=3:attack=5:release=60,"
+                "loudnorm=I=-16:TP=-1.5:LRA=9"
+            )
         if fade_out_sec > 0 and max_dur and max_dur > fade_out_sec + 0.15:
             fade_start = max(0.05, max_dur - fade_out_sec)
             af_parts.append(f"afade=t=out:st={fade_start:.3f}:d={fade_out_sec:.3f}")
@@ -370,7 +380,7 @@ async def render_storyboard_video(
         if key in sfx_wav_cache:
             return sfx_wav_cache[key]
         out_w = render_tmp / f"sfx_{len(sfx_wav_cache):02d}.wav"
-        if _extract_standard_wav(src_sfx, out_w, max_dur=1.65, fade_out_sec=0.14):
+        if _extract_standard_wav(src_sfx, out_w, max_dur=1.70, fade_out_sec=0.10, is_sfx=True):
             sfx_wav_cache[key] = out_w
             return out_w
         return None
@@ -426,23 +436,24 @@ async def render_storyboard_video(
             card.meme.selected_sfx_name = actual_sfx_name
 
         sfx_dur = get_wav_duration(std_sfx) if std_sfx else 0.0
-        if card.pause_after is not None:
-            sfx_tail_beat = max(0.05, float(card.pause_after))
-        else:
-            sfx_tail_beat = min(0.65, max(0.28, sfx_dur * 0.55)) if actual_sfx_name else 0.22
+        play_sfx_dur = min(1.65, sfx_dur) if (std_sfx and card_sfx_vol > 0 and sfx_dur > 0.05) else 0.0
+        pause_gap = max(0.06, float(card.pause_after)) if card.pause_after is not None else (0.14 if play_sfx_dur > 0 else 0.20)
 
-        raw_card_dur = tts_offset + tts_dur + sfx_tail_beat
+        # Đặt SFX chạy nối tiếp ngay sau khi TTS kết thúc, và giữ thẻ chờ SFX DỨT HẲN trước khi chuyển sang comment sau
+        # -> Đảm bảo TUYỆT ĐỐI KHÔNG bị chồng tiếng SFX sang giọng đọc của thẻ tiếp theo!
+        tts_end_t = cursor_t + tts_offset + tts_dur
+        if play_sfx_dur > 0 and std_sfx:
+            sfx_start = tts_end_t + 0.03
+            timeline_audio_events.append((std_sfx, sfx_start, card_sfx_vol, play_sfx_dur))
+            raw_card_dur = (sfx_start - cursor_t) + play_sfx_dur + pause_gap
+        else:
+            raw_card_dur = tts_offset + tts_dur + pause_gap
+
         if card.min_duration is not None and float(card.min_duration) > raw_card_dur:
             raw_card_dur = float(card.min_duration)
         card_end = cursor_t + raw_card_dur
         card.start_sec = round(cursor_t, 2)
         card.end_sec = round(card_end, 2)
-
-        # Trộn SFX biểu cảm đúng nhịp punchline cuối câu
-        if std_sfx and card_sfx_vol > 0:
-            sfx_start = max(cursor_t + 0.15, cursor_t + tts_offset + tts_dur - 0.06)
-            play_sfx_dur = min(1.55, max(0.55, sfx_dur))
-            timeline_audio_events.append((std_sfx, sfx_start, card_sfx_vol, play_sfx_dur))
 
         card_img = Path(card.image_path)
         if not card_img.is_absolute():
@@ -490,7 +501,8 @@ async def render_storyboard_video(
                         prev_sfx_file = att_sfx_file
                         att_sfx = get_standard_sfx(att_sfx_file)
                         if att_sfx and cfg.sfx_volume > 0:
-                            timeline_audio_events.append((att_sfx, att_start, cfg.sfx_volume, 0.95))
+                            att_sfx_cap = min(0.95, max(0.20, att_dur - 0.05))
+                            timeline_audio_events.append((att_sfx, att_start, cfg.sfx_volume, att_sfx_cap))
                 att_pop_entries.append((att_file, att_start, att_end))
                 cut_overlays.append(
                     OverlayEvent(

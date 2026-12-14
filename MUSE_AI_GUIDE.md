@@ -84,8 +84,8 @@ Su Studio mở `threads_url`, **chụp màn hình DOM thật ngay trong từng n
           "voice_speed": "1.25x",
           "emotion": "laugh",
           "sfx": "oi_zoi_oi",
-          "sfx_volume": 0.72,
-          "pause_after": 0.35,
+          "sfx_volume": 1.0,
+          "pause_after": 0.25,
           "image_url": "",
           "image_screentime": "normal"
         }
@@ -105,8 +105,8 @@ Su Studio mở `threads_url`, **chụp màn hình DOM thật ngay trong từng n
 - `skip_author_chain`: `true`/`false` (bỏ thẻ quảng cáo/ghim nối tiếp của chủ bài)
 - `bg_category`: `"saigon_street"` | `"hanoi_street"` | `"vn_nature"` | `"random"` (thêm `bg_file`, `bg_dim` mặc định `0.24`, `bg_speed` mặc định `1.0`, `bg_zoom`)
 - `bgm_track`: tên nhạc nền Việt (mặc định chạy từ `t=0` tới hết video + fade out cuối); `"none"` = tắt nhạc. Có thể chỉnh `bgm_volume` (`0.0..0.45`, mặc định `0.11`), `bgm_start_sec` (`0.0`), `bgm_fade_out_sec` (`2.0`)
-- `voice_speed`: mặc định `"1.2x"` (`"1.0x"`, `"1.15x"`, `"1.2x"`, `"1.35x"`, `"natural"`), `tts_volume` (`0.0..1.5`), `sfx_volume` (`0.0..1.0`)
-- `transition`: `"card_stack"` (mặc định) | `"cut"`, `transition_duration` (`0.18..0.90s`, mặc định `0.42s`), `card_y_offset` (`160..780`, mặc định `460`)
+- `voice_speed`: mặc định `"1.2x"` (`"1.0x"`, `"1.15x"`, `"1.2x"`, `"1.35x"`, `"natural"`), `tts_volume` (`0.0..1.5`, mặc định `1.0`), `sfx_volume` (`0.0..1.5`, mặc định `1.0` — cả giọng dub và SFX meme đều tự động EQ + chuẩn hóa âm lượng `-16 LUFS` ngang nhau, phát nối tiếp dứt hẳn trước khi sang comment sau)
+- `transition`: `"card_stack"` (mặc định — hỗ trợ alias `"stack"`, `"queue"`) | `"cut"`, `transition_duration` (`0.18..0.90s`, mặc định `0.42s`), `card_y_offset` (`160..780`, mặc định `460`)
 - `show_post_images`: `true`/`false`, `post_image_duration` (`2.0s`), `post_image_long_duration` (`4.0s`), `post_image_sfx`
 - `max_comments`: số comment tối đa khi `mode: "scrape"` (`40`, hoặc `0` = không giới hạn), `scroll_rounds`, `exclude_sfx`, `custom_caption`, `send_telegram`, `publish_note`
 
@@ -124,7 +124,8 @@ Su Studio mở `threads_url`, **chụp màn hình DOM thật ngay trong từng n
 
 ### 3. 6 Giọng Đọc (`voice`), Kho SFX Biểu Cảm & 2 Track Nhạc Nền Việt
 - **6 Giọng**: `nam_hong_bien`, `nu_ke_chuyen`, `chi_google_speed`, `ba_hang_xom`, `khua_tau_hai`, `ong_chu_tram_cam`, `no_tts`
-- **SFX biểu cảm**: `omg`, `ối zồi ôi` (`oi_zoi_oi`), `slap`, `bonk`, `huh`, `fahhh`, `vine_boom`, `bruh`, `trời ơi` (`troi_oi`), `record_scratch`, `drum_sting`, `nani`, `oof`, `metal_pipe`, `sheesh`, `airhorn`, `quack`, `emotional_damage`, `sad_violin`, `cricket`, `crow_caw`, `dun_dun_dun`, `what_the_hell`, `laugh_meme`, `wheeze_laugh`, `happy_cat`, `yippee`, `anime_wow`, `lets_go`, `among_us`, `windows_xp_error`, `fart_reverb`, `robert_weide`, `to_be_continued`, `spongebob_fail`, `boom_slap_bonk`
+- **SFX meme Việt Nam** (gõ có dấu hoặc không dấu đều khớp): `ối zồi ôi` (`oi_zoi_oi`), `trời ơi` (`troi_oi`), `cái gì dậy` (`cai_gi_day`), `cái quần què` (`cai_quan_que`), `còn cái nịt` (`con_cai_nit`), `ảo thật đấy` (`ao_that_day`), `trời ơi khoan` (`troi_oi_khoan_haha`), `chết chị linda` (`chet_chi_linda`)
+- **SFX biểu cảm quốc tế**: `omg`, `slap`, `bonk`, `huh`, `fahhh`, `vine_boom`, `bruh`, `record_scratch`, `drum_sting`, `nani`, `oof`, `metal_pipe`, `sheesh`, `airhorn`, `quack`, `emotional_damage`, `sad_violin`, `cricket`, `crow_caw`, `dun_dun_dun`, `what_the_hell`, `laugh_meme`, `wheeze_laugh`, `happy_cat`, `yippee`, `anime_wow`, `lets_go`, `among_us`, `windows_xp_error`, `fart_reverb`, `robert_weide`, `to_be_continued`, `spongebob_fail`, `boom_slap_bonk`
 - **2 Track nhạc Việt (`bgm_track`)**:
   - `em_da_biet_x_khong_sao_ma_em_day_roi_remix` — Em Đã Biết x Không Sao Mà Em Đây Rồi (Zoanh x Rion Remix)
   - `roi_em_se_gap_mot_chang_trai_khac_remix` — Rồi Em Sẽ Gặp Một Chàng Trai Khác (Truongnguyen Remix)

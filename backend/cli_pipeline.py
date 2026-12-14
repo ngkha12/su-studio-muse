@@ -265,7 +265,7 @@ def _apply_single_override(
         _mark_override(card, "sfx")
 
     if ov.get("sfx_volume") not in (None, ""):
-        card.sfx_volume = _opt_float(ov.get("sfx_volume"), 0.0, 1.0)
+        card.sfx_volume = _opt_float(ov.get("sfx_volume"), 0.0, 1.5)
         _mark_override(card, "sfx_volume")
 
     if ov.get("show_images") is not None:
@@ -474,7 +474,11 @@ def build_render_config_from_payload(
             bg_file = bfs
 
     trans_raw = str(cfg.get("transition") or "card_stack").strip().lower()
-    transition = "cut" if trans_raw == "cut" else "card_stack"
+    if trans_raw in {"cut", "hard_cut", "none"}:
+        transition = "cut"
+    else:
+        # Hỗ trợ card_stack (mặc định) và các alias thân thiện: stack / queue / xep_hang
+        transition = "card_stack"
 
     skip_author_chain = _opt_bool(
         cfg.get("skip_author_chain"),
@@ -503,7 +507,7 @@ def build_render_config_from_payload(
         post_image_sfx=post_img_sfx,
         card_y_offset=_clamp_int(cfg.get("card_y_offset"), 160, 780, 460),
         use_bg_audio=_opt_bool(cfg.get("use_bg_audio"), False),
-        sfx_volume=0.0 if not sfx_enabled else _clamp_float(cfg.get("sfx_volume"), 0.0, 1.0, 0.68),
+        sfx_volume=0.0 if not sfx_enabled else _clamp_float(cfg.get("sfx_volume"), 0.0, 1.5, 1.0),
         tts_volume=_clamp_float(cfg.get("tts_volume"), 0.0, 1.5, 1.0),
         bgm_enabled=bgm_enabled,
         bgm_file=bgm_file,
@@ -608,7 +612,7 @@ async def _build_storyboard_cards_from_payload(
                 "voice_speed_sps": card_voice_sps,
                 "emotion": emo,
                 "sfx": sfx_val,
-                "sfx_volume": _opt_float(item.get("sfx_volume"), 0.0, 1.0),
+                "sfx_volume": _opt_float(item.get("sfx_volume"), 0.0, 1.5),
                 "pause_after": _opt_float(
                     item.get("pause_after") if item.get("pause_after") is not None else item.get("tail_pad"),
                     0.05,
