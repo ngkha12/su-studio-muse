@@ -10,7 +10,7 @@ from pathlib import Path
 import random
 import re
 import subprocess
-from typing import Optional
+from typing import Any, Optional
 import unicodedata
 import uuid
 import wave
@@ -38,6 +38,11 @@ from .config import (
     VIDEO_EXTS,
 )
 from .models import RenderConfig, StoryboardProject
+from .subtitle_engine import (
+    SubtitleClipSegment,
+    analyze_background_and_pick_palette,
+    build_card_subtitle_segments,
+)
 from .tts_engine import format_speed_label, get_wav_duration, synthesize_voice_wav
 
 SAMPLE_RATE = 44100
@@ -369,6 +374,7 @@ async def render_storyboard_video(
 
     timeline_audio_events: list[tuple[Path, float, float, Optional[float]]] = []
     card_stack_entries: list[tuple[Path, float, float]] = []
+    card_sub_specs: list[dict[str, Any]] = []
     att_pop_entries: list[tuple[Path, float, float]] = []
     cut_overlays: list[OverlayEvent] = []
     sfx_wav_cache: dict[str, Path] = {}
@@ -396,6 +402,7 @@ async def render_storyboard_video(
             )
 
         tts_dur = 0.0
+        tts_wav_used: Optional[Path] = None
         tts_offset = 0.12 if idx > 0 else 0.08
         if cfg.voice_mode != "no_tts" and card.voice_id != "no_tts" and card.card_id in tts_results:
             tts_wav, tts_dur = tts_results[card.card_id]
@@ -403,10 +410,23 @@ async def render_storyboard_video(
                 timeline_audio_events.append((tts_wav, cursor_t + tts_offset, cfg.tts_volume, None))
                 card.audio_path = str(tts_wav)
                 card.audio_duration = round(tts_dur, 2)
+                tts_wav_used = tts_wav
 
         if tts_dur <= 0.1:
             word_count = len((card.clean_tts_text or card.raw_text).split())
             tts_dur = max(1.6, min(6.0, word_count * 0.18))
+
+        if cfg.subtitle_enabled and card.show_subtitle:
+            sub_txt = (card.subtitle_text or card.clean_tts_text or card.raw_text or "").strip()
+            if sub_txt:
+                card_sub_specs.append({
+                    "subtitle_text": sub_txt,
+                    "spoken_text": (card.clean_tts_text or card.raw_text or "").strip(),
+                    "tts_start": cursor_t + tts_offset,
+                    "tts_dur": tts_dur,
+                    "tts_wav": tts_wav_used,
+                    "active_color": card.subtitle_active_color,
+                })
 
         # Giải mã SFX biểu cảm cho thẻ (chỉ dùng SFX, không ảnh/video meme)
         emo = card.emotion or (card.meme.emotion if card.meme else "laugh")
@@ -546,18 +566,30 @@ async def render_storyboard_video(
         wf.setframerate(SAMPLE_RATE)
         wf.writeframes(master_buf.tobytes())
 
+    # Chọn video nền trước để phân tích chính xác màu vùng đặt phụ đề (dải dưới) của đoạn video thật
+    bg_path = _pick_background_video(cfg)
+    bg_info = probe_media_info(bg_path)
+    bg_src_dur = float(bg_info.get("duration") or 0.0)
+    bg_needed_src = total_duration * max(0.8, float(cfg.bg_speed or 1.0))
+    bg_start_offset = 0.0
+    if bg_src_dur > bg_needed_src + 0.5:
+        max_offset = max(0.0, bg_src_dur - bg_needed_src - 0.5)
+        bg_start_offset = random.uniform(0.0, max_offset)
+
     # Pha 3: Sinh các đoạn animation xếp hàng thẻ (card_stack) bằng spring physics
     use_stack = (cfg.transition or "card_stack") == "card_stack"
     stack_segments: list[StackClipSegment] = []
+    max_card_bottom_y = (cfg.subtitle_y - 105) if (cfg.subtitle_enabled and card_sub_specs) else None
     if use_stack:
         if progress_cb:
-            progress_cb(58, "Đang dựng animation xếp hàng thẻ (card_stack spring)...")
+            progress_cb(55, "Đang dựng animation xếp hàng thẻ (card_stack spring)...")
         stack_segments = await asyncio.to_thread(
             build_card_stack_segments,
             card_stack_entries,
             render_tmp,
             cfg.card_y_offset,
             cfg.transition_duration,
+            max_card_bottom_y,
         )
         if att_pop_entries:
             att_segs = await asyncio.to_thread(
@@ -567,22 +599,46 @@ async def render_storyboard_video(
             )
             stack_segments.extend(att_segs)
 
+    # Pha 3B: Phân tích màu vùng nền phụ đề -> chọn cặp màu tương phản cao -> dựng subtitle 1 hàng nhảy bounce
+    subtitle_segments: list[SubtitleClipSegment] = []
+    if cfg.subtitle_enabled and card_sub_specs:
+        if progress_cb:
+            progress_cb(64, "Đang nhận diện màu nền & dựng phụ đề 1 hàng nhảy bounce theo tiếng dub...")
+        sub_palette = await asyncio.to_thread(
+            analyze_background_and_pick_palette,
+            bg_path,
+            cfg.bg_dim,
+            cfg.bg_zoom,
+            cfg.subtitle_y,
+            bg_start_offset,
+            bg_src_dur,
+            total_duration,
+            cfg.subtitle_palette,
+            cfg.subtitle_base_color,
+            cfg.subtitle_active_color,
+            cfg.subtitle_stroke_color,
+        )
+        project.subtitle_palette_report = sub_palette.to_manifest_dict()
+        subtitle_segments = await asyncio.to_thread(
+            build_card_subtitle_segments,
+            card_sub_specs,
+            sub_palette,
+            render_tmp,
+            cfg.subtitle_font_size,
+            cfg.subtitle_y,
+            cfg.subtitle_max_words,
+            cfg.subtitle_bounce_scale,
+        )
+
     if progress_cb:
-        progress_cb(72, "Đang ghép nền Việt Nam sắc nét -> phủ tối nhẹ -> animation thẻ bài...")
+        progress_cb(72, "Đang ghép nền Việt Nam sắc nét -> phủ tối nhẹ -> animation thẻ bài & phụ đề động...")
 
     # Pha 4: Dựng video MP4 1080x1920 30fps
-    bg_path = _pick_background_video(cfg)
-    bg_info = probe_media_info(bg_path)
-    bg_src_dur = float(bg_info.get("duration") or 0.0)
-    bg_needed_src = total_duration * max(0.8, float(cfg.bg_speed or 1.0))
-
     ffmpeg_inputs: list[str] = []
     if bg_src_dur <= bg_needed_src + 0.5:
         ffmpeg_inputs.extend(["-stream_loop", "-1", "-i", str(bg_path)])
     else:
-        max_offset = max(0.0, bg_src_dur - bg_needed_src - 0.5)
-        start_offset = random.uniform(0.0, max_offset)
-        ffmpeg_inputs.extend(["-ss", f"{start_offset:.2f}", "-i", str(bg_path)])
+        ffmpeg_inputs.extend(["-ss", f"{bg_start_offset:.2f}", "-i", str(bg_path)])
 
     # Input 1 luôn là master_audio.wav
     ffmpeg_inputs.extend(["-i", str(master_wav_path)])
@@ -635,6 +691,22 @@ async def render_storyboard_video(
                     f"enable='between(t,{ov.start_t:.3f},{ov.end_t:.3f})'[{out_label}]"
                 )
             cur_label = out_label
+
+    # Lớp trên cùng: Phụ đề động 1 hàng nhảy bounce & đổi màu theo từng từ tiếng dub
+    for s_idx, sub_seg in enumerate(subtitle_segments):
+        ffmpeg_inputs.extend(["-i", str(sub_seg.file_path)])
+        in_idx = next_input_idx
+        next_input_idx += 1
+        prep_label = f"sub_prep_{s_idx}"
+        out_label = f"sub_stage_{s_idx}"
+        filter_parts.append(
+            f"[{in_idx}:v]format=rgba,setpts=PTS-STARTPTS+{sub_seg.start_t:.3f}/TB[{prep_label}]"
+        )
+        filter_parts.append(
+            f"[{cur_label}][{prep_label}]overlay=x=0:y={sub_seg.y_pos}:"
+            f"eof_action=pass:enable='between(t,{sub_seg.start_t:.3f},{sub_seg.end_t:.3f})'[{out_label}]"
+        )
+        cur_label = out_label
 
     filter_complex = ";".join(filter_parts)
     out_filename = f"su_studio_{project.job_id}_{uuid.uuid4().hex[:5]}.mp4"

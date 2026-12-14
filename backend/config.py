@@ -40,6 +40,7 @@ SFX_DIR = ASSETS_DIR / "sfx"
 SFX_TRANSITIONS_DIR = SFX_DIR / "transitions"
 SFX_MEMES_DIR = SFX_DIR / "memes"
 BGM_DIR = ASSETS_DIR / "bgm"
+FONTS_DIR = ASSETS_DIR / "fonts"
 
 STORAGE_DIR = BASE_DIR / "storage"
 AUTH_DIR = STORAGE_DIR / "auth"

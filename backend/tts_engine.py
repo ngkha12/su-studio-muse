@@ -507,6 +507,62 @@ def _synthesize_gtts_to_wav(
         tmp_mp3.unlink(missing_ok=True)
 
 
+def get_word_timings_path(wav_path: Path) -> Path:
+    """Đường dẫn file JSON lưu mốc thời gian từng từ (WordBoundary) song hành với file WAV TTS."""
+    return wav_path.with_suffix(".words.json")
+
+
+def load_word_timings(wav_path: Path) -> list[dict[str, Any]]:
+    """Đọc danh sách mốc thời gian từng từ đã hiệu chuẩn cho file WAV (nếu có)."""
+    meta = get_word_timings_path(wav_path)
+    if not meta.exists():
+        return []
+    try:
+        data = json.loads(meta.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            return [x for x in data if isinstance(x, dict) and x.get("text")]
+    except Exception:
+        pass
+    return []
+
+
+def _calibrate_and_save_word_timings(
+    raw_boundaries: list[dict[str, Any]],
+    final_dur: float,
+    dst_wav: Path,
+) -> None:
+    """
+    Hiệu chuẩn mốc WordBoundary gốc của Edge-TTS về đúng trục thời gian [0, final_dur]
+    sau khi đã cắt khoảng lặng đầu/cuối (silenceremove) và chuẩn tốc độ (atempo).
+    """
+    if not raw_boundaries or final_dur <= 0.05:
+        return
+    first_start = min(float(b["start"]) for b in raw_boundaries)
+    last_end = max(float(b["end"]) for b in raw_boundaries)
+    raw_span = last_end - first_start
+    if raw_span <= 0.05:
+        return
+
+    calibrated: list[dict[str, Any]] = []
+    for b in raw_boundaries:
+        s = ((float(b["start"]) - first_start) / raw_span) * final_dur
+        e = ((float(b["end"]) - first_start) / raw_span) * final_dur
+        s = max(0.0, min(final_dur, s))
+        e = max(s + 0.03, min(final_dur, e))
+        calibrated.append({
+            "text": str(b["text"]).strip(),
+            "start": round(s, 4),
+            "end": round(e, 4),
+        })
+    try:
+        get_word_timings_path(dst_wav).write_text(
+            json.dumps(calibrated, ensure_ascii=False),
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+
+
 async def _synthesize_edge_to_wav(
     text: str,
     dst_wav: Path,
@@ -522,12 +578,39 @@ async def _synthesize_edge_to_wav(
             conn = aiohttp.TCPConnector(family=socket.AF_INET)
             try:
                 communicate = edge_tts.Communicate(
-                    text=text, voice=edge_voice, rate=rate, pitch=pitch, connector=conn
+                    text=text,
+                    voice=edge_voice,
+                    rate=rate,
+                    pitch=pitch,
+                    boundary="WordBoundary",
+                    connector=conn,
                 )
-                await asyncio.wait_for(communicate.save(str(tmp_mp3)), timeout=24.0)
-                return await asyncio.to_thread(
+                raw_boundaries: list[dict[str, Any]] = []
+
+                async def _stream_to_file() -> None:
+                    with open(tmp_mp3, "wb") as f_out:
+                        async for chunk in communicate.stream():
+                            ctype = chunk.get("type")
+                            if ctype == "audio":
+                                f_out.write(chunk["data"])
+                            elif ctype == "WordBoundary":
+                                wtxt = str(chunk.get("text") or "").strip()
+                                if wtxt:
+                                    off_s = float(chunk.get("offset", 0)) / 10_000_000.0
+                                    dur_s = float(chunk.get("duration", 0)) / 10_000_000.0
+                                    raw_boundaries.append({
+                                        "text": wtxt,
+                                        "start": off_s,
+                                        "end": off_s + max(0.03, dur_s),
+                                    })
+
+                await asyncio.wait_for(_stream_to_file(), timeout=24.0)
+                final_dur = await asyncio.to_thread(
                     _normalize_wav_to_reading_speed, tmp_mp3, dst_wav, text, target_sps, 1.0
                 )
+                if raw_boundaries and final_dur > 0.05:
+                    _calibrate_and_save_word_timings(raw_boundaries, final_dur, dst_wav)
+                return final_dur
             except Exception as exc:
                 last_exc = exc
                 tmp_mp3.unlink(missing_ok=True)

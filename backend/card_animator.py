@@ -145,11 +145,20 @@ def _paste_centered(canvas: Image.Image, layer: Optional[Image.Image], y_top: fl
     canvas.alpha_composite(layer, dest=(x, y))
 
 
-def _compute_active_y_local(card_h: int, preferred_screen_y: int) -> float:
-    """Tính tọa độ Y trong canvas stack sao cho cả thẻ chính lẫn 2 thẻ xếp phía sau đều nằm gọn vùng an toàn."""
+def _compute_active_y_local(
+    card_h: int,
+    preferred_screen_y: int,
+    max_bottom_screen_y: Optional[int] = None,
+) -> float:
+    """Tính tọa độ Y trong canvas stack sao cho thẻ nằm gọn vùng an toàn và không đè phụ đề dưới."""
     preferred_local = float(preferred_screen_y - STACK_CANVAS_Y)
     min_local = 200.0  # Chừa chỗ cho 2 thẻ xếp lùi phía trên (-78px, -142px) hiển thị rõ header/mép thẻ
-    max_local = max(min_local, float(STACK_CANVAS_H - card_h - 36))
+    limit_canvas_bottom = (
+        min(STACK_CANVAS_H - 36, int(max_bottom_screen_y) - STACK_CANVAS_Y)
+        if max_bottom_screen_y is not None
+        else (STACK_CANVAS_H - 36)
+    )
+    max_local = max(min_local, float(limit_canvas_bottom - card_h))
     return max(min_local, min(preferred_local, max_local))
 
 
@@ -239,6 +248,7 @@ def build_card_stack_segments(
     render_tmp: Path,
     preferred_screen_y: int = 460,
     transition_dur: float = TRANSITION_DUR,
+    max_bottom_screen_y: Optional[int] = None,
 ) -> list[StackClipSegment]:
     """
     Sinh toàn bộ các đoạn animation xếp hàng cho danh sách thẻ [(card_png, start_t, end_t), ...].
@@ -255,7 +265,11 @@ def build_card_stack_segments(
         with Image.open(card_path) as raw_im:
             new_img = raw_im.convert("RGBA")
 
-        active_y_local = _compute_active_y_local(new_img.height, preferred_screen_y)
+        active_y_local = _compute_active_y_local(
+            new_img.height,
+            preferred_screen_y,
+            max_bottom_screen_y=max_bottom_screen_y,
+        )
         dur = end_t - start_t
         trans_dur = min(max(0.18, float(transition_dur)), max(0.18, dur * 0.45))
         n_frames = max(6, int(round(trans_dur * FPS)))

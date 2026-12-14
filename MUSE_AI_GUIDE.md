@@ -107,12 +107,18 @@ Su Studio mở `threads_url`, **chụp màn hình DOM thật ngay trong từng n
 - `bgm_track`: tên nhạc nền Việt (mặc định chạy từ `t=0` tới hết video + fade out cuối); `"none"` = tắt nhạc. Có thể chỉnh `bgm_volume` (`0.0..0.45`, mặc định `0.11`), `bgm_start_sec` (`0.0`), `bgm_fade_out_sec` (`2.0`)
 - `voice_speed`: mặc định `"1.2x"` (`"1.0x"`, `"1.15x"`, `"1.2x"`, `"1.35x"`, `"natural"`), `tts_volume` (`0.0..1.5`, mặc định `1.0`), `sfx_volume` (`0.0..1.5`, mặc định `1.0` — cả giọng dub và SFX meme đều tự động EQ + chuẩn hóa âm lượng `-16 LUFS` ngang nhau, phát nối tiếp dứt hẳn trước khi sang comment sau)
 - `transition`: `"card_stack"` (mặc định — hỗ trợ alias `"stack"`, `"queue"`) | `"cut"`, `transition_duration` (`0.18..0.90s`, mặc định `0.42s`), `card_y_offset` (`160..780`, mặc định `460`)
+- **Phụ đề động 1 hàng nhảy bounce & nhận diện màu nền (`subtitle_*`)**:
+  - `subtitle_enabled`: `true` (mặc định) | `false` — phụ đề to 1 hàng ở vùng dưới (`y=1520`), tự tách cụm 2–4 từ không xuống dòng, từng từ nhảy bounce spring & đổi màu đồng bộ mili-giây theo tiếng dub Edge-TTS (`WordBoundary`)
+  - `subtitle_palette`: `"auto"` (mặc định — tự lấy mẫu khung nền thực tế tại dải đặt phụ đề, đo độ chói WCAG 2.1 + sắc độ Hue chủ đạo + độ nhiễu để chọn cặp màu tương phản cao nhất không bị chìm), hoặc ghi đè bằng preset: `neon_yellow_dark`, `electric_cyan_warm`, `coral_punch_nature`, `lime_pop_warm`, `sunset_orange_cool`, `mint_neon_dark`, `ink_vermilion_light`
+  - `subtitle_base_color`, `subtitle_active_color`, `subtitle_stroke_color`: mã hex tùy chỉnh nếu Muse muốn tự phối màu (vd `"#FFFFFF"`, `"#00F0FF"`, `"#0B0D14"`)
+  - `subtitle_font_size` (`46..104`, mặc định `74`), `subtitle_y` (`1220..1720`, mặc định `1520`), `subtitle_max_words` (`2..6`, mặc định `4`), `subtitle_bounce_scale` (`1.05..1.35`, mặc định `1.22`)
 - `show_post_images`: `true`/`false`, `post_image_duration` (`2.0s`), `post_image_long_duration` (`4.0s`), `post_image_sfx`
 - `max_comments`: số comment tối đa khi `mode: "scrape"` (`40`, hoặc `0` = không giới hạn), `scroll_rounds`, `exclude_sfx`, `custom_caption`, `send_telegram`, `publish_note`
 
 ### 2. Tham số can thiệp sâu từng thẻ (`cards[]`)
 - Định danh chụp DOM thật: `type` (`"op"` | `"comment"` | `"author_chain"`), `username`, `display_name`, `permalink` (khuyến nghị truyền từ `manifest` bước `scrape` để khớp 100%), `text`/`match_text`
 - Giọng & nhịp đọc riêng thẻ: `tts_text`, `voice`, `voice_speed` (tốc độ riêng thẻ), `pause_after` (giây nghỉ sau thẻ), `min_duration` (thời lượng tối thiểu của thẻ)
+- Phụ đề động riêng thẻ (Muse AI biên tập trực tiếp): `subtitle_text` (câu phụ đề riêng cho thẻ — để trống tự lấy `tts_text`), `show_subtitle` (`true`/`false`), `subtitle_active_color` (mã hex highlight nhấn mạnh riêng thẻ đó)
 - Biểu cảm & SFX: `emotion`, `sfx` (để trống `""` = không SFX), `sfx_volume` (âm lượng riêng thẻ)
 - Can thiệp sâu ảnh trong bài/comment:
   - `show_images`: `true`/`false` (tắt/bật ảnh riêng cho thẻ đó)

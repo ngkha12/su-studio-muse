@@ -33,6 +33,7 @@ from .config import (
 )
 from .models import AttachedImage, MemeChoice, RenderConfig, StoryCard, StoryboardProject
 from .renderer import render_storyboard_video
+from .subtitle_engine import SUBTITLE_PALETTES
 from .scraper import (
     capture_threads_storyboard_screenshots,
     download_and_polish_image_url,
@@ -249,6 +250,19 @@ def _apply_single_override(
         card.clean_tts_text = str(tts_raw).strip()
         _mark_override(card, "tts_text")
 
+    sub_raw = ov.get("subtitle_text") if ov.get("subtitle_text") is not None else ov.get("subtitle")
+    if sub_raw is not None:
+        card.subtitle_text = str(sub_raw).strip() or None
+        _mark_override(card, "subtitle_text")
+
+    if ov.get("show_subtitle") is not None:
+        card.show_subtitle = _str2bool(ov.get("show_subtitle"))
+        _mark_override(card, "show_subtitle")
+
+    if ov.get("subtitle_active_color") not in (None, ""):
+        card.subtitle_active_color = str(ov.get("subtitle_active_color")).strip()
+        _mark_override(card, "subtitle_active_color")
+
     emo_raw = ov.get("emotion")
     if emo_raw is not None and str(emo_raw).strip().lower() in EMOTIONS:
         emo = str(emo_raw).strip().lower()
@@ -417,6 +431,8 @@ def _serialize_cards_for_manifest(
             "screenshot_source": c.screenshot_source,
             "text": c.raw_text,
             "tts_text": c.clean_tts_text,
+            "subtitle_text": c.subtitle_text or c.clean_tts_text,
+            "show_subtitle": c.show_subtitle,
             "likes_str": c.likes_str,
             "likes_count": c.likes_count,
             "voice_id": c.voice_id,
@@ -519,6 +535,18 @@ def build_render_config_from_payload(
         ),
         bgm_start_sec=_clamp_float(cfg.get("bgm_start_sec"), 0.0, 300.0, 0.0),
         bgm_fade_out_sec=_clamp_float(cfg.get("bgm_fade_out_sec"), 0.2, 6.0, 2.0),
+        subtitle_enabled=_opt_bool(
+            cfg.get("subtitle_enabled") if cfg.get("subtitle_enabled") is not None else cfg.get("subtitles"),
+            True,
+        ),
+        subtitle_palette=str(cfg.get("subtitle_palette") or "auto").strip().lower() or "auto",
+        subtitle_base_color=str(cfg.get("subtitle_base_color") or "").strip() or None,
+        subtitle_active_color=str(cfg.get("subtitle_active_color") or "").strip() or None,
+        subtitle_stroke_color=str(cfg.get("subtitle_stroke_color") or "").strip() or None,
+        subtitle_font_size=_clamp_int(cfg.get("subtitle_font_size"), 46, 104, 74),
+        subtitle_y=_clamp_int(cfg.get("subtitle_y"), 1220, 1720, 1520),
+        subtitle_max_words=_clamp_int(cfg.get("subtitle_max_words"), 2, 6, 4),
+        subtitle_bounce_scale=_clamp_float(cfg.get("subtitle_bounce_scale"), 1.05, 1.35, 1.22),
     )
 
 
@@ -559,6 +587,11 @@ async def _build_storyboard_cards_from_payload(
         display_name = str(item.get("display_name") or item.get("name") or username).strip()
         permalink = str(item.get("permalink") or "").strip()
         tts_text = str(item.get("tts_text") or item.get("clean_tts_text") or "").strip()
+        subtitle_text = str(
+            item.get("subtitle_text") if item.get("subtitle_text") is not None else (item.get("subtitle") or "")
+        ).strip() or None
+        show_subtitle = _opt_bool(item.get("show_subtitle"), True)
+        subtitle_active_color = str(item.get("subtitle_active_color") or "").strip() or None
         match_text = str(item.get("match_text") or item.get("text") or item.get("raw_text") or item.get("display_text") or "").strip()
 
         emo_raw = str(item.get("emotion") or "laugh").strip().lower()
@@ -608,6 +641,9 @@ async def _build_storyboard_cards_from_payload(
                 "permalink": permalink,
                 "match_text": match_text,
                 "tts_text": tts_text,
+                "subtitle_text": subtitle_text,
+                "show_subtitle": show_subtitle,
+                "subtitle_active_color": subtitle_active_color,
                 "voice": str(item.get("voice") or item.get("voice_id") or "").strip(),
                 "voice_speed_sps": card_voice_sps,
                 "emotion": emo,
@@ -698,6 +734,9 @@ async def _build_storyboard_cards_from_payload(
             display_name=sp["display_name"] or snap.get("display_name") or sp["username"],
             raw_text=raw_dom_text,
             clean_tts_text=final_tts,
+            subtitle_text=sp["subtitle_text"],
+            show_subtitle=sp["show_subtitle"],
+            subtitle_active_color=sp["subtitle_active_color"],
             likes_str=snap.get("likes_str") or "",
             likes_count=int(snap.get("likes_count") or 0),
             permalink=snap.get("permalink") or sp["permalink"],
@@ -904,6 +943,7 @@ async def _run_produce(args: argparse.Namespace) -> int:
                 "bg_categories": list(BACKGROUND_CATEGORIES.keys()) + ["random"],
                 "emotions": EMOTIONS,
                 "transitions": ["card_stack", "cut"],
+                "subtitle_palettes": ["auto"] + list(SUBTITLE_PALETTES.keys()),
             },
             "release_url": args.release_url or "",
         }
@@ -1065,6 +1105,7 @@ async def _run_produce(args: argparse.Namespace) -> int:
             "voice_speed_label": speed_label,
         },
         "applied_config": render_cfg.model_dump(),
+        "subtitle_palette_report": project.subtitle_palette_report,
         "exclude_sfx": sorted(exclude_sfx_set),
         "missing_cards": missing_usernames,
         "raw_comment_pool_count": raw_comment_pool_count,

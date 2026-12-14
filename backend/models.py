@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field
 
 
@@ -67,6 +67,9 @@ class StoryCard(BaseModel):
     display_name: str = ""
     raw_text: str
     clean_tts_text: str = ""
+    subtitle_text: Optional[str] = None       # Câu phụ đề động 1 hàng do Muse AI biên tập (trống -> dùng clean_tts_text)
+    show_subtitle: bool = True                # Tắt/bật phụ đề động riêng cho thẻ này
+    subtitle_active_color: Optional[str] = None  # Ghi đè màu chữ nhảy bounce riêng cho thẻ này (hex)
     likes_str: str = ""
     likes_count: int = 0
     permalink: str = ""
@@ -128,6 +131,15 @@ class RenderConfig(BaseModel):
     bgm_volume: float = Field(default=0.11, ge=0.0, le=0.45)
     bgm_start_sec: float = Field(default=0.0, ge=0.0, le=300.0)
     bgm_fade_out_sec: float = Field(default=2.0, ge=0.2, le=6.0)
+    subtitle_enabled: bool = True
+    subtitle_palette: str = "auto"            # auto (nhận diện màu nền WCAG+Hue) hoặc tên preset bảng màu
+    subtitle_base_color: Optional[str] = None
+    subtitle_active_color: Optional[str] = None
+    subtitle_stroke_color: Optional[str] = None
+    subtitle_font_size: int = Field(default=74, ge=46, le=104)
+    subtitle_y: int = Field(default=1520, ge=1220, le=1720)
+    subtitle_max_words: int = Field(default=4, ge=2, le=6)
+    subtitle_bounce_scale: float = Field(default=1.22, ge=1.05, le=1.35)
 
 
 class StoryboardProject(BaseModel):
@@ -143,6 +155,7 @@ class StoryboardProject(BaseModel):
     render_config: RenderConfig = Field(default_factory=RenderConfig)
     output_video_path: Optional[str] = None
     output_video_url: Optional[str] = None
+    subtitle_palette_report: Optional[dict[str, Any]] = None
     created_at: str = ""
 
 
