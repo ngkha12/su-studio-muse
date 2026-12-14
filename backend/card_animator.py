@@ -16,7 +16,7 @@ from pathlib import Path
 import subprocess
 from typing import Optional
 
-from PIL import Image, ImageEnhance
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 
 from .config import FFMPEG_BIN
 
@@ -36,9 +36,9 @@ MAX_VISIBLE_BEHIND = 2  # Tổng 3 thẻ cùng lúc: 1 thẻ chính sáng phía 
 # slot 3: trạng thái trượt thoát khỏi hàng
 SLOT_CONFIGS = [
     {"dy": 0.0, "scale": 1.00, "dim": 0.00, "alpha": 1.00},
-    {"dy": -78.0, "scale": 0.92, "dim": 0.46, "alpha": 0.94},
-    {"dy": -142.0, "scale": 0.84, "dim": 0.66, "alpha": 0.76},
-    {"dy": -192.0, "scale": 0.76, "dim": 0.80, "alpha": 0.00},
+    {"dy": -96.0, "scale": 0.93, "dim": 0.34, "alpha": 0.96},
+    {"dy": -176.0, "scale": 0.86, "dim": 0.56, "alpha": 0.84},
+    {"dy": -236.0, "scale": 0.79, "dim": 0.74, "alpha": 0.00},
 ]
 
 
@@ -137,12 +137,49 @@ def _transform_card_rgba(
     return im
 
 
-def _paste_centered(canvas: Image.Image, layer: Optional[Image.Image], y_top: float) -> None:
+def _paste_centered(
+    canvas: Image.Image,
+    layer: Optional[Image.Image],
+    y_top: float,
+    add_elevation_shadow: bool = False,
+) -> None:
     if layer is None:
         return
     x = (FRAME_W - layer.width) // 2
     y = int(round(y_top))
-    canvas.alpha_composite(layer, dest=(x, y))
+    if add_elevation_shadow:
+        # Bóng đổ tách tầng phía sau thẻ chính để thẻ cũ phía sau lấp ló rõ chiều sâu 3D
+        pad = 28
+        sw = layer.width + pad * 2
+        sh = layer.height + pad * 2
+        shadow = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(shadow)
+        sd.rounded_rectangle(
+            [pad, pad - 6, pad + layer.width, pad + layer.height + 10],
+            radius=28,
+            fill=(0, 0, 0, 150),
+        )
+        shadow = shadow.filter(ImageFilter.GaussianBlur(radius=14))
+        sx = x - pad
+        sy = y - pad
+        # Cắt an toàn nếu vượt biên canvas
+        src_x0 = max(0, -sx)
+        src_y0 = max(0, -sy)
+        dst_x = max(0, sx)
+        dst_y = max(0, sy)
+        src_x1 = min(sw, canvas.width - sx)
+        src_y1 = min(sh, canvas.height - sy)
+        if src_x1 > src_x0 and src_y1 > src_y0:
+            canvas.alpha_composite(shadow, dest=(dst_x, dst_y), source=(src_x0, src_y0, src_x1, src_y1))
+
+    src_x0 = max(0, -x)
+    src_y0 = max(0, -y)
+    dst_x = max(0, x)
+    dst_y = max(0, y)
+    src_x1 = min(layer.width, canvas.width - x)
+    src_y1 = min(layer.height, canvas.height - y)
+    if src_x1 > src_x0 and src_y1 > src_y0:
+        canvas.alpha_composite(layer, dest=(dst_x, dst_y), source=(src_x0, src_y0, src_x1, src_y1))
 
 
 def _compute_active_y_local(
@@ -152,7 +189,7 @@ def _compute_active_y_local(
 ) -> float:
     """Tính tọa độ Y trong canvas stack sao cho thẻ nằm gọn vùng an toàn và không đè phụ đề dưới."""
     preferred_local = float(preferred_screen_y - STACK_CANVAS_Y)
-    min_local = 200.0  # Chừa chỗ cho 2 thẻ xếp lùi phía trên (-78px, -142px) hiển thị rõ header/mép thẻ
+    min_local = 240.0  # Chừa chỗ cho 2 thẻ xếp lùi phía trên (-96px, -176px) lấp ló rõ header/mép thẻ
     limit_canvas_bottom = (
         min(STACK_CANVAS_H - 36, int(max_bottom_screen_y) - STACK_CANVAS_Y)
         if max_bottom_screen_y is not None
@@ -209,7 +246,7 @@ def _render_stack_frame(
     front_scale = 0.91 + 0.09 * sp_front
     front_alpha = _ease_out_cubic(min(1.0, u / 0.42))
     front_layer = _transform_card_rgba(new_img, scale=front_scale, dim=0.0, alpha=front_alpha)
-    _paste_centered(canvas, front_layer, active_y_local + front_dy)
+    _paste_centered(canvas, front_layer, active_y_local + front_dy, add_elevation_shadow=bool(history_imgs))
 
     return canvas
 
@@ -230,7 +267,7 @@ def _encode_frames_to_rgba_mov(frames: list[Image.Image], dst_mov: Path, fps: in
         "-pix_fmt", "rgba",
         str(dst_mov),
     ]
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     assert proc.stdin is not None
     try:
         for fr in frames:
@@ -238,8 +275,9 @@ def _encode_frames_to_rgba_mov(frames: list[Image.Image], dst_mov: Path, fps: in
         proc.stdin.close()
     except Exception:
         proc.kill()
+        proc.wait(timeout=5)
         return False
-    _, _ = proc.communicate(timeout=60)
+    proc.wait(timeout=60)
     return proc.returncode == 0 and dst_mov.exists() and dst_mov.stat().st_size > 200
 
 

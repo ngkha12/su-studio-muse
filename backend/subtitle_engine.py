@@ -1025,7 +1025,7 @@ def build_card_subtitle_segments(
             "-pix_fmt", "rgba",
             str(mov_path),
         ]
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         assert proc.stdin is not None
         blank_bytes = Image.new("RGBA", (FRAME_W, STRIP_H), (0, 0, 0, 0)).tobytes()
         sprite_cache: dict[tuple[str, bool], tuple[Image.Image, float]] = {}
@@ -1056,9 +1056,10 @@ def build_card_subtitle_segments(
             proc.stdin.close()
         except Exception:
             proc.kill()
+            proc.wait(timeout=5)
             continue
 
-        _, _ = proc.communicate(timeout=90)
+        proc.wait(timeout=90)
         if proc.returncode == 0 and mov_path.exists() and mov_path.stat().st_size > 200:
             segments.append(
                 SubtitleClipSegment(
