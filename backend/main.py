@@ -52,7 +52,6 @@ from .models import (
     BackgroundDownloadRequest,
     MyinstantsImportRequest,
     PreviewVoiceRequest,
-    RedrawCardRequest,
     ScrapeRequest,
     SendOutputTelegramRequest,
     StoryCard,
@@ -63,11 +62,9 @@ from .models import (
 from .renderer import render_storyboard_video
 from .scraper import (
     comment_identity_key,
-    create_demo_thread_cards,
     launch_threads_login_browser,
     parse_comment_usernames,
     polish_attachment_image,
-    render_synthetic_threads_card,
     scrape_threads_post,
     select_comments_by_usernames,
 )
@@ -310,23 +307,6 @@ async def api_scrape(req: ScrapeRequest) -> dict[str, Any]:
     return {"project": project.model_dump(), "analysis_note": note}
 
 
-@app.post("/api/demo-project")
-async def api_demo_project(voice_mode: str = "mix_rule") -> dict[str, Any]:
-    job_id = f"demo_{uuid.uuid4().hex[:6]}"
-    job_dir = JOBS_DIR / job_id
-    op_username, raw_cards = await create_demo_thread_cards(job_dir)
-    project, note = await asyncio.to_thread(
-        _build_project_from_scraped,
-        job_id,
-        "demo://su-studio-sample",
-        op_username,
-        raw_cards,
-        voice_mode,
-        6,
-    )
-    return {"project": project.model_dump(), "analysis_note": note}
-
-
 @app.post("/api/projects/{job_id}/save")
 async def api_save_project(job_id: str, project: StoryboardProject) -> dict[str, Any]:
     if project.job_id != job_id:
@@ -421,34 +401,6 @@ async def api_reanalyze_project(job_id: str) -> dict[str, Any]:
     )
     _save_project(project)
     return {"project": project.model_dump(), "analysis_note": "Đã đảo lại SFX biểu cảm và giọng đọc cục bộ!"}
-
-
-@app.post("/api/projects/{job_id}/cards/{card_id}/redraw")
-async def api_redraw_card(job_id: str, card_id: str, req: RedrawCardRequest) -> dict[str, Any]:
-    project = _load_project(job_id)
-    target = next((c for c in project.cards if c.card_id == card_id), None)
-    if not target:
-        raise HTTPException(status_code=404, detail="Không tìm thấy thẻ.")
-
-    out_png = JOBS_DIR / job_id / f"{card_id}_edited_{uuid.uuid4().hex[:4]}.png"
-    badge = "Bài chính" if target.role == "main_post" else ("Bài nối" if target.role == "author_chain" else "Bình luận")
-    w, h = await render_synthetic_threads_card(
-        username=req.username or target.username,
-        display_name=target.display_name or target.username,
-        text=req.text,
-        likes_str=req.likes_str or target.likes_str or "",
-        is_op=target.role in {"main_post", "author_chain"},
-        badge_label=badge,
-        out_png_path=out_png,
-        role=target.role,
-    )
-    target.raw_text = req.text
-    target.image_path = to_rel_path(out_png)
-    target.image_url = to_media_url(out_png)
-    target.image_width = w
-    target.image_height = h
-    _save_project(project)
-    return {"card": target.model_dump(), "project": project.model_dump()}
 
 
 @app.post("/api/projects/{job_id}/cards/{card_id}/images")

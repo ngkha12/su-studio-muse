@@ -1,28 +1,24 @@
-# Hướng Dẫn Dùng Muse AI Điều Khiển Su Studio v3 (Máy Render Thuần Túy — 0đ GitHub Actions)
+# Hướng Dẫn Dùng Muse AI Điều Khiển Su Studio v3 (Headless Flow A — 100% Ảnh Chụp DOM Thật Từ Threads)
 
-**Kiến trúc Su Studio v3:**
-- **Muse AI là Biên Tập Chính**: đọc bài Threads từ pool raw, chọn 6 comment hay nhất, tự chuẩn hóa `tts_text`, chọn giọng đọc, biểu cảm, SFX, nhạc nền và khung cảnh Việt Nam cho từng thẻ.
-- **Su Studio là Máy Render Thuần Túy**: không gọi bất kỳ API AI trung gian nào, không tự ý lọc bỏ hay ghi đè quyết định của Muse AI, chỉ cào sâu raw và render MP4 9:16 với animation xếp hàng thẻ (`card_stack`), SFX biểu cảm Việt, nhạc nền remix Việt chạy từ đầu tới cuối (fade out cuối) và nền khung cảnh Việt Nam sắc nét không làm mờ.
-
----
-
-## Bước 1: Cài Đặt & Đẩy Repo Lên GitHub Actions (0đ)
-```bash
-cd /Users/nguyennguyenkha/Documents/titkok
-./setup_github.sh su-studio-muse --public
-```
-- Secrets cần có trên GitHub Actions (`ngkha12/su-studio-muse`):
-  - `TELEGRAM_BOT_TOKEN`
-  - `TELEGRAM_CHAT_ID`
-  - `THREADS_STATE_JSON` (nạp từ `storage/auth/threads_state.json` để cào sâu comment không dính login wall)
+**Kiến trúc Su Studio v3 (Flow A):**
+- **Muse AI là Biên Tập Chính**: nhận pool comment raw từ bước `scrape`, chọn 6 comment hay nhất, biên tập `tts_text`, chọn giọng đọc, biểu cảm, SFX, thời lượng từng ảnh trong bài, tốc độ đọc, nhạc nền và khung cảnh Việt Nam.
+- **Su Studio là Máy Render Headless Thuần Túy**:
+  - **100% ảnh chụp màn hình DOM thật từ Meta Threads Dark Mode** (avatar thật, badge/like thật, bố cục thật — đã loại bỏ hoàn toàn thẻ tự dựng HTML/CSS).
+  - Không gọi bất kỳ API AI trung gian nào, không lọc hay sửa ngược chỉ đạo của Muse AI.
+  - Animation xếp hàng thẻ `card_stack` (spring mượt, thẻ mới sáng ở trước, thẻ cũ thật lùi ra sau phủ tối), chỉ dùng SFX biểu cảm (bỏ ảnh meme), nhạc nền remix Việt chạy từ đầu track đến hết video (fade out cuối), nền Việt Nam 9:16 nét không làm mờ.
 
 ---
 
-## Bước 2: Quy Trình 2 Nhịp Cho Muse AI (Chỉ 1 Trường JSON `payload` Duy Nhất)
+## Bước 1: Secrets GitHub Actions (`ngkha12/su-studio-muse`)
+- `TELEGRAM_BOT_TOKEN`
+- `TELEGRAM_CHAT_ID`
+- `THREADS_STATE_JSON` (cookie phiên đăng nhập Threads để cào sâu và chụp DOM thật không bị Login Wall)
 
-> **Lưu ý GitHub API:** Luôn bọc toàn bộ cấu hình bên trong **1 trường duy nhất `client_payload.payload`** để không bao giờ đụng giới hạn 10 thuộc tính cấp cao của GitHub API.
+---
 
-### Nhịp 1 — Cào pool comment raw sâu (`mode: "scrape"`)
+## Bước 2: Quy Trình 2 Nhịp Flow A (Chỉ 1 Trường JSON `payload` Duy Nhất)
+
+### Nhịp 1 — `mode: "scrape"` (Cào chữ & metadata sâu ~10s, không chụp ảnh thừa)
 Gọi `POST https://api.github.com/repos/ngkha12/su-studio-muse/dispatches`:
 ```json
 {
@@ -37,16 +33,16 @@ Gọi `POST https://api.github.com/repos/ngkha12/su-studio-muse/dispatches`:
   }
 }
 ```
-Khi workflow chạy xong (~40s), tải `https://github.com/ngkha12/su-studio-muse/releases/download/muse-renders/manifest_<RUN_ID>.json` để đọc:
-- `op_post`: bài chủ tus (gồm `username`, `display_name`, `text`, `likes_str`, `likes_count`, `image_urls`)
-- `author_chain`: các bài nối của chủ tus (trống nếu `skip_author_chain: true`)
-- `comments_pool`: toàn bộ bình luận cấp 1 raw (không lọc AI) kèm `likes_count`, `display_name`, `image_urls`
-- `catalog`: danh sách đầy đủ `voices`, `sfx`, `bgm_tracks`, `bg_categories` hợp lệ hiện có trong kho
+Khi chạy xong, tải `https://github.com/ngkha12/su-studio-muse/releases/download/muse-renders/manifest_<RUN_ID>.json` để đọc:
+- `op_post`: `{username, display_name, text, likes_str, likes_count, image_urls, permalink}`
+- `author_chain`: chuỗi bài nối của chủ tus (trống khi `skip_author_chain: true`)
+- `comments_pool`: toàn bộ bình luận cấp 1 raw kèm `likes_count`, `permalink` (khóa định danh chính xác 100% khi chụp DOM ở nhịp 2!), `image_urls`
+- `catalog`: danh sách đầy đủ `voices`, `sfx`, `bgm_tracks`, `bg_categories`, `emotions`
 
 ---
 
-### Nhịp 2 — Muse AI Biên Tập & Gửi Storyboard Để Render (`mode: "storyboard"`)
-Su Studio **KHÔNG cào lại Threads** — nhận thẳng mảng `cards` Muse đã biên tập và render MP4 9:16:
+### Nhịp 2 — `mode: "storyboard"` (Chụp DOM thật đúng các thẻ Muse chọn & Render MP4)
+Su Studio mở `threads_url`, **chụp màn hình DOM thật ngay trong từng nhịp cuộn** cho đúng từng thẻ trong mảng `cards` (khớp ưu tiên `permalink` → `username` + `text` → `username`), rồi áp toàn bộ cấu hình biên tập sâu của Muse AI để render:
 ```json
 {
   "event_type": "muse_produce",
@@ -56,42 +52,42 @@ Su Studio **KHÔNG cào lại Threads** — nhận thẳng mảng `cards` Muse �
       "threads_url": "https://www.threads.com/@user/post/...",
       "skip_author_chain": true,
       "bg_category": "saigon_street",
+      "bg_dim": 0.24,
       "bgm_track": "em_da_biet_x_khong_sao_ma_em_day_roi_remix",
+      "bgm_volume": 0.11,
+      "bgm_fade_out_sec": 2.0,
       "voice_speed": "1.2x",
       "transition": "card_stack",
+      "transition_duration": 0.42,
       "cards": [
         {
           "type": "op",
           "username": "chu_tus",
           "display_name": "Chủ Tus",
-          "tts_text": "Mọi người ơi nghe câu chuyện này mà tỉnh cả người luôn...",
+          "permalink": "/@chu_tus/post/...",
+          "tts_text": "Text Muse đã chuẩn hóa để TTS đọc mượt...",
           "voice": "nu_ke_chuyen",
           "emotion": "shock",
-          "sfx": "oi_zoi_oi",
-          "image_url": "",
-          "image_screentime": "normal"
+          "sfx": "omg",
+          "image_url": "https://...",
+          "image_duration": 3.5,
+          "image_screentime": "long"
         },
         {
           "type": "comment",
           "username": "ban_a",
           "display_name": "Bạn A",
+          "permalink": "/@ban_a/post/...",
+          "text": "Đoạn đầu câu gốc (tùy chọn để khớp nếu không có permalink)",
           "tts_text": "Quay xe khét lẹt vậy trời ơi!",
           "voice": "khua_tau_hai",
+          "voice_speed": "1.25x",
           "emotion": "laugh",
-          "sfx": "fahhh",
+          "sfx": "oi_zoi_oi",
+          "sfx_volume": 0.72,
+          "pause_after": 0.35,
           "image_url": "",
           "image_screentime": "normal"
-        },
-        {
-          "type": "comment",
-          "username": "ban_b",
-          "display_name": "Bạn B",
-          "tts_text": "Đọc xong ảnh tin nhắn mà cạn lời luôn đó.",
-          "voice": "chi_google_speed",
-          "emotion": "cringe",
-          "sfx": "record_scratch",
-          "image_url": "https://...",
-          "image_screentime": "long"
         }
       ]
     }
@@ -101,50 +97,34 @@ Su Studio **KHÔNG cào lại Threads** — nhận thẳng mảng `cards` Muse �
 
 ---
 
-## Bảng Tra Cứu Tham Số & Tài Nguyên Cho Muse AI
+## Bảng Tham Số Can Thiệp Sâu (Headless 100%)
 
-### 1. Bộ tham số cấp cao trong `payload`
-- `mode`: `"storyboard"` (render thẻ có sẵn) hoặc `"scrape"` (cào sâu pool raw)
-- `threads_url`: link bài viết Threads
-- `cards`: mảng thẻ theo đúng thứ tự xuất hiện (`type`: `"op"` | `"comment"`, `username`, `display_name`, `tts_text`, `display_text` tùy chọn, `voice`, `emotion`, `sfx` có thể trống, `image_url` có thể trống, `image_screentime`: `"normal"` = 2.0s | `"long"` = 4.0s cho ảnh nhiều chữ)
-- `skip_author_chain`: `true` / `false` (bỏ thẻ quảng cáo/ghim nối tiếp của chủ tus)
-- `bg_category`: `"saigon_street"` | `"hanoi_street"` | `"vn_nature"` | `"random"` (nền Việt Nam 9:16 sắc nét, không làm mờ, chỉ phủ tối nhẹ)
-- `bgm_track`: tên bản nhạc nền Việt (chạy từ đầu track tới hết video, fade out cuối; để trống = random nhạc Việt; `"none"` = tắt nhạc)
-- `voice_speed`: tốc độ đọc, mặc định `"1.2x"` (hỗ trợ `"1.0x"`, `"1.15x"`, `"1.2x"`, `"1.35x"`, `"natural"`)
-- `transition`: `"card_stack"` (animation xếp hàng thẻ mới nổi phía trước, thẻ cũ lùi sau phủ tối mượt có độ nảy) hoặc `"cut"`
-- `max_comments`: số comment tối đa khi `mode: "scrape"` (mặc định `40`, đặt `0` để cào toàn bộ)
+### 1. Tham số cấp toàn video (`payload`)
+- `mode`: `"scrape"` | `"storyboard"`
+- `threads_url`: link bài Threads (bắt buộc để chụp DOM thật)
+- `skip_author_chain`: `true`/`false` (bỏ thẻ quảng cáo/ghim nối tiếp của chủ bài)
+- `bg_category`: `"saigon_street"` | `"hanoi_street"` | `"vn_nature"` | `"random"` (thêm `bg_file`, `bg_dim` mặc định `0.24`, `bg_speed` mặc định `1.0`, `bg_zoom`)
+- `bgm_track`: tên nhạc nền Việt (mặc định chạy từ `t=0` tới hết video + fade out cuối); `"none"` = tắt nhạc. Có thể chỉnh `bgm_volume` (`0.0..0.45`, mặc định `0.11`), `bgm_start_sec` (`0.0`), `bgm_fade_out_sec` (`2.0`)
+- `voice_speed`: mặc định `"1.2x"` (`"1.0x"`, `"1.15x"`, `"1.2x"`, `"1.35x"`, `"natural"`), `tts_volume` (`0.0..1.5`), `sfx_volume` (`0.0..1.0`)
+- `transition`: `"card_stack"` (mặc định) | `"cut"`, `transition_duration` (`0.18..0.90s`, mặc định `0.42s`), `card_y_offset` (`160..780`, mặc định `460`)
+- `show_post_images`: `true`/`false`, `post_image_duration` (`2.0s`), `post_image_long_duration` (`4.0s`), `post_image_sfx`
+- `max_comments`: số comment tối đa khi `mode: "scrape"` (`40`, hoặc `0` = không giới hạn), `scroll_rounds`, `exclude_sfx`, `custom_caption`, `send_telegram`, `publish_note`
 
-### 2. 6 Giọng Đọc Miễn Phí (`voice`)
-- `nam_hong_bien` — Thanh Niên Hóng Biến
-- `nu_ke_chuyen` — Chị Đẹp Kể Phốt
-- `chi_google_speed` — Chị Google Vô Tri
-- `ba_hang_xom` — Bà Hàng Xóm Xéo Xắt
-- `khua_tau_hai` — Khứa Tấu Hài Nhây
-- `ong_chu_tram_cam` — Ông Chú Bất Lực
-- `no_tts` — Tắt giọng (chỉ SFX)
+### 2. Tham số can thiệp sâu từng thẻ (`cards[]`)
+- Định danh chụp DOM thật: `type` (`"op"` | `"comment"` | `"author_chain"`), `username`, `display_name`, `permalink` (khuyến nghị truyền từ `manifest` bước `scrape` để khớp 100%), `text`/`match_text`
+- Giọng & nhịp đọc riêng thẻ: `tts_text`, `voice`, `voice_speed` (tốc độ riêng thẻ), `pause_after` (giây nghỉ sau thẻ), `min_duration` (thời lượng tối thiểu của thẻ)
+- Biểu cảm & SFX: `emotion`, `sfx` (để trống `""` = không SFX), `sfx_volume` (âm lượng riêng thẻ)
+- Can thiệp sâu ảnh trong bài/comment:
+  - `show_images`: `true`/`false` (tắt/bật ảnh riêng cho thẻ đó)
+  - `image_url` / `image_urls`: link ảnh muốn hiển thị (hoặc đặt `include_scraped_images: true` để tự lấy ảnh đính kèm cào được từ DOM thẻ đó)
+  - `image_duration` (alias `image_sec` / `image_seconds`): **số giây cụ thể** ảnh hiển thị (vd `3.5`, `5.0`, `1.8` — ưu tiên cao nhất!)
+  - `image_durations`: mảng số giây riêng từng ảnh nếu thẻ có nhiều ảnh (vd `[2.5, 4.5]`)
+  - `image_screentime`: `"normal"` (`2.0s`) hoặc `"long"` (`4.0s`, dùng khi không đặt `image_duration` bằng số cụ thể)
+  - `image_sfx`: SFX riêng khi bật ảnh đính kèm của thẻ
 
-### 3. Thư Viện SFX Biểu Cảm (`sfx` — chỉ dùng SFX, không ảnh meme)
-Hỗ trợ gõ cả tiếng Việt có dấu / không dấu hoặc tên ngắn:
-- `omg` (`omg_wow`), `ối zồi ôi` (`oi_zoi_oi`), `slap`, `bonk`, `huh` (`huh_cat`), `fahhh`, `vine_boom`, `bruh`, `trời ơi` (`troi_oi`), `record_scratch`, `drum_sting` (`ba_dum_tss`)
-- Bổ sung: `nani`, `oof`, `metal_pipe`, `sheesh`, `airhorn`, `quack`, `emotional_damage`, `sad_violin`, `cricket`, `crow_caw`, `dun_dun_dun`, `what_the_hell`, `laugh_meme`, `wheeze_laugh`, `happy_cat`, `yippee`, `anime_wow`, `lets_go`, `among_us`, `windows_xp_error`, `fart_reverb`, `robert_weide`, `to_be_continued`, `spongebob_fail`
-- Chế độ shuffle: `boom_slap_bonk`, `random_meme_sfx`, hoặc để trống `""` nếu thẻ không cần SFX.
-
-### 4. Thư Viện Nhạc Nền Việt (`bgm_track`)
-- `em_da_biet_x_khong_sao_ma_em_day_roi_remix` — Em Đã Biết x Không Sao Mà Em Đây Rồi (Zoanh x Rion Remix)
-- `roi_em_se_gap_mot_chang_trai_khac_remix` — Rồi Em Sẽ Gặp Một Chàng Trai Khác (Truongnguyen Remix)
-
-### 5. Nhánh Báo Đã Đăng Bài Lên Telegram (`notify_published`)
-```json
-{
-  "event_type": "muse_notify_published",
-  "client_payload": {
-    "payload": {
-      "action": "notify_published",
-      "platform": "TikTok",
-      "published_url": "https://www.tiktok.com/@.../video/...",
-      "threads_url": "https://www.threads.com/@user/post/...",
-      "publish_note": "Đã lên sóng lúc 20:00"
-    }
-  }
-}
-```
+### 3. 6 Giọng Đọc (`voice`), Kho SFX Biểu Cảm & 2 Track Nhạc Nền Việt
+- **6 Giọng**: `nam_hong_bien`, `nu_ke_chuyen`, `chi_google_speed`, `ba_hang_xom`, `khua_tau_hai`, `ong_chu_tram_cam`, `no_tts`
+- **SFX biểu cảm**: `omg`, `ối zồi ôi` (`oi_zoi_oi`), `slap`, `bonk`, `huh`, `fahhh`, `vine_boom`, `bruh`, `trời ơi` (`troi_oi`), `record_scratch`, `drum_sting`, `nani`, `oof`, `metal_pipe`, `sheesh`, `airhorn`, `quack`, `emotional_damage`, `sad_violin`, `cricket`, `crow_caw`, `dun_dun_dun`, `what_the_hell`, `laugh_meme`, `wheeze_laugh`, `happy_cat`, `yippee`, `anime_wow`, `lets_go`, `among_us`, `windows_xp_error`, `fart_reverb`, `robert_weide`, `to_be_continued`, `spongebob_fail`, `boom_slap_bonk`
+- **2 Track nhạc Việt (`bgm_track`)**:
+  - `em_da_biet_x_khong_sao_ma_em_day_roi_remix` — Em Đã Biết x Không Sao Mà Em Đây Rồi (Zoanh x Rion Remix)
+  - `roi_em_se_gap_mot_chang_trai_khac_remix` — Rồi Em Sẽ Gặp Một Chàng Trai Khác (Truongnguyen Remix)

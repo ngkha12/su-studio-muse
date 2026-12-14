@@ -1,4 +1,4 @@
-"""CLI Headless điều phối Su Studio (Máy render thuần túy cho Muse AI)."""
+"""CLI Headless điều phối Su Studio (Máy render thuần túy Flow A cho Muse AI — 100% ảnh chụp DOM thật từ Threads)."""
 
 from __future__ import annotations
 
@@ -34,10 +34,9 @@ from .config import (
 from .models import AttachedImage, MemeChoice, RenderConfig, StoryCard, StoryboardProject
 from .renderer import render_storyboard_video
 from .scraper import (
-    create_demo_thread_cards,
+    capture_threads_storyboard_screenshots,
     download_and_polish_image_url,
     parse_comment_usernames,
-    render_synthetic_threads_cards_batch,
     scrape_threads_post,
     select_comments_by_usernames,
 )
@@ -113,6 +112,15 @@ def _clamp_float(val: Any, lo: float, hi: float, default: float) -> float:
         return default
 
 
+def _opt_float(val: Any, lo: float, hi: float) -> Optional[float]:
+    if val is None or val == "":
+        return None
+    try:
+        return max(lo, min(hi, float(val)))
+    except (TypeError, ValueError):
+        return None
+
+
 def _clamp_int(val: Any, lo: int, hi: int, default: int) -> int:
     if val is None or val == "":
         return default
@@ -129,7 +137,7 @@ def _opt_bool(val: Any, default: bool) -> bool:
 
 
 def _raw_to_story_card(raw: Any) -> StoryCard:
-    """Chuyển 1 ScrapedCardRaw thành StoryCard (tách độc lập không import FastAPI main)."""
+    """Chuyển 1 ScrapedCardRaw thành StoryCard (ảnh chụp DOM thật từ Threads)."""
     att_models = [
         AttachedImage(
             image_id=a["image_id"],
@@ -158,6 +166,7 @@ def _raw_to_story_card(raw: Any) -> StoryCard:
         image_url=url_img,
         image_width=getattr(raw, "image_width", 940),
         image_height=getattr(raw, "image_height", 360),
+        screenshot_source="threads_dom",
         attached_images=att_models,
         transition_sfx="",
     )
@@ -192,7 +201,6 @@ def _apply_sfx_setting(
     sfx_val: str,
     exclude_sfx: Optional[set[str]] = None,
 ) -> None:
-    """Áp dụng cấu hình SFX biểu cảm lên thẻ."""
     cleaned = str(sfx_val or "").strip()
     card.sfx = cleaned
     card.transition_sfx = cleaned
@@ -232,6 +240,10 @@ def _apply_single_override(
             pinned_voice = norm_v
             _mark_override(card, "voice")
 
+    if ov.get("voice_speed") not in (None, ""):
+        card.voice_speed_sps = resolve_speech_sps(ov.get("voice_speed"), None, default_sps=DEFAULT_SPS)
+        _mark_override(card, "voice_speed")
+
     tts_raw = ov.get("tts_text") if ov.get("tts_text") is not None else ov.get("clean_tts_text")
     if tts_raw is not None and str(tts_raw).strip():
         card.clean_tts_text = str(tts_raw).strip()
@@ -252,11 +264,39 @@ def _apply_single_override(
         _apply_sfx_setting(card, str(sfx_raw).strip(), exclude_sfx=exclude_sfx)
         _mark_override(card, "sfx")
 
+    if ov.get("sfx_volume") not in (None, ""):
+        card.sfx_volume = _opt_float(ov.get("sfx_volume"), 0.0, 1.0)
+        _mark_override(card, "sfx_volume")
+
+    if ov.get("show_images") is not None:
+        card.show_images = _str2bool(ov.get("show_images"))
+        _mark_override(card, "show_images")
+
+    img_dur_raw = next(
+        (ov.get(k) for k in ("image_duration", "image_sec", "image_seconds") if ov.get(k) not in (None, "")),
+        None,
+    )
+    if img_dur_raw is not None:
+        card.image_duration = _opt_float(img_dur_raw, 0.4, 20.0)
+        for att in card.attached_images:
+            att.duration = card.image_duration
+        _mark_override(card, "image_duration")
+
     if ov.get("image_screentime") in {"normal", "long"}:
         card.image_screentime = ov["image_screentime"]
         for att in card.attached_images:
             att.screentime = ov["image_screentime"]
         _mark_override(card, "image_screentime")
+
+    pause_raw = ov.get("pause_after") if ov.get("pause_after") is not None else ov.get("tail_pad")
+    if pause_raw not in (None, ""):
+        card.pause_after = _opt_float(pause_raw, 0.05, 5.0)
+        _mark_override(card, "pause_after")
+
+    min_dur_raw = ov.get("min_duration") if ov.get("min_duration") is not None else ov.get("duration")
+    if min_dur_raw not in (None, ""):
+        card.min_duration = _opt_float(min_dur_raw, 0.5, 25.0)
+        _mark_override(card, "min_duration")
 
     return pinned_voice
 
@@ -286,7 +326,6 @@ def apply_card_overrides(
     cfg: dict[str, Any],
     exclude_sfx: Optional[set[str]] = None,
 ) -> tuple[list[StoryCard], dict[str, str]]:
-    """Áp dụng tùy chỉnh toàn cục & chi tiết từng thẻ từ JSON payload."""
     pinned_card_voices: dict[str, str] = {}
     if not cards or not cfg:
         return cards, pinned_card_voices
@@ -374,6 +413,8 @@ def _serialize_cards_for_manifest(
             "role": c.role,
             "username": c.username,
             "display_name": c.display_name,
+            "permalink": c.permalink,
+            "screenshot_source": c.screenshot_source,
             "text": c.raw_text,
             "tts_text": c.clean_tts_text,
             "likes_str": c.likes_str,
@@ -382,8 +423,18 @@ def _serialize_cards_for_manifest(
             "voice_label": c.voice_label,
             "emotion": c.emotion,
             "sfx": sfx_actual,
+            "show_images": c.show_images,
             "image_screentime": c.image_screentime,
-            "attached_images_count": len(c.attached_images),
+            "image_duration": c.image_duration,
+            "attached_images": [
+                {
+                    "image_id": a.image_id,
+                    "duration": a.duration,
+                    "screentime": a.screentime,
+                    "enabled": a.enabled,
+                }
+                for a in c.attached_images
+            ],
             "overrides_applied": list(c.overrides_applied or []),
         }
         if post_render:
@@ -440,16 +491,17 @@ def build_render_config_from_payload(
         bg_speed=_clamp_float(cfg.get("bg_speed"), 0.8, 2.0, 1.0),
         bg_dim=_clamp_float(cfg.get("bg_dim"), 0.0, 0.85, 0.24),
         transition=transition,  # type: ignore[arg-type]
+        transition_duration=_clamp_float(cfg.get("transition_duration"), 0.18, 0.90, 0.42),
         skip_author_chain=skip_author_chain,
         voice_mode=resolved_mode,  # type: ignore[arg-type]
         allowed_voices=allowed_voices,
         op_voice=resolved_op_voice,
         speech_sps=resolved_sps,
         show_post_images=_opt_bool(cfg.get("show_post_images"), True),
-        post_image_duration=_clamp_float(cfg.get("post_image_duration"), 0.8, 6.0, 2.0),
-        post_image_long_duration=_clamp_float(cfg.get("post_image_long_duration"), 1.5, 8.0, 4.0),
+        post_image_duration=_clamp_float(cfg.get("post_image_duration"), 0.5, 15.0, 2.0),
+        post_image_long_duration=_clamp_float(cfg.get("post_image_long_duration"), 1.0, 20.0, 4.0),
         post_image_sfx=post_img_sfx,
-        card_y_offset=_clamp_int(cfg.get("card_y_offset"), 160, 780, 430),
+        card_y_offset=_clamp_int(cfg.get("card_y_offset"), 160, 780, 460),
         use_bg_audio=_opt_bool(cfg.get("use_bg_audio"), False),
         sfx_volume=0.0 if not sfx_enabled else _clamp_float(cfg.get("sfx_volume"), 0.0, 1.0, 0.68),
         tts_volume=_clamp_float(cfg.get("tts_volume"), 0.0, 1.5, 1.0),
@@ -461,19 +513,29 @@ def build_render_config_from_payload(
             0.45,
             0.11,
         ),
+        bgm_start_sec=_clamp_float(cfg.get("bgm_start_sec"), 0.0, 300.0, 0.0),
+        bgm_fade_out_sec=_clamp_float(cfg.get("bgm_fade_out_sec"), 0.2, 6.0, 2.0),
     )
 
 
 async def _build_storyboard_cards_from_payload(
+    threads_url: str,
     raw_cards_spec: list[dict[str, Any]],
     job_dir: Path,
     skip_author_chain: bool = False,
+    scroll_rounds: int = 28,
     exclude_sfx: Optional[set[str]] = None,
-) -> tuple[str, list[StoryCard], dict[str, str]]:
+) -> tuple[str, list[StoryCard], dict[str, str], list[str]]:
     """
-    Dựng thẳng danh sách StoryCard từ payload['cards'] do Muse AI soạn (KHÔNG cào lại Threads).
-    Vẽ hàng loạt ảnh thẻ Threads Dark Mode trong 1 phiên Playwright + tải image_url nếu có.
+    Flow A — Chụp màn hình DOM THẬT 100% từ bài Threads gốc cho đúng các thẻ Muse AI đã biên tập
+    (không tự dựng giao diện giả), đồng thời áp toàn bộ cấu hình can thiệp sâu từng thẻ
+    (tts_text, voice, voice_speed, emotion, sfx, image_url, image_duration/image_durations, image_screentime, pause_after...).
     """
+    if not threads_url or not threads_url.startswith("http"):
+        raise ValueError(
+            "mode='storyboard' (Flow A) bắt buộc phải có 'threads_url' hợp lệ để chụp màn hình DOM thật từ Threads."
+        )
+
     job_dir.mkdir(parents=True, exist_ok=True)
     cleaned_specs: list[dict[str, Any]] = []
     for idx, item in enumerate(raw_cards_spec):
@@ -489,14 +551,11 @@ async def _build_storyboard_cards_from_payload(
         else:
             role = "comment"
 
-        username = str(item.get("username") or item.get("user") or f"user_{idx + 1}").strip().lstrip("@")
+        username = str(item.get("username") or item.get("user") or "").strip().lstrip("@")
         display_name = str(item.get("display_name") or item.get("name") or username).strip()
+        permalink = str(item.get("permalink") or "").strip()
         tts_text = str(item.get("tts_text") or item.get("clean_tts_text") or "").strip()
-        display_text = str(item.get("display_text") or item.get("text") or item.get("raw_text") or tts_text).strip()
-        if not display_text and not tts_text:
-            continue
-        if not tts_text:
-            tts_text = clean_vietnamese_tts(display_text)
+        match_text = str(item.get("match_text") or item.get("text") or item.get("raw_text") or item.get("display_text") or "").strip()
 
         emo_raw = str(item.get("emotion") or "laugh").strip().lower()
         emo = emo_raw if emo_raw in EMOTIONS else "laugh"
@@ -504,6 +563,19 @@ async def _build_storyboard_cards_from_payload(
         sfx_val = str(item.get("sfx") or "").strip()
         screentime_raw = str(item.get("image_screentime") or "normal").strip().lower()
         screentime = "long" if screentime_raw == "long" else "normal"
+
+        img_dur_single = _opt_float(
+            next(
+                (item.get(k) for k in ("image_duration", "image_sec", "image_seconds") if item.get(k) not in (None, "")),
+                None,
+            ),
+            0.4,
+            20.0,
+        )
+        img_durations_list: list[Optional[float]] = []
+        if isinstance(item.get("image_durations"), list):
+            for v in item["image_durations"]:
+                img_durations_list.append(_opt_float(v, 0.4, 20.0))
 
         img_urls: list[str] = []
         if item.get("image_url") and str(item["image_url"]).strip():
@@ -513,86 +585,135 @@ async def _build_storyboard_cards_from_payload(
                 if u and str(u).strip() and str(u).strip() not in img_urls:
                     img_urls.append(str(u).strip())
 
-        out_png = job_dir / f"sb_card_{len(cleaned_specs):02d}_{uuid.uuid4().hex[:5]}.png"
+        show_images = _opt_bool(item.get("show_images"), True)
+        include_scraped_images = _opt_bool(item.get("include_scraped_images"), False)
+        image_sfx = str(item.get("image_sfx") or "").strip() or None
+
+        card_voice_sps = (
+            resolve_speech_sps(item.get("voice_speed"), None, default_sps=DEFAULT_SPS)
+            if item.get("voice_speed") not in (None, "")
+            else None
+        )
+
         cleaned_specs.append(
             {
                 "card_id": f"sb_{len(cleaned_specs):02d}_{uuid.uuid4().hex[:4]}",
                 "role": role,
                 "username": username,
                 "display_name": display_name,
-                "display_text": display_text,
+                "permalink": permalink,
+                "match_text": match_text,
                 "tts_text": tts_text,
-                "likes_str": str(item.get("likes_str") or item.get("likes") or "").strip(),
                 "voice": str(item.get("voice") or item.get("voice_id") or "").strip(),
+                "voice_speed_sps": card_voice_sps,
                 "emotion": emo,
                 "sfx": sfx_val,
+                "sfx_volume": _opt_float(item.get("sfx_volume"), 0.0, 1.0),
+                "pause_after": _opt_float(
+                    item.get("pause_after") if item.get("pause_after") is not None else item.get("tail_pad"),
+                    0.05,
+                    5.0,
+                ),
+                "min_duration": _opt_float(
+                    item.get("min_duration") if item.get("min_duration") is not None else item.get("duration"),
+                    0.5,
+                    25.0,
+                ),
+                "show_images": show_images,
+                "include_scraped_images": include_scraped_images,
                 "image_urls": img_urls,
                 "image_screentime": screentime,
-                "out_png_path": out_png,
+                "image_duration": img_dur_single,
+                "image_durations": img_durations_list,
+                "image_sfx": image_sfx,
             }
         )
 
     if not cleaned_specs:
         raise ValueError("Danh sách 'cards' trong storyboard bị trống hoặc không hợp lệ.")
 
-    # Vẽ toàn bộ ảnh thẻ trong 1 phiên Playwright duy nhất
-    render_batch_input = [
-        {
-            "username": sp["username"],
-            "display_name": sp["display_name"],
-            "text": sp["display_text"],
-            "likes_str": sp["likes_str"],
-            "is_op": sp["role"] in {"main_post", "author_chain"},
-            "role": sp["role"],
-            "out_png_path": sp["out_png_path"],
-        }
-        for sp in cleaned_specs
-    ]
-    dims = await render_synthetic_threads_cards_batch(render_batch_input)
+    # Chụp màn hình DOM THẬT từ bài Threads cho đúng các thẻ Muse đã chọn (1 phiên Playwright duy nhất)
+    dom_captured = await capture_threads_storyboard_screenshots(
+        threads_url,
+        targets=cleaned_specs,
+        job_dir=job_dir,
+        scroll_rounds=scroll_rounds,
+    )
 
     cards: list[StoryCard] = []
     pinned_voices: dict[str, str] = {}
+    missing_dom_cards: list[str] = []
+
     for idx, sp in enumerate(cleaned_specs):
-        w, h = dims[idx]
+        snap = dom_captured.get(idx)
+        if not snap:
+            missing_dom_cards.append(f"@{sp['username'] or sp['role']}")
+            continue
+
+        # Nguồn ảnh đính kèm: ưu tiên image_url Muse chỉ định; nếu bật include_scraped_images thì lấy thêm từ DOM thật
+        final_img_urls = list(sp["image_urls"])
+        if not final_img_urls and sp["include_scraped_images"]:
+            final_img_urls = list(snap.get("scraped_image_urls") or [])
+
         att_models: list[AttachedImage] = []
-        for j, img_u in enumerate(sp["image_urls"]):
-            att_png = job_dir / f"sb_{idx:02d}_att_{j:02d}_{uuid.uuid4().hex[:4]}.png"
-            att_dim = await download_and_polish_image_url(img_u, att_png)
-            if att_dim:
-                att_models.append(
-                    AttachedImage(
-                        image_id=f"att_{idx:02d}_{j:02d}",
-                        image_path=to_rel_path(att_png),
-                        image_url=to_media_url(att_png),
-                        width=att_dim[0],
-                        height=att_dim[1],
-                        enabled=True,
-                        screentime=sp["image_screentime"],
+        if sp["show_images"] and final_img_urls:
+            for j, img_u in enumerate(final_img_urls):
+                att_png = job_dir / f"sb_{idx:02d}_att_{j:02d}_{uuid.uuid4().hex[:4]}.png"
+                att_dim = await download_and_polish_image_url(img_u, att_png)
+                if att_dim:
+                    per_img_dur = (
+                        sp["image_durations"][j]
+                        if (j < len(sp["image_durations"]) and sp["image_durations"][j] is not None)
+                        else sp["image_duration"]
                     )
-                )
+                    att_models.append(
+                        AttachedImage(
+                            image_id=f"att_{idx:02d}_{j:02d}",
+                            image_path=to_rel_path(att_png),
+                            image_url=to_media_url(att_png),
+                            width=att_dim[0],
+                            height=att_dim[1],
+                            enabled=True,
+                            duration=per_img_dur,
+                            screentime=sp["image_screentime"],
+                            sfx=sp["image_sfx"],
+                        )
+                    )
 
         norm_v = normalize_voice_token(sp["voice"]) if sp["voice"] else None
         if norm_v and norm_v != "mix_rule":
             pinned_voices[sp["card_id"]] = norm_v
 
+        raw_dom_text = snap.get("raw_text") or sp["match_text"] or sp["tts_text"]
+        final_tts = sp["tts_text"] or clean_vietnamese_tts(raw_dom_text)
+
         card = StoryCard(
             card_id=sp["card_id"],
             role=sp["role"],
-            username=sp["username"],
-            display_name=sp["display_name"],
-            raw_text=sp["display_text"],
-            clean_tts_text=sp["tts_text"],
-            likes_str=sp["likes_str"],
-            image_path=to_rel_path(sp["out_png_path"]),
-            image_url=to_media_url(sp["out_png_path"]),
-            image_width=w,
-            image_height=h,
+            username=sp["username"] or snap.get("display_name") or f"user_{idx + 1}",
+            display_name=sp["display_name"] or snap.get("display_name") or sp["username"],
+            raw_text=raw_dom_text,
+            clean_tts_text=final_tts,
+            likes_str=snap.get("likes_str") or "",
+            likes_count=int(snap.get("likes_count") or 0),
+            permalink=snap.get("permalink") or sp["permalink"],
+            image_path=to_rel_path(snap["image_path"]),
+            image_url=to_media_url(snap["image_path"]),
+            image_width=snap["image_width"],
+            image_height=snap["image_height"],
+            screenshot_source="threads_dom",
             attached_images=att_models,
+            show_images=sp["show_images"],
             image_screentime=sp["image_screentime"],
+            image_duration=sp["image_duration"],
             voice_id=norm_v or "nam_hong_bien",
             voice_label=_voice_label(norm_v or "nam_hong_bien"),
+            voice_speed_sps=sp["voice_speed_sps"],
             emotion=sp["emotion"],
             sfx=sp["sfx"],
+            sfx_volume=sp["sfx_volume"],
+            pause_after=sp["pause_after"],
+            min_duration=sp["min_duration"],
             transition_sfx=sp["sfx"],
             meme=MemeChoice(enabled=bool(sp["sfx"]), emotion=sp["emotion"], confidence=1.0),
         )
@@ -600,8 +721,13 @@ async def _build_storyboard_cards_from_payload(
             _apply_sfx_setting(card, sp["sfx"], exclude_sfx=exclude_sfx)
         cards.append(card)
 
+    if not cards:
+        raise RuntimeError(
+            f"Không chụp được thẻ DOM thật nào từ {threads_url} cho danh sách cards (thiếu: {missing_dom_cards})."
+        )
+
     op_username = next((c.username for c in cards if c.role == "main_post"), cards[0].username)
-    return op_username, cards, pinned_voices
+    return op_username, cards, pinned_voices, missing_dom_cards
 
 
 def _build_telegram_messages(
@@ -609,7 +735,6 @@ def _build_telegram_messages(
     release_url: str = "",
     publish_note: str = "",
 ) -> tuple[str, str]:
-    """Tạo cặp (caption_ngắn_dưới_1000_ký_tự, báo_cáo_chi_tiết) gửi về Telegram."""
     op_user = manifest.get("op_username", "threads")
     dur = manifest.get("duration", 0)
     caption_txt = manifest.get("caption", "")
@@ -639,7 +764,7 @@ def _build_telegram_messages(
         detail_lines.append(f"• <b>Link tải MP4:</b> {html.escape(release_url)}")
 
     if kept:
-        detail_lines.append(f"\n✅ <b>Danh sách thẻ bình luận ({len(kept)}):</b>")
+        detail_lines.append(f"\n✅ <b>Danh sách thẻ bình luận chụp DOM thật ({len(kept)}):</b>")
         for idx, item in enumerate(kept, 1):
             sfx_tag = f" · SFX:{item['sfx']}" if item.get("sfx") else ""
             detail_lines.append(
@@ -650,7 +775,6 @@ def _build_telegram_messages(
 
 
 def _resolve_execution_mode(args: argparse.Namespace, payload_cfg: dict[str, Any]) -> str:
-    """Chuẩn hóa chế độ chạy: 'scrape' | 'storyboard' | 'auto_produce'."""
     raw_mode = str(payload_cfg.get("mode") or getattr(args, "mode", "") or "").strip().lower()
     if raw_mode in {"scrape", "scrape_preview", "pool"}:
         return "scrape"
@@ -715,9 +839,12 @@ async def _run_produce(args: argparse.Namespace) -> int:
         fallback_args=args,
     )
 
-    # ---------------- NHÁNH 1: MODE SCRAPE (CÀO SÂU RAW POOL CHO MUSE CHỌN, 0 AI) ----------------
+    source_url = (args.threads_url or str(payload_cfg.get("threads_url") or "")).strip()
+
+    # ---------------- NHÁNH 1: MODE SCRAPE (FLOW A — CÀO CHỮ & METADATA SÂU, KHÔNG CHỤP THỪA) ----------------
     if exec_mode == "scrape":
-        source_url = (args.threads_url or str(payload_cfg.get("threads_url") or "")).strip()
+        if not source_url:
+            raise ValueError("mode='scrape' yêu cầu truyền 'threads_url'.")
         max_c = _clamp_int(
             payload_cfg.get("max_comments") if payload_cfg.get("max_comments") not in (None, "") else args.max_comments,
             0,
@@ -726,21 +853,15 @@ async def _run_produce(args: argparse.Namespace) -> int:
         )
         scroll_rounds = _clamp_int(payload_cfg.get("scroll_rounds"), 6, 40, 24)
 
-        if bool(args.demo) or not source_url:
-            source_url = "demo://su-studio-sample"
-            op_username, raw_cards = await create_demo_thread_cards(job_dir)
-            if skip_author_chain:
-                raw_cards = [rc for rc in raw_cards if rc.role != "author_chain"]
-        else:
-            op_username, raw_cards = await scrape_threads_post(
-                source_url,
-                job_dir=job_dir,
-                max_comments=max_c,
-                reserve_extra=0,
-                scroll_rounds=scroll_rounds,
-                skip_author_chain=skip_author_chain,
-                capture_screenshots=False,
-            )
+        op_username, raw_cards = await scrape_threads_post(
+            source_url,
+            job_dir=job_dir,
+            max_comments=max_c,
+            reserve_extra=0,
+            scroll_rounds=scroll_rounds,
+            skip_author_chain=skip_author_chain,
+            capture_screenshots=False,
+        )
 
         op_post_raw = next((rc for rc in raw_cards if rc.role == "main_post"), None)
         author_chain_raw = [rc for rc in raw_cards if rc.role == "author_chain"]
@@ -771,7 +892,7 @@ async def _run_produce(args: argparse.Namespace) -> int:
             "op_post": _raw_item_dict(op_post_raw, 0) if op_post_raw else None,
             "author_chain": [_raw_item_dict(rc, i + 1) for i, rc in enumerate(author_chain_raw)],
             "comments_pool": comments_pool,
-            "all_scraped_comments": comments_pool,  # Alias tương thích ngược
+            "all_scraped_comments": comments_pool,
             "catalog": {
                 "voices": [{"id": vid, "label": info["label"]} for vid, info in VOICE_PERSONAS.items()],
                 "sfx": list_available_sfx_names(),
@@ -788,7 +909,7 @@ async def _run_produce(args: argparse.Namespace) -> int:
         print(f"PREVIEW_MANIFEST={manifest_path}")
         return 0
 
-    # ---------------- NHÁNH 2: MODE STORYBOARD (NHẬN THẲNG THẺ MUSE SOẠN, KHÔNG CÀO LẠI) ----------------
+    # ---------------- NHÁNH 2: MODE STORYBOARD (FLOW A — CHỤP ĐÚNG THẺ DOM THẬT TỪ THREADS) ----------------
     pinned_card_voices: dict[str, str] = {}
     missing_usernames: list[str] = []
     raw_comment_pool_count = 0
@@ -797,15 +918,20 @@ async def _run_produce(args: argparse.Namespace) -> int:
         cards_payload = payload_cfg.get("cards")
         if not isinstance(cards_payload, list) or not cards_payload:
             raise ValueError("mode='storyboard' yêu cầu truyền mảng 'cards' (thẻ OP + các thẻ comment).")
-        source_url = (args.threads_url or str(payload_cfg.get("threads_url") or "storyboard://muse-ai")).strip()
-        op_username, active_cards, pinned_card_voices = await _build_storyboard_cards_from_payload(
-            cards_payload,
+        scroll_rounds = _clamp_int(payload_cfg.get("scroll_rounds"), 8, 45, 28)
+        op_username, active_cards, pinned_card_voices, missing_usernames = await _build_storyboard_cards_from_payload(
+            threads_url=source_url,
+            raw_cards_spec=cards_payload,
             job_dir=job_dir,
             skip_author_chain=skip_author_chain,
+            scroll_rounds=scroll_rounds,
             exclude_sfx=exclude_sfx_set,
         )
     else:
-        # ---------------- NHÁNH 3: AUTO_PRODUCE (CÀO LINK TRỰC TIẾP -> RENDER, 0 AI) ----------------
+        # ---------------- NHÁNH 3: AUTO_PRODUCE (CÀO & CHỤP DOM THẬT TRỰC TIẾP) ----------------
+        if not source_url:
+            raise ValueError("Yêu cầu truyền 'threads_url' hợp lệ để chụp DOM thật từ Threads.")
+
         comment_usernames_raw = (
             payload_cfg.get("comment_usernames")
             or payload_cfg.get("usernames")
@@ -834,26 +960,18 @@ async def _run_produce(args: argparse.Namespace) -> int:
             6,
         )
         scrape_limit = max(max_c, len(requested_targets), len(include_targets))
-        scroll_rounds = _clamp_int(payload_cfg.get("scroll_rounds"), 8, 35, 20)
+        scroll_rounds = _clamp_int(payload_cfg.get("scroll_rounds"), 8, 35, 22)
 
-        use_demo = bool(args.demo) or not (args.threads_url or "").strip()
-        if use_demo:
-            source_url = "demo://su-studio-sample"
-            op_username, raw_cards = await create_demo_thread_cards(job_dir)
-            if skip_author_chain:
-                raw_cards = [rc for rc in raw_cards if rc.role != "author_chain"]
-        else:
-            source_url = args.threads_url.strip()
-            op_username, raw_cards = await scrape_threads_post(
-                source_url,
-                job_dir=job_dir,
-                max_comments=scrape_limit,
-                reserve_extra=8,
-                scroll_rounds=scroll_rounds,
-                target_usernames=combined_target_raw,
-                skip_author_chain=skip_author_chain,
-                capture_screenshots=True,
-            )
+        op_username, raw_cards = await scrape_threads_post(
+            source_url,
+            job_dir=job_dir,
+            max_comments=scrape_limit,
+            reserve_extra=6,
+            scroll_rounds=scroll_rounds,
+            target_usernames=combined_target_raw,
+            skip_author_chain=skip_author_chain,
+            capture_screenshots=True,
+        )
 
         all_models = [_raw_to_story_card(rc) for rc in raw_cards]
         op_cards = [c for c in all_models if c.role in {"main_post", "author_chain"}]
@@ -881,7 +999,6 @@ async def _run_produce(args: argparse.Namespace) -> int:
         default_auto_sfx = str(payload_cfg.get("transition_sfx") or payload_cfg.get("sfx") or "boom_slap_bonk").strip()
         prepare_cards_local(active_cards, default_sfx=default_auto_sfx, exclude_sfx=exclude_sfx_set)
 
-    # Áp dụng override cấp thẻ (nếu có) và gán giọng (luôn ưu tiên tuyệt đối giọng Muse đã ghim)
     overridden_cards, extra_pinned = apply_card_overrides(
         active_cards,
         payload_cfg,
@@ -931,6 +1048,7 @@ async def _run_produce(args: argparse.Namespace) -> int:
         "job_id": job_id,
         "mode": exec_mode,
         "action": args.action,
+        "screenshot_source": "threads_dom",
         "source_url": source_url,
         "op_username": op_username,
         "skip_author_chain": skip_author_chain,
@@ -944,7 +1062,7 @@ async def _run_produce(args: argparse.Namespace) -> int:
         },
         "applied_config": render_cfg.model_dump(),
         "exclude_sfx": sorted(exclude_sfx_set),
-        "missing_usernames": missing_usernames,
+        "missing_cards": missing_usernames,
         "raw_comment_pool_count": raw_comment_pool_count,
         "caption": caption_final,
         "op_cards": _serialize_cards_for_manifest(project.cards, {"main_post", "author_chain"}, post_render=True),
@@ -1025,8 +1143,6 @@ def _apply_payload_to_args(args: argparse.Namespace, payload: dict[str, Any], ra
             args.action = cand
     if not has_flag("--threads-url") and payload.get("threads_url") is not None:
         args.threads_url = str(payload["threads_url"]).strip()
-    if not has_flag("--demo") and payload.get("demo") is not None:
-        args.demo = _str2bool(payload["demo"])
     if not has_flag("--max-comments") and payload.get("max_comments") not in (None, ""):
         args.max_comments = _clamp_int(payload["max_comments"], 0, 150, args.max_comments)
     if not has_flag("--skip-author-chain") and payload.get("skip_author_chain") is not None:
@@ -1057,7 +1173,6 @@ def main() -> int:
     parser.add_argument("--config-file", default="")
     parser.add_argument("--config-json", default="")
     parser.add_argument("--threads-url", default="")
-    parser.add_argument("--demo", action="store_true")
     parser.add_argument("--max-comments", type=int, default=40)
     parser.add_argument("--skip-author-chain", action="store_true")
     parser.add_argument("--comment-usernames", default="")

@@ -1,11 +1,9 @@
-"""Bộ cào Meta Threads Dark Mode sâu & raw (không lọc AI) và dựng ảnh thẻ Storyboard bằng Playwright + Pillow."""
+"""Bộ cào Meta Threads Dark Mode sâu & chụp màn hình DOM thật 100% (Flow A — không dựng thẻ giả)."""
 
 from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
-import hashlib
-import html
 import json
 from pathlib import Path
 import re
@@ -14,29 +12,36 @@ from urllib.parse import urlparse, urlunparse
 import uuid
 
 import httpx
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFilter
 from playwright.async_api import async_playwright
 
 from .config import AUTH_DIR, THREADS_STATE_FILE
 
 _CHROMIUM_ARGS = ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"]
 
-# Bảng màu avatar đẹp, đa dạng theo hash username cho thẻ Storyboard
-_AVATAR_GRADIENTS = [
-    ("#2563EB", "#1D4ED8"),
-    ("#EC4899", "#BE185D"),
-    ("#8B5CF6", "#6D28D9"),
-    ("#10B981", "#047857"),
-    ("#F59E0B", "#B45309"),
-    ("#06B6D4", "#0E7490"),
-    ("#EF4444", "#B91C1C"),
-    ("#6366F1", "#4338CA"),
-]
+# CSS làm sạch giao diện Threads Dark Mode gốc trước khi chụp DOM thật
+_CLEAN_THREADS_CSS = """
+html, body {
+    background-color: #101010 !important;
+    color-scheme: dark !important;
+}
+header, nav, footer,
+div[role="dialog"],
+div[data-nosnippet],
+a[href*="/login"],
+div[style*="position: fixed"],
+div[style*="position: sticky"] {
+    display: none !important;
+    visibility: hidden !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+}
+"""
 
 
 @dataclass
 class ScrapedCardRaw:
-    """Dữ liệu thô của 1 thẻ bài viết hoặc bình luận vừa cào được."""
+    """Dữ liệu thô của 1 thẻ bài viết hoặc bình luận chụp/cào trực tiếp từ Meta Threads."""
 
     card_id: str
     role: str  # main_post | author_chain | comment
@@ -72,12 +77,16 @@ def normalize_threads_url(url: str) -> tuple[str, Optional[str], Optional[str]]:
     return cleaned, None, alt_match.group(1) if alt_match else None
 
 
+def _extract_shortcode(permalink: str) -> str:
+    m = re.search(r"/post/([^/?#]+)", (permalink or "").strip())
+    return m.group(1) if m else ""
+
+
 def parse_engagement_count(raw: str) -> int:
     """Chuyển chuỗi lượt thích Tiếng Việt / Tiếng Anh ('1,2K', '3,4 N', '1,5 triệu', '245') sang số nguyên."""
-    s = (raw or "").strip().lower()
+    s = (raw or "").strip().lower().replace("\xa0", " ")
     if not s:
         return 0
-    s = s.replace("\xa0", " ").strip()
     m = re.search(r"(\d+(?:[.,]\d+)?)\s*(triệu|trieu|m|k|n|nghìn|nghin)?", s)
     if not m:
         return 0
@@ -208,34 +217,6 @@ def select_comments_by_usernames(
     return selected, missing
 
 
-def _load_ui_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    candidates = (
-        [
-            "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-            "/System/Library/Fonts/Supplemental/Arial.ttf",
-            "/System/Library/Fonts/Helvetica.ttc",
-            "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        ]
-        if bold
-        else [
-            "/System/Library/Fonts/Supplemental/Arial.ttf",
-            "/System/Library/Fonts/Helvetica.ttc",
-            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-        ]
-    )
-    for fp in candidates:
-        if Path(fp).exists():
-            try:
-                return ImageFont.truetype(fp, size)
-            except Exception:
-                continue
-    return ImageFont.load_default()
-
-
 def comment_identity_key(username: str, permalink: str, text: str) -> str:
     """Tạo khóa nhận diện duy nhất cho một thẻ/comment để chống trùng khi cuộn tăng dần."""
     perm = (permalink or "").split("?")[0].strip().lower()
@@ -253,7 +234,7 @@ def polish_card_image(
     radius: int = 28,
     role: str = "comment",
 ) -> tuple[int, int]:
-    """Hậu kỳ ảnh thẻ Threads Dark Mode: bo góc tinh tế, viền sáng nhẹ giúp tách lớp khi xếp hàng & đổ bóng mềm."""
+    """Hậu kỳ ảnh chụp màn hình DOM thật từ Threads Dark Mode: bo góc, viền sáng mảnh tách lớp card_stack & đổ bóng."""
     if target_width is None:
         target_width = 948 if role == "main_post" else 920
     target_width = target_width // 2 * 2
@@ -280,12 +261,12 @@ def polish_card_image(
         rounded_card = Image.new("RGBA", (target_width, target_h), (0, 0, 0, 0))
         rounded_card.paste(im, (0, 0), mask)
 
-        # Viền sáng hairline giúp mép thẻ nổi bật và phân tầng rõ khi xếp chồng card_stack
+        # Viền sáng hairline giúp phân tầng rõ ràng giữa thẻ sáng ở trước & thẻ phủ tối xếp phía sau
         rim = ImageDraw.Draw(rounded_card)
         rim.rounded_rectangle(
             [(1, 1), (target_width - 2, target_h - 2)],
             radius=radius,
-            outline=(255, 255, 255, 34),
+            outline=(255, 255, 255, 36),
             width=2,
         )
 
@@ -332,26 +313,26 @@ def polish_attachment_image(
 
         mask = Image.new("L", (target_w, target_h), 0)
         mask_draw = ImageDraw.Draw(mask)
-        mask_draw.rounded_rectangle([(0, 0), (target_w, target_h)], radius=radius, fill=255)
+        mask_draw.rounded_rectangle([(0, 0), (target_width := target_w, target_h)], radius=radius, fill=255)
 
-        rounded = Image.new("RGBA", (target_w, target_h), (0, 0, 0, 0))
+        rounded = Image.new("RGBA", (target_width, target_h), (0, 0, 0, 0))
         rounded.paste(im, (0, 0), mask)
 
         border_draw = ImageDraw.Draw(rounded)
         border_draw.rounded_rectangle(
-            [(1, 1), (target_w - 2, target_h - 2)],
+            [(1, 1), (target_width - 2, target_h - 2)],
             radius=radius,
             outline=(255, 255, 255, 48),
             width=2,
         )
 
         pad = 22
-        canvas_w = (target_w + pad * 2) // 2 * 2
+        canvas_w = (target_width + pad * 2) // 2 * 2
         canvas_h = (target_h + pad * 2) // 2 * 2
         shadow = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
         shadow_draw = ImageDraw.Draw(shadow)
         shadow_draw.rounded_rectangle(
-            [(pad, pad + 6), (pad + target_w, pad + target_h + 6)],
+            [(pad, pad + 6), (pad + target_width, pad + target_h + 6)],
             radius=radius,
             fill=(0, 0, 0, 185),
         )
@@ -366,25 +347,36 @@ def polish_attachment_image(
 async def download_and_polish_image_url(
     image_url: str,
     out_png_path: Path,
+    pw_context: Any = None,
 ) -> Optional[tuple[int, int]]:
-    """Tải 1 ảnh từ URL (dùng cho image_url trong storyboard) và bo góc thành PNG sạch."""
+    """Tải 1 ảnh từ URL (ưu tiên qua Playwright context đã có cookie Threads nếu có, fallback httpx) và bo góc thành PNG sạch."""
     url = (image_url or "").strip()
     if not url:
         return None
     raw_tmp = out_png_path.with_suffix(".dl.bin")
     try:
-        headers = {
-            "User-Agent": (
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-            )
-        }
-        async with httpx.AsyncClient(timeout=18.0, follow_redirects=True) as client:
-            resp = await client.get(url, headers=headers)
-            resp.raise_for_status()
-            if len(resp.content) < 200:
-                return None
-            raw_tmp.write_bytes(resp.content)
+        data: Optional[bytes] = None
+        if pw_context is not None:
+            try:
+                resp = await pw_context.request.get(url, timeout=18000)
+                if resp.ok:
+                    data = await resp.body()
+            except Exception:
+                data = None
+        if not data:
+            headers = {
+                "User-Agent": (
+                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                )
+            }
+            async with httpx.AsyncClient(timeout=18.0, follow_redirects=True) as client:
+                resp = await client.get(url, headers=headers)
+                resp.raise_for_status()
+                data = resp.content
+        if not data or len(data) < 200:
+            return None
+        raw_tmp.write_bytes(data)
         return await asyncio.to_thread(polish_attachment_image, raw_tmp, out_png_path)
     except Exception:
         return None
@@ -392,240 +384,7 @@ async def download_and_polish_image_url(
         raw_tmp.unlink(missing_ok=True)
 
 
-def _pick_avatar_colors(username: str, is_op: bool) -> tuple[str, str]:
-    if is_op:
-        return ("#2563EB", "#1D4ED8")
-    h = int(hashlib.md5((username or "u").encode("utf-8")).hexdigest()[:6], 16)
-    return _AVATAR_GRADIENTS[1 + (h % (len(_AVATAR_GRADIENTS) - 1))]
-
-
-def _build_synthetic_card_html(
-    username: str,
-    display_name: str,
-    text: str,
-    likes_str: str = "",
-    is_op: bool = True,
-    badge_label: str = "",
-) -> str:
-    """Tạo HTML/CSS thẻ Threads Dark Mode sắc nét, phân cấp thị giác rõ ràng cho Storyboard & animation xếp hàng."""
-    safe_user = html.escape((username or "threads_user").lstrip("@"))
-    clean_disp = (display_name or "").strip()
-    show_disp = clean_disp and clean_disp.lower() != safe_user.lower()
-    safe_name = html.escape(clean_disp)
-    safe_text = html.escape(text).replace("\n", "<br>")
-    safe_likes = html.escape(likes_str.strip()) if likes_str and likes_str.strip() else ""
-    initial = html.escape((safe_user[0] if safe_user else "S").upper())
-    av_c1, av_c2 = _pick_avatar_colors(safe_user, is_op)
-
-    op_badge_html = (
-        '<span class="op-tag">Tác giả</span>'
-        if is_op
-        else ""
-    )
-    disp_html = f'<div class="display-name">{safe_name}</div>' if show_disp else ""
-    likes_span = f"<span>{safe_likes}</span>" if safe_likes else ""
-
-    return f"""<!DOCTYPE html>
-<html lang="vi">
-<head>
-<meta charset="utf-8" />
-<style>
-  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-  body {{
-    background: transparent;
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Noto Sans", "DejaVu Sans", "Liberation Sans", "Noto Color Emoji", Arial, sans-serif;
-    width: 450px;
-    padding: 0;
-    color: #F4F5F7;
-  }}
-  .card {{
-    background: linear-gradient(180deg, #191920 0%, #131318 100%);
-    padding: 22px 24px 18px 24px;
-    width: 450px;
-    color: #F8FAFC;
-  }}
-  .header {{
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-bottom: 13px;
-  }}
-  .avatar {{
-    width: 42px;
-    height: 42px;
-    border-radius: 999px;
-    background: linear-gradient(135deg, {av_c1}, {av_c2});
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-weight: 700;
-    font-size: 17px;
-    color: #FFFFFF;
-    border: 1.5px solid rgba(255,255,255,0.18);
-    flex-shrink: 0;
-  }}
-  .meta {{
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    flex: 1;
-    min-width: 0;
-  }}
-  .user-row {{
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    flex-wrap: nowrap;
-  }}
-  .username {{
-    font-size: 15.5px;
-    font-weight: 700;
-    color: #FFFFFF;
-    letter-spacing: -0.01em;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }}
-  .op-tag {{
-    font-size: 11px;
-    font-weight: 600;
-    padding: 2px 8px;
-    border-radius: 999px;
-    background: rgba(59, 130, 246, 0.20);
-    color: #93C5FD;
-    border: 1px solid rgba(59, 130, 246, 0.35);
-    flex-shrink: 0;
-  }}
-  .display-name {{
-    font-size: 12.5px;
-    color: #9CA3AF;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }}
-  .content {{
-    font-size: 18px;
-    font-weight: 500;
-    line-height: 1.52;
-    color: #FFFFFF;
-    white-space: normal;
-    word-break: break-word;
-    margin-bottom: 15px;
-  }}
-  .actions {{
-    display: flex;
-    align-items: center;
-    gap: 18px;
-    color: #9CA3AF;
-    font-size: 13px;
-    padding-top: 2px;
-  }}
-  .action-item {{
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-  }}
-</style>
-</head>
-<body>
-  <div class="card" id="threads-card">
-    <div class="header">
-      <div class="avatar">{initial}</div>
-      <div class="meta">
-        <div class="user-row">
-          <span class="username">{safe_user}</span>
-          {op_badge_html}
-        </div>
-        {disp_html}
-      </div>
-    </div>
-    <div class="content">{safe_text}</div>
-    <div class="actions">
-      <div class="action-item">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
-        {likes_span}
-      </div>
-      <div class="action-item">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
-      </div>
-      <div class="action-item">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
-      </div>
-      <div class="action-item">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-      </div>
-    </div>
-  </div>
-</body>
-</html>"""
-
-
-async def render_synthetic_threads_card(
-    username: str,
-    text: str,
-    out_png_path: Path,
-    display_name: str = "",
-    likes_str: str = "",
-    is_op: bool = True,
-    badge_label: str = "",
-    role: str = "main_post",
-) -> tuple[int, int]:
-    """Vẽ 1 thẻ Threads Dark Mode bằng Playwright HTML/CSS + Pillow."""
-    res = await render_synthetic_threads_cards_batch(
-        [
-            {
-                "username": username,
-                "display_name": display_name,
-                "text": text,
-                "likes_str": likes_str,
-                "is_op": is_op,
-                "badge_label": badge_label,
-                "role": role,
-                "out_png_path": out_png_path,
-            }
-        ]
-    )
-    return res[0]
-
-
-async def render_synthetic_threads_cards_batch(
-    card_specs: list[dict[str, Any]],
-) -> list[tuple[int, int]]:
-    """Vẽ hàng loạt toàn bộ thẻ Storyboard trong ĐÚNG 1 phiên Playwright để siêu nhanh và đồng nhất."""
-    if not card_specs:
-        return []
-    dims: list[tuple[int, int]] = []
-    async with async_playwright() as pw:
-        browser = await pw.chromium.launch(headless=True, args=_CHROMIUM_ARGS)
-        try:
-            page = await browser.new_page(
-                viewport={"width": 470, "height": 1100},
-                device_scale_factor=3,
-                color_scheme="dark",
-            )
-            for spec in card_specs:
-                out_png: Path = Path(spec["out_png_path"])
-                raw_path = out_png.with_name(f"raw_{out_png.name}")
-                html_doc = _build_synthetic_card_html(
-                    username=str(spec.get("username") or "threads_user"),
-                    display_name=str(spec.get("display_name") or ""),
-                    text=str(spec.get("text") or ""),
-                    likes_str=str(spec.get("likes_str") or ""),
-                    is_op=bool(spec.get("is_op", False)),
-                    badge_label=str(spec.get("badge_label") or ""),
-                )
-                await page.set_content(html_doc, wait_until="load")
-                card_el = page.locator("#threads-card")
-                await card_el.screenshot(path=str(raw_path))
-                w, h = polish_card_image(raw_path, out_png, role=str(spec.get("role") or "comment"))
-                raw_path.unlink(missing_ok=True)
-                dims.append((w, h))
-        finally:
-            await browser.close()
-    return dims
-
-
-# JS thu hoạch DOM đang hiển thị tại từng nhịp cuộn (chống mất comment do virtual scroll & lấy thêm likes_str)
+# JS thu hoạch DOM đang hiển thị & gắn data-su-dom-id trực tiếp trên phần tử để chụp screenshot ngay lập tức
 _HARVEST_VISIBLE_JS = """
 () => {
     const seen = new Set();
@@ -678,7 +437,6 @@ _HARVEST_VISIBLE_JS = """
         chosenList.push({ chosen, timeEl, absTop });
     }
 
-    // Tìm container danh sách bình luận cấp 1 (chứa các cụm bình luận độc lập)
     let repliesRoot = null;
     if (chosenList.length >= 3) {
         let cur = chosenList[1].chosen.parentElement;
@@ -713,7 +471,6 @@ _HARVEST_VISIBLE_JS = """
     };
 
     const extractLikes = (container) => {
-        // Tìm nút Thích / Like bằng aria-label hoặc svg rồi đọc số cạnh nó
         const svgs = Array.from(container.querySelectorAll('svg'));
         for (const svg of svgs) {
             const lbl = (svg.getAttribute('aria-label') || '').toLowerCase();
@@ -725,7 +482,6 @@ _HARVEST_VISIBLE_JS = """
                 }
             }
         }
-        // Fallback: số đầu tiên trong cụm action cuối thẻ
         const spans = Array.from(container.querySelectorAll('span'));
         for (const sp of spans) {
             if (sp.children.length > 0) continue;
@@ -737,6 +493,7 @@ _HARVEST_VISIBLE_JS = """
         return '';
     };
 
+    window.__suDomSeq = (window.__suDomSeq || 0);
     let enteredRepliesRoot = false;
     const results = [];
     for (let cIdx = 0; cIdx < chosenList.length; cIdx++) {
@@ -763,7 +520,6 @@ _HARVEST_VISIBLE_JS = """
             }
         }
 
-        // Đường kẻ dọc nối avatar xuống sub-reply thực sự
         const lineEls = Array.from(chosen.querySelectorAll('div')).filter(d => {
             const r = d.getBoundingClientRect();
             return r.width >= 1 && r.width <= 4 && r.height >= 20;
@@ -775,7 +531,6 @@ _HARVEST_VISIBLE_JS = """
         const prev = results.length > 0 ? results[results.length - 1] : null;
         const sameGroupAsPrev = Boolean(prev && prev.topGroupIdx !== -1 && topGroupIdx === prev.topGroupIdx);
         const isChainedFromPrev = Boolean(prev && prev.hasVerticalLine && sameGroupAsPrev);
-        // CHỈ đánh dấu sub-reply khi thật sự nằm trong cùng 1 nhánh nhóm reply (KHÔNG dùng distToPrevLCA gây mất comment cấp 1!)
         const isNestedSubReply = Boolean(posInGroup > 0 || isChainedFromPrev || sameGroupAsPrev);
 
         const authorAnchor = chosen.querySelector('a[href^="/@"]');
@@ -825,8 +580,16 @@ _HARVEST_VISIBLE_JS = """
             }
         }
 
+        let domId = chosen.getAttribute('data-su-dom-id');
+        if (!domId) {
+            window.__suDomSeq += 1;
+            domId = 'su-dom-' + window.__suDomSeq;
+            chosen.setAttribute('data-su-dom-id', domId);
+        }
+
         const likesStr = extractLikes(chosen);
         results.push({
+            domId,
             absTop,
             username,
             displayName: displayName || username,
@@ -847,36 +610,165 @@ _HARVEST_VISIBLE_JS = """
 """
 
 
-async def scrape_threads_post(
-    url: str,
-    job_dir: Path,
-    max_comments: int = 40,
-    reserve_extra: int = 0,
-    exclude_keys: Optional[set[str]] = None,
-    scroll_rounds: int = 22,
-    target_usernames: Any = None,
-    skip_author_chain: bool = False,
-    capture_screenshots: bool = True,
-) -> tuple[str, list[ScrapedCardRaw]]:
+async def _clean_page_overlays(page: Any) -> None:
+    """Ẩn lớp phủ backdrop cố định / header dính trên trang Threads để chụp thẻ sạch sáng 100%."""
+    await page.add_style_tag(content=_CLEAN_THREADS_CSS)
+    await page.evaluate(
+        """() => {
+            const vw = window.innerWidth || 430;
+            const vh = window.innerHeight || 932;
+            for (const el of document.querySelectorAll('div, header, nav, footer, section')) {
+                const st = getComputedStyle(el);
+                if (el.querySelector('time')) continue;
+                const r = el.getBoundingClientRect();
+                const isFixed = st.position === 'fixed' || st.position === 'sticky';
+                const isBackdrop = st.position === 'absolute' && r.width >= vw * 0.85 && r.height >= vh * 0.45;
+                if ((isFixed && (r.width >= 200 || r.height >= 40)) || isBackdrop) {
+                    el.style.setProperty('display', 'none', 'important');
+                    el.style.setProperty('opacity', '0', 'important');
+                }
+            }
+        }"""
+    )
+
+
+async def _expand_more_buttons(page: Any) -> None:
+    await page.evaluate(
+        """() => {
+            const btns = Array.from(document.querySelectorAll('div[role="button"], span[role="button"]'));
+            for (const b of btns) {
+                const t = (b.innerText || '').trim().toLowerCase();
+                if (t === 'xem thêm' || t === 'more' || t === 'see more') {
+                    try { b.click(); } catch (e) {}
+                }
+            }
+        }"""
+    )
+
+
+async def _capture_dom_block_screenshot(
+    page: Any,
+    dom_id: str,
+    out_png: Path,
+    role: str,
+) -> Optional[tuple[int, int]]:
+    """Chụp màn hình DOM thật 100% của 1 thẻ Threads ngay khi nó đang mount trên màn hình."""
+    locator = page.locator(f'[data-su-dom-id="{dom_id}"]').first
+    raw_png = out_png.with_name(f"raw_{out_png.name}")
+    try:
+        if await locator.count() == 0:
+            return None
+        await locator.evaluate(
+            """(el) => {
+                el.style.backgroundColor = '#121216';
+                el.style.padding = '16px 18px';
+                el.style.borderRadius = '18px';
+                el.querySelectorAll('[data-su-threadline="1"]').forEach(l => {
+                    l.style.display = 'none';
+                });
+                let cur = el;
+                while (cur && cur.nodeType === 1) {
+                    cur.style.setProperty('opacity', '1', 'important');
+                    cur.style.setProperty('filter', 'none', 'important');
+                    cur.style.setProperty('backdrop-filter', 'none', 'important');
+                    cur = cur.parentElement;
+                }
+            }"""
+        )
+        await locator.scroll_into_view_if_needed(timeout=4000)
+        await page.wait_for_timeout(120)
+        await locator.screenshot(path=str(raw_png))
+        w, h = polish_card_image(raw_png, out_png, role=role)
+        return w, h
+    except Exception:
+        return None
+    finally:
+        raw_png.unlink(missing_ok=True)
+
+
+def _match_block_to_target(
+    blk: dict[str, Any],
+    target: dict[str, Any],
+    is_main_block: bool,
+    url_shortcode: Optional[str],
+) -> int:
     """
-    Cào bài gốc, chuỗi bài nối chủ tus (bỏ nếu skip_author_chain=True) và pool bình luận cấp 1 sâu & raw.
-    - Thu hoạch DOM tăng dần qua từng nhịp cuộn để KHÔNG bị mất comment do virtual scroll.
-    - Không lọc qua AI nào ở giữa; trả đầy đủ likes_str, likes_count, display_name, image_urls cho Muse chọn.
-    - Khi capture_screenshots=False (mode='scrape'): bỏ bước chụp PNG từng comment để cào 30-80 comment siêu nhanh & không rớt thẻ.
+    Chấm điểm khớp giữa 1 DOM block thật trên Threads và 1 thẻ mục tiêu trong storyboard của Muse AI.
+    Trả về điểm > 0 nếu khớp (điểm càng cao càng chính xác), 0 nếu không khớp.
+    """
+    t_role = target["role"]
+    t_user = (target.get("username") or "").strip().lstrip("@").lower()
+    t_perm = _extract_shortcode(target.get("permalink") or "")
+    t_text = re.sub(r"\s+", " ", (target.get("match_text") or "").strip().lower())
+
+    b_user = (blk.get("username") or "").strip().lstrip("@").lower()
+    b_perm = _extract_shortcode(blk.get("permalink") or "")
+    b_text = re.sub(r"\s+", " ", (blk.get("text") or "").strip().lower())
+
+    if t_role == "main_post":
+        if t_perm and b_perm and t_perm == b_perm:
+            return 100
+        if url_shortcode and b_perm and url_shortcode == b_perm:
+            return 95
+        if is_main_block:
+            return 90
+        if t_user and b_user == t_user and not blk.get("isNestedSubReply"):
+            return 70
+        return 0
+
+    # Bình luận / author_chain: bỏ qua bài gợi ý ngoài luồng
+    if blk.get("isOutsideReplies"):
+        return 0
+
+    if t_perm and b_perm and t_perm == b_perm:
+        return 100
+
+    if not t_user:
+        return 0
+
+    user_exact = b_user == t_user
+    user_partial = len(t_user) >= 3 and (t_user in b_user or b_user in t_user)
+    if not (user_exact or user_partial):
+        return 0
+
+    # Kiểm tra trùng một đoạn nội dung nếu Muse truyền text / match_text (hữu ích khi 1 người cmt nhiều câu)
+    text_hit = False
+    if t_text and len(t_text) >= 6:
+        snippet = t_text[:36]
+        if snippet in b_text or (len(b_text) >= 6 and b_text[:36] in t_text):
+            text_hit = True
+
+    if user_exact and text_hit:
+        return 90
+    if user_exact and not blk.get("isNestedSubReply"):
+        return 80
+    if user_exact:
+        return 65
+    if user_partial and text_hit:
+        return 60
+    if user_partial and not blk.get("isNestedSubReply"):
+        return 50
+    return 0
+
+
+async def capture_threads_storyboard_screenshots(
+    url: str,
+    targets: list[dict[str, Any]],
+    job_dir: Path,
+    scroll_rounds: int = 28,
+) -> dict[int, dict[str, Any]]:
+    """
+    Flow A — Chụp màn hình DOM THẬT 100% từ Meta Threads cho đúng danh sách thẻ Muse AI đã chọn trong storyboard:
+    - Chụp NGAY trong từng nhịp cuộn lúc thẻ đang mount trong DOM (chống tuyệt đối lỗi virtual scroll rớt thẻ).
+    - Khớp ưu tiên: permalink shortcode -> username + text -> username chính xác -> username gần đúng.
+    - Trả map target_idx -> {image_path, image_width, image_height, scraped_image_urls, likes_str, likes_count, permalink, raw_text, display_name}.
     """
     norm_url, url_author, url_shortcode = normalize_threads_url(url)
     job_dir.mkdir(parents=True, exist_ok=True)
-    excluded = set(exclude_keys or set())
-    parsed_targets = parse_comment_usernames(target_usernames)
-
-    # Nếu max_comments <= 0 -> cào không giới hạn tới khi hết trang
-    unlimited = max_comments <= 0
-    comment_cap = 999 if unlimited else (max_comments + max(0, reserve_extra))
-    effective_scroll_rounds = max(scroll_rounds, 24 if (unlimited or comment_cap >= 25 or parsed_targets) else 14)
 
     context_kwargs: dict = {
         "viewport": {"width": 430, "height": 932},
-        "device_scale_factor": 2 if not capture_screenshots else 3,
+        "device_scale_factor": 3,
         "color_scheme": "dark",
         "locale": "vi-VN",
         "user_agent": (
@@ -887,8 +779,9 @@ async def scrape_threads_post(
     if THREADS_STATE_FILE.exists():
         context_kwargs["storage_state"] = str(THREADS_STATE_FILE)
 
-    harvested_by_key: dict[str, dict[str, Any]] = {}
-    harvest_order: list[str] = []
+    captured: dict[int, dict[str, Any]] = {}
+    used_dom_keys: set[str] = set()
+    main_key: Optional[str] = None
 
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(headless=True, args=_CHROMIUM_ARGS)
@@ -910,32 +803,168 @@ async def scrape_threads_post(
             except Exception:
                 pass
 
-            # Ẩn popup đăng nhập / header dính ngay từ đầu để không che tầm nhìn khi cuộn
-            await page.add_style_tag(
-                content="""
-                html, body { background-color: #101010 !important; color-scheme: dark !important; }
-                header, nav, footer, div[role="dialog"], div[data-nosnippet],
-                a[href*="/login"], div[style*="position: fixed"], div[style*="position: sticky"] {
-                    display: none !important; visibility: hidden !important; opacity: 0 !important; pointer-events: none !important;
-                }
-                """
-            )
+            await _clean_page_overlays(page)
 
-            async def _expand_more_buttons() -> None:
-                await page.evaluate(
-                    """() => {
-                        const btns = Array.from(document.querySelectorAll('div[role="button"], span[role="button"]'));
-                        for (const b of btns) {
-                            const t = (b.innerText || '').trim().toLowerCase();
-                            if (t === 'xem thêm' || t === 'more' || t === 'see more') {
-                                try { b.click(); } catch (e) {}
+            async def _scan_and_capture_visible() -> int:
+                nonlocal main_key
+                await _expand_more_buttons(page)
+                batch = await page.evaluate(_HARVEST_VISIBLE_JS)
+                newly_captured = 0
+
+                if main_key is None and batch:
+                    for b in batch:
+                        b_sc = _extract_shortcode(b.get("permalink") or "")
+                        if url_shortcode and b_sc == url_shortcode:
+                            main_key = comment_identity_key(b["username"], b.get("permalink", ""), b["text"])
+                            break
+                    if main_key is None:
+                        for b in batch:
+                            if url_author and b.get("username") == url_author:
+                                main_key = comment_identity_key(b["username"], b.get("permalink", ""), b["text"])
+                                break
+                    if main_key is None:
+                        b0 = batch[0]
+                        main_key = comment_identity_key(b0["username"], b0.get("permalink", ""), b0["text"])
+
+                for t_idx, target in enumerate(targets):
+                    if t_idx in captured:
+                        continue
+                    best_blk: Optional[dict[str, Any]] = None
+                    best_score = 0
+                    best_key = ""
+
+                    for blk in batch:
+                        if not blk.get("username"):
+                            continue
+                        b_key = comment_identity_key(blk["username"], blk.get("permalink", ""), blk["text"])
+                        if b_key in used_dom_keys:
+                            continue
+                        is_main = (main_key is not None and b_key == main_key)
+                        score = _match_block_to_target(blk, target, is_main, url_shortcode)
+                        if score > best_score:
+                            best_score = score
+                            best_blk = blk
+                            best_key = b_key
+
+                    if best_blk is not None and best_score >= 50:
+                        uid = uuid.uuid4().hex[:5]
+                        out_png = job_dir / f"dom_card_{t_idx:02d}_{uid}.png"
+                        dims = await _capture_dom_block_screenshot(
+                            page, best_blk["domId"], out_png, role=target["role"]
+                        )
+                        if dims:
+                            w, h = dims
+                            used_dom_keys.add(best_key)
+                            captured[t_idx] = {
+                                "image_path": out_png,
+                                "image_width": w,
+                                "image_height": h,
+                                "scraped_image_urls": list(best_blk.get("imageUrls") or []),
+                                "likes_str": best_blk.get("likesStr") or "",
+                                "likes_count": parse_engagement_count(best_blk.get("likesStr") or ""),
+                                "permalink": best_blk.get("permalink") or "",
+                                "raw_text": best_blk.get("text") or "",
+                                "display_name": best_blk.get("displayName") or best_blk["username"],
                             }
-                        }
-                    }"""
-                )
+                            newly_captured += 1
+                return newly_captured
+
+            # Chụp vòng 0 (bài chính OP + các comment đầu trang)
+            await _scan_and_capture_visible()
+
+            stale_rounds = 0
+            last_scroll_h = 0
+            for _ in range(scroll_rounds):
+                if len(captured) >= len(targets):
+                    break
+                await page.evaluate("window.scrollBy(0, 860)")
+                await page.wait_for_timeout(720)
+                await _clean_page_overlays(page)
+                got = await _scan_and_capture_visible()
+                cur_scroll_h = await page.evaluate("document.body.scrollHeight")
+
+                if got == 0 and cur_scroll_h <= last_scroll_h + 20:
+                    stale_rounds += 1
+                    if stale_rounds >= 3:
+                        break
+                else:
+                    stale_rounds = 0
+                last_scroll_h = cur_scroll_h
+        finally:
+            await browser.close()
+
+    return captured
+
+
+async def scrape_threads_post(
+    url: str,
+    job_dir: Path,
+    max_comments: int = 40,
+    reserve_extra: int = 0,
+    exclude_keys: Optional[set[str]] = None,
+    scroll_rounds: int = 22,
+    target_usernames: Any = None,
+    skip_author_chain: bool = False,
+    capture_screenshots: bool = True,
+) -> tuple[str, list[ScrapedCardRaw]]:
+    """
+    Cào bài gốc, chuỗi bài nối chủ tus (bỏ nếu skip_author_chain=True) và pool bình luận cấp 1 sâu & raw.
+    - capture_screenshots=False (mode='scrape'): chỉ cào chữ + metadata siêu nhanh (~10s) để Muse chọn.
+    - capture_screenshots=True (mode='auto_produce' / UI): chụp màn hình DOM THẬT 100% ngay trong từng nhịp cuộn!
+    """
+    norm_url, url_author, url_shortcode = normalize_threads_url(url)
+    job_dir.mkdir(parents=True, exist_ok=True)
+    excluded = set(exclude_keys or set())
+    parsed_targets = parse_comment_usernames(target_usernames)
+
+    unlimited = max_comments <= 0
+    comment_cap = 999 if unlimited else (max_comments + max(0, reserve_extra))
+    effective_scroll_rounds = max(scroll_rounds, 24 if (unlimited or comment_cap >= 25 or parsed_targets) else 14)
+
+    context_kwargs: dict = {
+        "viewport": {"width": 430, "height": 932},
+        "device_scale_factor": 2 if not capture_screenshots else 3,
+        "color_scheme": "dark",
+        "locale": "vi-VN",
+        "user_agent": (
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) "
+            "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+        ),
+    }
+    if THREADS_STATE_FILE.exists():
+        context_kwargs["storage_state"] = str(THREADS_STATE_FILE)
+
+    harvested_by_key: dict[str, dict[str, Any]] = {}
+    harvest_order: list[str] = []
+    screenshot_by_key: dict[str, tuple[Path, int, int]] = {}
+    attachments_by_key: dict[str, list[dict]] = {}
+
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(headless=True, args=_CHROMIUM_ARGS)
+        try:
+            context = await browser.new_context(**context_kwargs)
+            page = await context.new_page()
+
+            await page.goto(norm_url, wait_until="domcontentloaded", timeout=35000)
+            try:
+                await page.wait_for_selector("time, div[data-pressable-container='true']", timeout=18000)
+            except Exception:
+                pass
+            await page.wait_for_timeout(1800)
+
+            try:
+                _, redir_author, redir_shortcode = normalize_threads_url(page.url)
+                url_author = url_author or redir_author
+                url_shortcode = url_shortcode or redir_shortcode
+            except Exception:
+                pass
+
+            await _clean_page_overlays(page)
+
+            target_user_set = {u for u, _ in parsed_targets}
 
             async def _harvest_step() -> int:
-                await _expand_more_buttons()
+                await _expand_more_buttons(page)
                 batch = await page.evaluate(_HARVEST_VISIBLE_JS)
                 added = 0
                 for blk in batch:
@@ -950,7 +979,6 @@ async def scrape_threads_post(
                         harvest_order.append(k)
                         added += 1
                     else:
-                        # Giữ bản đầy đủ text/likes/images hơn nếu đã mở rộng "Xem thêm"
                         old = harvested_by_key[k]
                         if len(blk.get("text", "")) > len(old.get("text", "")):
                             old["text"] = blk["text"]
@@ -958,16 +986,56 @@ async def scrape_threads_post(
                             old["likesStr"] = blk["likesStr"]
                         if len(img_urls) > len(old.get("imageUrls") or []):
                             old["imageUrls"] = img_urls
+
+                    # Nếu bật capture_screenshots=True -> chụp DOM thật NGAY KHI PHẦN TỬ ĐANG MOUNT
+                    if capture_screenshots and k not in screenshot_by_key:
+                        if blk.get("isOutsideReplies"):
+                            continue
+                        is_op_cand = (
+                            (url_shortcode and url_shortcode in (blk.get("permalink") or ""))
+                            or (url_author and blk["username"] == url_author)
+                            or len(harvest_order) <= 2
+                        )
+                        if not is_op_cand and blk.get("isNestedSubReply"):
+                            continue
+                        should_snap = (
+                            is_op_cand
+                            or (not target_user_set and len(screenshot_by_key) < comment_cap + 4)
+                            or (blk["username"] in target_user_set)
+                            or any(len(tu) >= 3 and (tu in blk["username"] or blk["username"] in tu) for tu in target_user_set)
+                        )
+                        if should_snap:
+                            uid = uuid.uuid4().hex[:5]
+                            snap_png = job_dir / f"dom_snap_{len(screenshot_by_key):02d}_{uid}.png"
+                            role_hint = "main_post" if is_op_cand else "comment"
+                            dims = await _capture_dom_block_screenshot(page, blk["domId"], snap_png, role=role_hint)
+                            if dims:
+                                screenshot_by_key[k] = (snap_png, dims[0], dims[1])
+                                if img_urls:
+                                    att_list: list[dict] = []
+                                    for j, iu in enumerate(img_urls):
+                                        att_png = job_dir / f"dom_att_{len(screenshot_by_key):02d}_{j:02d}_{uid}.png"
+                                        adim = await download_and_polish_image_url(iu, att_png, pw_context=context)
+                                        if adim:
+                                            att_list.append(
+                                                {
+                                                    "image_id": f"att_{len(screenshot_by_key):02d}_{j:02d}_{uid}",
+                                                    "image_path": att_png,
+                                                    "width": adim[0],
+                                                    "height": adim[1],
+                                                }
+                                            )
+                                    attachments_by_key[k] = att_list
                 return added
 
-            # Thu hoạch vòng 0 (bài chính + chuỗi OP + bình luận đầu tiên)
             await _harvest_step()
 
             stale_rounds = 0
             last_scroll_h = 0
             for _ in range(effective_scroll_rounds):
-                await page.evaluate("window.scrollBy(0, 920)")
+                await page.evaluate("window.scrollBy(0, 900)")
                 await page.wait_for_timeout(720)
+                await _clean_page_overlays(page)
                 newly_added = await _harvest_step()
                 cur_scroll_h = await page.evaluate("document.body.scrollHeight")
 
@@ -979,36 +1047,10 @@ async def scrape_threads_post(
                     stale_rounds = 0
                 last_scroll_h = cur_scroll_h
 
-                # Nếu đã đủ lớn so với giới hạn yêu cầu (và không đang tìm target username sâu) thì dừng sớm
                 if not unlimited and not parsed_targets and len(harvest_order) >= comment_cap + 12:
                     break
 
-            valid_blocks = [harvested_by_key[k] for k in harvest_order]
-
-            # Nếu không tìm thấy block nào trong DOM (Login Wall), dùng dự phòng meta og:description
-            if not valid_blocks:
-                og_desc = await page.evaluate(
-                    """() => {
-                        const m = document.querySelector('meta[property="og:description"]')
-                               || document.querySelector('meta[name="description"]');
-                        return m ? (m.getAttribute('content') || '') : '';
-                    }"""
-                )
-                if og_desc.strip():
-                    valid_blocks.append(
-                        {
-                            "username": url_author or "threads_author",
-                            "displayName": url_author or "threads_author",
-                            "permalink": norm_url,
-                            "text": og_desc.strip(),
-                            "likesStr": "",
-                            "imageUrls": [],
-                            "isOutsideReplies": False,
-                            "isNestedSubReply": False,
-                            "posInGroup": 0,
-                            "isChainedFromPrev": False,
-                        }
-                    )
+            valid_blocks = [(k, harvested_by_key[k]) for k in harvest_order]
         finally:
             await browser.close()
 
@@ -1017,47 +1059,45 @@ async def scrape_threads_post(
             "Không cào được nội dung bài viết từ link Threads này (có thể bài riêng tư hoặc cần đăng nhập lại Threads)."
         )
 
-    # Xác định bài chính (main_post), chuỗi bài nối của tác giả (author_chain) và bình luận cấp 1 (comment)
     main_idx = 0
     if url_shortcode:
-        for i, b in enumerate(valid_blocks):
+        for i, (_, b) in enumerate(valid_blocks):
             if url_shortcode in (b.get("permalink") or ""):
                 main_idx = i
                 break
     elif url_author:
-        for i, b in enumerate(valid_blocks):
+        for i, (_, b) in enumerate(valid_blocks):
             if b["username"] == url_author:
                 main_idx = i
                 break
 
-    op_username = valid_blocks[main_idx]["username"]
+    op_username = valid_blocks[main_idx][1]["username"]
     selected_plan: list[tuple[int, str]] = [(main_idx, "main_post")]
 
     cursor_raw = main_idx + 1
-    while cursor_raw < len(valid_blocks) and valid_blocks[cursor_raw]["username"] == op_username:
+    while cursor_raw < len(valid_blocks) and valid_blocks[cursor_raw][1]["username"] == op_username:
         if not skip_author_chain:
             selected_plan.append((cursor_raw, "author_chain"))
         cursor_raw += 1
 
-    seen_texts = {valid_blocks[idx]["text"].strip() for idx, _ in selected_plan}
+    seen_texts = {valid_blocks[idx][1]["text"].strip() for idx, _ in selected_plan}
     candidate_comments: list[dict[str, Any]] = []
 
     for raw_i in range(cursor_raw, len(valid_blocks)):
-        blk = valid_blocks[raw_i]
-        if blk.get("isOutsideReplies"):
+        k, blk = valid_blocks[raw_i]
+        if blk.get("isOutsideReplies") or blk.get("isNestedSubReply"):
             continue
-        if blk.get("isNestedSubReply"):
+        if capture_screenshots and k not in screenshot_by_key:
             continue
         txt = (blk.get("text") or "").strip()
         if not txt and not blk.get("imageUrls"):
             continue
-        key = comment_identity_key(blk["username"], blk.get("permalink", ""), txt)
-        if key in excluded:
+        if k in excluded:
             continue
         if txt in seen_texts and not blk.get("imageUrls"):
             continue
         seen_texts.add(txt)
-        excluded.add(key)
+        excluded.add(k)
         candidate_comments.append(
             {
                 "raw_i": raw_i,
@@ -1074,7 +1114,6 @@ async def scrape_threads_post(
             selected_plan.append((cand["raw_i"], "comment"))
             picked_raw_indices.add(cand["raw_i"])
         if not capture_screenshots:
-            # Ở chế độ raw scrape vẫn trả thêm các comment khác phía sau
             for cand in candidate_comments:
                 if cand["raw_i"] not in picked_raw_indices:
                     selected_plan.append((cand["raw_i"], "comment"))
@@ -1092,55 +1131,13 @@ async def scrape_threads_post(
         for cand in candidate_comments[:comment_cap]:
             selected_plan.append((cand["raw_i"], "comment"))
 
-    # Vẽ ảnh thẻ Dark Mode đồng nhất & tải ảnh đính kèm nếu capture_screenshots=True
     cards: list[ScrapedCardRaw] = []
-    batch_specs: list[dict[str, Any]] = []
-    plan_items: list[tuple[dict[str, Any], str, Optional[Path]]] = []
-
-    for out_idx, (raw_i, role) in enumerate(selected_plan):
-        blk = valid_blocks[raw_i]
-        uid = uuid.uuid4().hex[:6]
-        clean_png = (job_dir / f"card_{out_idx:02d}_{uid}.png") if capture_screenshots else None
-        plan_items.append((blk, role, clean_png))
-        if capture_screenshots and clean_png is not None:
-            batch_specs.append(
-                {
-                    "username": blk["username"],
-                    "display_name": blk.get("displayName") or blk["username"],
-                    "text": blk["text"],
-                    "likes_str": blk.get("likesStr") or "",
-                    "is_op": role in {"main_post", "author_chain"},
-                    "role": role,
-                    "out_png_path": clean_png,
-                }
-            )
-
-    rendered_dims: list[tuple[int, int]] = []
-    if capture_screenshots and batch_specs:
-        rendered_dims = await render_synthetic_threads_cards_batch(batch_specs)
-
-    for idx, (blk, role, clean_png) in enumerate(plan_items):
-        w, h = rendered_dims[idx] if (idx < len(rendered_dims)) else (940, 360)
+    for raw_i, role in selected_plan:
+        k, blk = valid_blocks[raw_i]
+        snap_info = screenshot_by_key.get(k)
+        if capture_screenshots and not snap_info:
+            continue
         likes_str = blk.get("likesStr") or ""
-        likes_count = parse_engagement_count(likes_str)
-        img_urls = list(blk.get("imageUrls") or [])
-
-        attached_list: list[dict] = []
-        if capture_screenshots and img_urls:
-            uid = uuid.uuid4().hex[:6]
-            for j, img_u in enumerate(img_urls):
-                clean_att = job_dir / f"card_{idx:02d}_att_{j:02d}_{uid}.png"
-                att_dim = await download_and_polish_image_url(img_u, clean_att)
-                if att_dim:
-                    attached_list.append(
-                        {
-                            "image_id": f"att_{idx:02d}_{j:02d}_{uid}",
-                            "image_path": clean_att,
-                            "width": att_dim[0],
-                            "height": att_dim[1],
-                        }
-                    )
-
         cards.append(
             ScrapedCardRaw(
                 card_id=f"card_{uuid.uuid4().hex[:6]}",
@@ -1149,103 +1146,17 @@ async def scrape_threads_post(
                 display_name=blk.get("displayName") or blk["username"],
                 text=blk["text"],
                 likes_str=likes_str,
-                likes_count=likes_count,
+                likes_count=parse_engagement_count(likes_str),
                 permalink=blk.get("permalink", ""),
-                image_path=clean_png,
-                image_width=w,
-                image_height=h,
-                image_urls=img_urls,
-                attached_images=attached_list,
+                image_path=snap_info[0] if snap_info else None,
+                image_width=snap_info[1] if snap_info else 940,
+                image_height=snap_info[2] if snap_info else 360,
+                image_urls=list(blk.get("imageUrls") or []),
+                attached_images=attachments_by_key.get(k, []),
             )
         )
 
     return op_username, cards
-
-
-async def create_demo_thread_cards(job_dir: Path) -> tuple[str, list[ScrapedCardRaw]]:
-    """Tạo bộ kịch bản mẫu tiếng Việt (Bài chính + Bài nối + 3 Top Comments) bằng thẻ Dark Mode."""
-    job_dir.mkdir(parents=True, exist_ok=True)
-    demo_items = [
-        (
-            "main_post",
-            "minh.dev.saigon",
-            "Minh Sài Gòn",
-            "Mới đi phỏng vấn về mà tới giờ vẫn chưa hoàn hồn mọi người ơi. HR hỏi mình: 'Em có chấp nhận làm việc OT không lương để cống hiến cho văn hoá gia đình của công ty không?'",
-            "4,8K",
-            4800,
-        ),
-        (
-            "author_chain",
-            "minh.dev.saigon",
-            "Minh Sài Gòn",
-            "Xong mình hỏi lại nhẹ nhàng: 'Dạ nếu là gia đình thì tháng này cho em mượn tạm sổ đỏ công ty đi cắm ngân hàng trả tiền trọ được không ạ?' Cả phòng im phăng phắc luôn.",
-            "2,1K",
-            2100,
-        ),
-        (
-            "comment",
-            "linh_hong_bien",
-            "Linh Hóng Biến",
-            "Quay xe khét lẹt vậy khứa, HR chắc đang load lại nhân sinh quan luôn chứ đùa đâu.",
-            "965",
-            965,
-        ),
-        (
-            "comment",
-            "tuan_anh_98",
-            "Tuấn Anh",
-            "Gặp công ty nào hay nói văn hoá gia đình là chạy lẹ đi bạn ơi, gia đình gì mà tới kỳ thưởng Tết lại kêu em là người ngoài.",
-            "1,4K",
-            1400,
-        ),
-        (
-            "comment",
-            "bich_ngoc_hr",
-            "Bích Ngọc",
-            "Tui làm HR 5 năm mà nghe câu hỏi đó còn thấy quê dùm luôn á trời, 10 điểm phản xạ nha chủ tus!",
-            "742",
-            742,
-        ),
-    ]
-
-    specs = []
-    out_paths: list[Path] = []
-    for idx, (role, user, dname, txt, likes, _) in enumerate(demo_items):
-        out_png = job_dir / f"demo_card_{idx:02d}.png"
-        out_paths.append(out_png)
-        specs.append(
-            {
-                "username": user,
-                "display_name": dname,
-                "text": txt,
-                "likes_str": likes,
-                "is_op": role in {"main_post", "author_chain"},
-                "role": role,
-                "out_png_path": out_png,
-            }
-        )
-
-    dims = await render_synthetic_threads_cards_batch(specs)
-    cards: list[ScrapedCardRaw] = []
-    for idx, (role, user, dname, txt, likes, likes_num) in enumerate(demo_items):
-        w, h = dims[idx]
-        cards.append(
-            ScrapedCardRaw(
-                card_id=f"card_{idx:02d}",
-                role=role,
-                username=user,
-                display_name=dname,
-                text=txt,
-                likes_str=likes,
-                likes_count=likes_num,
-                permalink="",
-                image_path=out_paths[idx],
-                image_width=w,
-                image_height=h,
-                attached_images=[],
-            )
-        )
-    return "minh.dev.saigon", cards
 
 
 async def launch_threads_login_browser() -> dict[str, str]:

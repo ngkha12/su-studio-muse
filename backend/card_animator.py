@@ -237,7 +237,8 @@ def _encode_frames_to_rgba_mov(frames: list[Image.Image], dst_mov: Path, fps: in
 def build_card_stack_segments(
     card_entries: list[tuple[Path, float, float]],
     render_tmp: Path,
-    preferred_screen_y: int = 430,
+    preferred_screen_y: int = 460,
+    transition_dur: float = TRANSITION_DUR,
 ) -> list[StackClipSegment]:
     """
     Sinh toàn bộ các đoạn animation xếp hàng cho danh sách thẻ [(card_png, start_t, end_t), ...].
@@ -256,7 +257,7 @@ def build_card_stack_segments(
 
         active_y_local = _compute_active_y_local(new_img.height, preferred_screen_y)
         dur = end_t - start_t
-        trans_dur = min(TRANSITION_DUR, max(0.18, dur * 0.45))
+        trans_dur = min(max(0.18, float(transition_dur)), max(0.18, dur * 0.45))
         n_frames = max(6, int(round(trans_dur * FPS)))
         actual_trans_dur = n_frames / float(FPS)
 

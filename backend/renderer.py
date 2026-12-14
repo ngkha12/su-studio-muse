@@ -92,11 +92,13 @@ def _extract_standard_wav(
     max_dur: Optional[float] = None,
     fade_out_sec: float = 0.0,
     bgm_total_dur: Optional[float] = None,
+    bgm_start_sec: float = 0.0,
+    bgm_fade_out_sec: float = 2.0,
 ) -> bool:
     """
     Chuyển file âm thanh sang WAV 44100Hz 16-bit stereo.
-    - Với BGM (bgm_total_dur > 0): luôn bắt đầu từ đầu track (t=0), chỉ loop nếu video dài hơn track,
-      fade-in nhẹ 0.25s và fade-out mượt 2.0s ở cuối video.
+    - Với BGM (bgm_total_dur > 0): mặc định bắt đầu từ đầu track (t=0, hoặc bgm_start_sec nếu Muse chỉnh),
+      chỉ loop nếu video dài hơn phần còn lại của track, fade-in nhẹ 0.25s và fade-out mượt ở cuối video.
     """
     cmd = [FFMPEG_BIN, "-y"]
     af_parts: list[str] = []
@@ -104,12 +106,16 @@ def _extract_standard_wav(
     if bgm_total_dur and bgm_total_dur > 0:
         src_info = probe_media_info(src_path)
         src_dur = float(src_info.get("duration") or 0.0)
-        if src_dur > 0 and bgm_total_dur > src_dur - 0.1:
-            cmd.extend(["-stream_loop", "-1", "-i", str(src_path), "-t", f"{bgm_total_dur:.3f}", "-vn"])
+        start_s = max(0.0, float(bgm_start_sec or 0.0))
+        if src_dur > 0 and start_s >= src_dur - 1.0:
+            start_s = 0.0
+        avail_dur = max(0.0, src_dur - start_s) if src_dur > 0 else 0.0
+        if avail_dur > 0 and bgm_total_dur > avail_dur - 0.1:
+            cmd.extend(["-stream_loop", "-1", "-ss", f"{start_s:.3f}", "-i", str(src_path), "-t", f"{bgm_total_dur:.3f}", "-vn"])
         else:
-            cmd.extend(["-ss", "0", "-i", str(src_path), "-t", f"{bgm_total_dur:.3f}", "-vn"])
+            cmd.extend(["-ss", f"{start_s:.3f}", "-i", str(src_path), "-t", f"{bgm_total_dur:.3f}", "-vn"])
 
-        fade_out_d = min(2.0, max(0.6, bgm_total_dur * 0.12))
+        fade_out_d = min(max(0.2, float(bgm_fade_out_sec or 2.0)), max(0.4, bgm_total_dur * 0.25))
         fade_start = max(0.15, bgm_total_dur - fade_out_d)
         af_parts.append(f"afade=t=in:st=0:d=0.25,afade=t=out:st={fade_start:.3f}:d={fade_out_d:.3f}")
     else:
@@ -326,9 +332,15 @@ async def render_storyboard_video(
         async def _prep_tts(card_item) -> None:
             if card_item.voice_id == "no_tts":
                 return
+            card_sps = (
+                float(card_item.voice_speed_sps)
+                if card_item.voice_speed_sps is not None
+                else float(cfg.speech_sps)
+            )
+            card_sps_tag = int(round(card_sps * 10))
             spoken_text = (card_item.clean_tts_text or card_item.raw_text).strip()
             text_hash = hashlib.md5(spoken_text.encode("utf-8")).hexdigest()[:6]
-            tts_wav = job_dir / f"tts_{card_item.card_id}_{card_item.voice_id}_s{sps_tag}_{text_hash}.wav"
+            tts_wav = job_dir / f"tts_{card_item.card_id}_{card_item.voice_id}_s{card_sps_tag}_{text_hash}.wav"
             cached_dur = get_wav_duration(tts_wav)
             if cached_dur > 0.1:
                 tts_results[card_item.card_id] = (tts_wav, cached_dur)
@@ -339,7 +351,7 @@ async def render_storyboard_video(
                     card_item.voice_id,
                     tts_wav,
                     emotion=card_item.emotion or (card_item.meme.emotion if card_item.meme else "laugh"),
-                    target_sps=cfg.speech_sps,
+                    target_sps=card_sps,
                 )
             tts_results[card_item.card_id] = (tts_wav, dur)
 
@@ -406,24 +418,31 @@ async def render_storyboard_video(
         if chosen_sfx:
             prev_sfx_file = chosen_sfx
 
+        card_sfx_vol = float(card.sfx_volume) if card.sfx_volume is not None else float(cfg.sfx_volume)
         std_sfx = get_standard_sfx(chosen_sfx)
-        actual_sfx_name = chosen_sfx.name if (chosen_sfx and std_sfx and cfg.sfx_volume > 0) else None
+        actual_sfx_name = chosen_sfx.name if (chosen_sfx and std_sfx and card_sfx_vol > 0) else None
         card.rendered_sfx_name = actual_sfx_name
         if card.meme:
             card.meme.selected_sfx_name = actual_sfx_name
 
         sfx_dur = get_wav_duration(std_sfx) if std_sfx else 0.0
-        sfx_tail_beat = min(0.65, max(0.28, sfx_dur * 0.55)) if actual_sfx_name else 0.22
+        if card.pause_after is not None:
+            sfx_tail_beat = max(0.05, float(card.pause_after))
+        else:
+            sfx_tail_beat = min(0.65, max(0.28, sfx_dur * 0.55)) if actual_sfx_name else 0.22
 
-        card_end = cursor_t + tts_offset + tts_dur + sfx_tail_beat
+        raw_card_dur = tts_offset + tts_dur + sfx_tail_beat
+        if card.min_duration is not None and float(card.min_duration) > raw_card_dur:
+            raw_card_dur = float(card.min_duration)
+        card_end = cursor_t + raw_card_dur
         card.start_sec = round(cursor_t, 2)
         card.end_sec = round(card_end, 2)
 
         # Trộn SFX biểu cảm đúng nhịp punchline cuối câu
-        if std_sfx and cfg.sfx_volume > 0:
+        if std_sfx and card_sfx_vol > 0:
             sfx_start = max(cursor_t + 0.15, cursor_t + tts_offset + tts_dur - 0.06)
             play_sfx_dur = min(1.55, max(0.55, sfx_dur))
-            timeline_audio_events.append((std_sfx, sfx_start, cfg.sfx_volume, play_sfx_dur))
+            timeline_audio_events.append((std_sfx, sfx_start, card_sfx_vol, play_sfx_dur))
 
         card_img = Path(card.image_path)
         if not card_img.is_absolute():
@@ -443,8 +462,9 @@ async def render_storyboard_video(
 
         cursor_t = card_end
 
-        # Ảnh đính kèm của thẻ (hỗ trợ image_screentime: "normal" -> 2.0s, "long" -> 4.0s)
-        if cfg.show_post_images and card.attached_images:
+        # Ảnh đính kèm của thẻ (Muse AI can thiệp sâu: att.duration / card.image_duration bằng số giây cụ thể,
+        # hoặc image_screentime: "normal" -> 2.0s / "long" -> 4.0s, và tắt riêng bằng card.show_images=False)
+        if cfg.show_post_images and card.show_images and card.attached_images:
             active_imgs = [a for a in card.attached_images if a.enabled]
             for att in active_imgs:
                 att_file = Path(att.image_path)
@@ -455,9 +475,15 @@ async def render_storyboard_video(
                 att_start = cursor_t + 0.04
                 sc_mode = att.screentime or card.image_screentime or "normal"
                 default_att_dur = cfg.post_image_long_duration if sc_mode == "long" else cfg.post_image_duration
-                att_dur = float(att.duration if (att.duration and att.duration >= 0.5) else default_att_dur)
+                if att.duration is not None and float(att.duration) >= 0.4:
+                    att_dur = float(att.duration)
+                elif card.image_duration is not None and float(card.image_duration) >= 0.4:
+                    att_dur = float(card.image_duration)
+                else:
+                    att_dur = float(default_att_dur)
+                att.duration = round(att_dur, 2)
                 att_end = att_start + att_dur
-                att_mode = (cfg.post_image_sfx or "none").strip()
+                att_mode = (att.sfx if att.sfx is not None else (cfg.post_image_sfx or "none")).strip()
                 if att_mode and att_mode.lower() not in {"none", "off", "mute"}:
                     att_sfx_file = _resolve_manual_sfx(att_mode, prev_sfx=prev_sfx_file, exclude_sfx=banned_sfx)
                     if att_sfx_file:
@@ -489,7 +515,13 @@ async def render_storyboard_video(
     bgm_track = _pick_bgm_track(cfg)
     if bgm_track and cfg.bgm_volume > 0.005:
         bgm_wav = render_tmp / "bgm_master.wav"
-        if _extract_standard_wav(bgm_track, bgm_wav, bgm_total_dur=total_duration):
+        if _extract_standard_wav(
+            bgm_track,
+            bgm_wav,
+            bgm_total_dur=total_duration,
+            bgm_start_sec=cfg.bgm_start_sec,
+            bgm_fade_out_sec=cfg.bgm_fade_out_sec,
+        ):
             _mix_wav_into_buffer(master_buf, bgm_wav, 0.0, volume=cfg.bgm_volume, max_dur=total_duration)
 
     for wav_p, start_s, vol, max_d in timeline_audio_events:
@@ -513,6 +545,7 @@ async def render_storyboard_video(
             card_stack_entries,
             render_tmp,
             cfg.card_y_offset,
+            cfg.transition_duration,
         )
         if att_pop_entries:
             att_segs = await asyncio.to_thread(

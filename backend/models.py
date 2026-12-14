@@ -1,4 +1,4 @@
-"""Các schema dữ liệu Pydantic cho Su Studio (Máy render cho Muse AI)."""
+"""Các schema dữ liệu Pydantic cho Su Studio (Máy render headless thuần túy cho Muse AI)."""
 
 from __future__ import annotations
 
@@ -53,12 +53,13 @@ class AttachedImage(BaseModel):
     width: int = 900
     height: int = 900
     enabled: bool = True
-    duration: Optional[float] = None
+    duration: Optional[float] = None          # Số giây cụ thể Muse AI chỉ định (ưu tiên cao nhất)
     screentime: Literal["normal", "long"] = "normal"
+    sfx: Optional[str] = None                 # SFX riêng khi bật ảnh này (tùy chọn)
 
 
 class StoryCard(BaseModel):
-    """Một thẻ bài viết hoặc comment trong timeline dựng video."""
+    """Một thẻ bài viết hoặc comment chụp DOM thật từ Threads trong timeline dựng video."""
 
     card_id: str
     role: Literal["main_post", "author_chain", "comment"]
@@ -69,21 +70,28 @@ class StoryCard(BaseModel):
     likes_str: str = ""
     likes_count: int = 0
     permalink: str = ""
-    image_path: str = ""                 # Đường dẫn ảnh PNG thẻ trên ổ đĩa
-    image_url: str = ""                  # URL ảnh (/media/...) hoặc link gốc
+    image_path: str = ""                      # Đường dẫn ảnh PNG chụp thật từ DOM Threads
+    image_url: str = ""                       # URL ảnh (/media/...)
     image_width: int = 940
     image_height: int = 360
+    screenshot_source: Literal["threads_dom"] = "threads_dom"
     attached_images: list[AttachedImage] = Field(default_factory=list)
+    show_images: bool = True
     image_screentime: Literal["normal", "long"] = "normal"
+    image_duration: Optional[float] = None    # Số giây cụ thể Muse muốn ảnh đính kèm của thẻ hiện
     enabled: bool = True
     voice_id: str = "nam_hong_bien"
     voice_label: str = "Thanh Niên Hóng Biến"
+    voice_speed_sps: Optional[float] = None   # Ghi đè tốc độ đọc riêng cho thẻ này (tùy chọn)
     emotion: EmotionType = "laugh"
-    sfx: Optional[str] = None            # SFX Muse AI chọn cho thẻ này (có thể trống)
+    sfx: Optional[str] = None                 # SFX Muse AI chọn cho thẻ này (có thể trống)
+    sfx_volume: Optional[float] = None        # Ghi đè âm lượng SFX riêng cho thẻ này (tùy chọn)
+    pause_after: Optional[float] = None       # Khoảng nghỉ tùy chỉnh sau thẻ (giây)
+    min_duration: Optional[float] = None      # Thời lượng hiển thị tối thiểu của thẻ (giây)
     audio_path: Optional[str] = None
     audio_url: Optional[str] = None
     audio_duration: float = 0.0
-    transition_sfx: str = ""             # "" = theo card.sfx / không ép SFX nếu storyboard để trống
+    transition_sfx: str = ""
     start_sec: Optional[float] = None
     end_sec: Optional[float] = None
     rendered_sfx_name: Optional[str] = None
@@ -92,31 +100,34 @@ class StoryCard(BaseModel):
 
 
 class RenderConfig(BaseModel):
-    """Cấu hình dựng video 9:16."""
+    """Cấu hình dựng video 9:16 (cho phép Muse AI can thiệp sâu mọi thông số)."""
 
-    bg_category: str = "random"          # random | saigon_street | hanoi_street | vn_nature
-    bg_file: Optional[str] = None        # Đường dẫn tương đối hoặc tên file cụ thể
+    bg_category: str = "random"               # random | saigon_street | hanoi_street | vn_nature
+    bg_file: Optional[str] = None             # Đường dẫn tương đối hoặc tên file cụ thể
     bg_fit_mode: Literal["cover_9_16"] = "cover_9_16"
     bg_zoom: float = Field(default=1.0, ge=1.0, le=1.6)
     bg_speed: float = Field(default=1.0, ge=0.8, le=2.0)
     bg_dim: float = Field(default=0.24, ge=0.0, le=0.85)
     transition: Literal["card_stack", "cut"] = "card_stack"
+    transition_duration: float = Field(default=0.42, ge=0.18, le=0.90)
     skip_author_chain: bool = False
     voice_mode: VoiceModeType = "mix_rule"
     allowed_voices: list[str] = Field(default_factory=list)
     op_voice: Optional[str] = None
     speech_sps: float = Field(default=5.4, ge=0.0, le=11.0)  # Mặc định 1.2x (5.4 âm tiết/s)
     show_post_images: bool = True
-    post_image_duration: float = Field(default=2.0, ge=0.8, le=6.0)
-    post_image_long_duration: float = Field(default=4.0, ge=1.5, le=8.0)
+    post_image_duration: float = Field(default=2.0, ge=0.5, le=15.0)
+    post_image_long_duration: float = Field(default=4.0, ge=1.0, le=20.0)
     post_image_sfx: str = "none"
-    card_y_offset: int = Field(default=430, ge=160, le=780)
+    card_y_offset: int = Field(default=460, ge=160, le=780)
     use_bg_audio: bool = False
     sfx_volume: float = Field(default=0.68, ge=0.0, le=1.0)
     tts_volume: float = Field(default=1.0, ge=0.0, le=1.5)
     bgm_enabled: bool = True
     bgm_file: Optional[str] = None
     bgm_volume: float = Field(default=0.11, ge=0.0, le=0.45)
+    bgm_start_sec: float = Field(default=0.0, ge=0.0, le=300.0)
+    bgm_fade_out_sec: float = Field(default=2.0, ge=0.2, le=6.0)
 
 
 class StoryboardProject(BaseModel):
@@ -143,14 +154,6 @@ class ScrapeRequest(BaseModel):
     voice_mode: VoiceModeType = "mix_rule"
     comment_usernames: Optional[str | list[str]] = None
     skip_author_chain: bool = False
-
-
-class RedrawCardRequest(BaseModel):
-    """Yêu cầu cập nhật nội dung và vẽ lại ảnh thẻ Dark Mode."""
-
-    text: str
-    username: Optional[str] = None
-    likes_str: Optional[str] = None
 
 
 class PreviewVoiceRequest(BaseModel):
