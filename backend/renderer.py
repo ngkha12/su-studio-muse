@@ -338,10 +338,10 @@ async def render_storyboard_video(
     if progress_cb:
         progress_cb(10, f"Đang tạo giọng đọc ({format_speed_label(cfg.speech_sps)}) và dựng timeline...")
 
-    # Pha 1: Sinh song song toàn bộ WAV giọng đọc TTS (giới hạn 3 luồng đồng thời)
+    # Pha 1: Sinh song song toàn bộ WAV giọng đọc TTS cho thẻ & ảnh preview có dub (giới hạn 3 luồng đồng thời)
     tts_results: dict[str, tuple[Path, float]] = {}
+    att_tts_results: dict[tuple[str, str], tuple[Path, float]] = {}
     if cfg.voice_mode != "no_tts":
-        sps_tag = int(round(cfg.speech_sps * 10))
         sem = asyncio.Semaphore(3)
 
         async def _prep_tts(card_item) -> None:
@@ -370,7 +370,47 @@ async def render_storyboard_video(
                 )
             tts_results[card_item.card_id] = (tts_wav, dur)
 
-        await asyncio.gather(*[_prep_tts(c) for c in enabled_cards])
+        async def _prep_att_tts(card_item, att_item) -> None:
+            att_spoken = (att_item.tts_text or "").strip()
+            if not att_spoken:
+                return
+            att_vid = (att_item.voice_id or card_item.voice_id or "nam_hong_bien").strip()
+            if att_vid == "no_tts":
+                return
+            att_sps = (
+                float(att_item.voice_speed_sps)
+                if att_item.voice_speed_sps is not None
+                else (
+                    float(card_item.voice_speed_sps)
+                    if card_item.voice_speed_sps is not None
+                    else float(cfg.speech_sps)
+                )
+            )
+            att_sps_tag = int(round(att_sps * 10))
+            text_hash = hashlib.md5(att_spoken.encode("utf-8")).hexdigest()[:6]
+            att_wav = job_dir / f"tts_{card_item.card_id}_{att_item.image_id}_{att_vid}_s{att_sps_tag}_{text_hash}.wav"
+            cached_dur = get_wav_duration(att_wav)
+            if cached_dur > 0.1:
+                att_tts_results[(card_item.card_id, att_item.image_id)] = (att_wav, cached_dur)
+                return
+            async with sem:
+                dur = await synthesize_voice_wav(
+                    att_spoken,
+                    att_vid,
+                    att_wav,
+                    emotion=card_item.emotion or (card_item.meme.emotion if card_item.meme else "laugh"),
+                    target_sps=att_sps,
+                )
+            att_tts_results[(card_item.card_id, att_item.image_id)] = (att_wav, dur)
+
+        tts_tasks = [_prep_tts(c) for c in enabled_cards]
+        if cfg.show_post_images:
+            for c in enabled_cards:
+                if c.show_images and c.attached_images:
+                    for att_item in c.attached_images:
+                        if att_item.enabled and (att_item.tts_text or "").strip():
+                            tts_tasks.append(_prep_att_tts(c, att_item))
+        await asyncio.gather(*tts_tasks)
 
     timeline_audio_events: list[tuple[Path, float, float, Optional[float]]] = []
     card_stack_entries: list[tuple[Path, float, float]] = []
@@ -512,6 +552,30 @@ async def render_storyboard_video(
                     att_dur = float(card.image_duration)
                 else:
                     att_dur = float(default_att_dur)
+
+                # Tiếng dub TTS tùy chọn cho ảnh preview (khi Muse truyền image_tts_text / image_dub)
+                att_tts_entry = att_tts_results.get((card.card_id, att.image_id))
+                if att_tts_entry:
+                    att_tts_wav, att_tts_dur = att_tts_entry
+                    if att_tts_dur > 0.1:
+                        att_tts_offset = 0.08
+                        # Giữ ảnh hiện đủ lâu để giọng dub đọc trọn câu, không bị cắt hay chồng sang thẻ sau
+                        att_dur = max(att_dur, att_tts_offset + att_tts_dur + 0.16)
+                        timeline_audio_events.append(
+                            (att_tts_wav, att_start + att_tts_offset, cfg.tts_volume, None)
+                        )
+                        if cfg.subtitle_enabled and card.show_subtitle:
+                            att_sub_txt = (att.subtitle_text or att.tts_text or "").strip()
+                            if att_sub_txt:
+                                card_sub_specs.append({
+                                    "subtitle_text": att_sub_txt,
+                                    "spoken_text": (att.tts_text or "").strip(),
+                                    "tts_start": att_start + att_tts_offset,
+                                    "tts_dur": att_tts_dur,
+                                    "tts_wav": att_tts_wav,
+                                    "active_color": card.subtitle_active_color,
+                                })
+
                 att.duration = round(att_dur, 2)
                 att_end = att_start + att_dur
                 att_mode = (att.sfx if att.sfx is not None else (cfg.post_image_sfx or "none")).strip()

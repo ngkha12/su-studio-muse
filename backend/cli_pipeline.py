@@ -302,6 +302,57 @@ def _apply_single_override(
             att.screentime = ov["image_screentime"]
         _mark_override(card, "image_screentime")
 
+    img_dub_single = next(
+        (
+            str(ov.get(k)).strip()
+            for k in ("image_tts_text", "image_dub", "image_dub_text", "preview_tts_text", "preview_dub")
+            if ov.get(k) is not None
+        ),
+        None,
+    )
+    img_dubs_raw = next(
+        (ov.get(k) for k in ("image_tts_texts", "image_dubs", "preview_dubs") if isinstance(ov.get(k), list)),
+        None,
+    )
+    img_voice_raw = ov.get("image_voice") if ov.get("image_voice") is not None else ov.get("preview_voice")
+    img_voice_norm = normalize_voice_token(str(img_voice_raw)) if (img_voice_raw and str(img_voice_raw).strip()) else None
+    if img_voice_norm == "mix_rule":
+        img_voice_norm = None
+    img_spd_raw = ov.get("image_voice_speed") if ov.get("image_voice_speed") is not None else ov.get("preview_voice_speed")
+    img_spd_sps = (
+        resolve_speech_sps(img_spd_raw, None, default_sps=DEFAULT_SPS)
+        if img_spd_raw not in (None, "")
+        else None
+    )
+    img_sub_single = next(
+        (str(ov.get(k)).strip() for k in ("image_subtitle_text", "image_subtitle", "preview_subtitle") if ov.get(k) is not None),
+        None,
+    )
+    img_subs_raw = ov.get("image_subtitle_texts") if isinstance(ov.get("image_subtitle_texts"), list) else None
+
+    if img_dub_single is not None or img_dubs_raw is not None:
+        for idx_a, att in enumerate(card.attached_images):
+            if img_dubs_raw is not None and idx_a < len(img_dubs_raw):
+                att.tts_text = str(img_dubs_raw[idx_a] or "").strip() or None
+            elif img_dub_single is not None:
+                att.tts_text = img_dub_single or None
+        _mark_override(card, "image_tts_text")
+    if img_voice_norm is not None:
+        for att in card.attached_images:
+            att.voice_id = img_voice_norm
+        _mark_override(card, "image_voice")
+    if img_spd_sps is not None:
+        for att in card.attached_images:
+            att.voice_speed_sps = img_spd_sps
+        _mark_override(card, "image_voice_speed")
+    if img_sub_single is not None or img_subs_raw is not None:
+        for idx_a, att in enumerate(card.attached_images):
+            if img_subs_raw is not None and idx_a < len(img_subs_raw):
+                att.subtitle_text = str(img_subs_raw[idx_a] or "").strip() or None
+            elif img_sub_single is not None:
+                att.subtitle_text = img_sub_single or None
+        _mark_override(card, "image_subtitle_text")
+
     pause_raw = ov.get("pause_after") if ov.get("pause_after") is not None else ov.get("tail_pad")
     if pause_raw not in (None, ""):
         card.pause_after = _opt_float(pause_raw, 0.05, 5.0)
@@ -448,6 +499,8 @@ def _serialize_cards_for_manifest(
                     "duration": a.duration,
                     "screentime": a.screentime,
                     "enabled": a.enabled,
+                    "tts_text": a.tts_text,
+                    "voice_id": a.voice_id,
                 }
                 for a in c.attached_images
             ],
@@ -626,6 +679,56 @@ async def _build_storyboard_cards_from_payload(
         include_scraped_images = _opt_bool(item.get("include_scraped_images"), False)
         image_sfx = str(item.get("image_sfx") or "").strip() or None
 
+        image_tts_single = next(
+            (
+                str(item.get(k)).strip()
+                for k in ("image_tts_text", "image_dub", "image_dub_text", "preview_tts_text", "preview_dub")
+                if item.get(k) not in (None, "")
+            ),
+            None,
+        )
+        image_tts_list: list[Optional[str]] = []
+        raw_img_tts_list = next(
+            (item.get(k) for k in ("image_tts_texts", "image_dubs", "preview_dubs") if isinstance(item.get(k), list)),
+            None,
+        )
+        if raw_img_tts_list is not None:
+            for v in raw_img_tts_list:
+                image_tts_list.append(str(v).strip() if v not in (None, "") else None)
+
+        raw_img_voice = item.get("image_voice") if item.get("image_voice") is not None else item.get("preview_voice")
+        image_voice_norm = (
+            normalize_voice_token(str(raw_img_voice))
+            if (raw_img_voice and str(raw_img_voice).strip())
+            else None
+        )
+        if image_voice_norm == "mix_rule":
+            image_voice_norm = None
+
+        raw_img_spd = (
+            item.get("image_voice_speed")
+            if item.get("image_voice_speed") is not None
+            else item.get("preview_voice_speed")
+        )
+        image_voice_sps = (
+            resolve_speech_sps(raw_img_spd, None, default_sps=DEFAULT_SPS)
+            if raw_img_spd not in (None, "")
+            else None
+        )
+
+        image_sub_single = next(
+            (
+                str(item.get(k)).strip()
+                for k in ("image_subtitle_text", "image_subtitle", "preview_subtitle")
+                if item.get(k) not in (None, "")
+            ),
+            None,
+        )
+        image_sub_list: list[Optional[str]] = []
+        if isinstance(item.get("image_subtitle_texts"), list):
+            for v in item["image_subtitle_texts"]:
+                image_sub_list.append(str(v).strip() if v not in (None, "") else None)
+
         card_voice_sps = (
             resolve_speech_sps(item.get("voice_speed"), None, default_sps=DEFAULT_SPS)
             if item.get("voice_speed") not in (None, "")
@@ -666,6 +769,12 @@ async def _build_storyboard_cards_from_payload(
                 "image_duration": img_dur_single,
                 "image_durations": img_durations_list,
                 "image_sfx": image_sfx,
+                "image_tts_text": image_tts_single,
+                "image_tts_texts": image_tts_list,
+                "image_voice": image_voice_norm,
+                "image_voice_speed_sps": image_voice_sps,
+                "image_subtitle_text": image_sub_single,
+                "image_subtitle_texts": image_sub_list,
             }
         )
 
@@ -706,6 +815,16 @@ async def _build_storyboard_cards_from_payload(
                         if (j < len(sp["image_durations"]) and sp["image_durations"][j] is not None)
                         else sp["image_duration"]
                     )
+                    per_img_tts = (
+                        sp["image_tts_texts"][j]
+                        if j < len(sp["image_tts_texts"])
+                        else sp["image_tts_text"]
+                    )
+                    per_img_sub = (
+                        sp["image_subtitle_texts"][j]
+                        if j < len(sp["image_subtitle_texts"])
+                        else sp["image_subtitle_text"]
+                    )
                     att_models.append(
                         AttachedImage(
                             image_id=f"att_{idx:02d}_{j:02d}",
@@ -717,6 +836,10 @@ async def _build_storyboard_cards_from_payload(
                             duration=per_img_dur,
                             screentime=sp["image_screentime"],
                             sfx=sp["image_sfx"],
+                            tts_text=per_img_tts,
+                            voice_id=sp["image_voice"],
+                            voice_speed_sps=sp["image_voice_speed_sps"],
+                            subtitle_text=per_img_sub,
                         )
                     )
 

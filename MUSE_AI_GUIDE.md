@@ -127,6 +127,8 @@ Su Studio mở `threads_url`, **chụp màn hình DOM thật ngay trong từng n
   - `image_durations`: mảng số giây riêng từng ảnh nếu thẻ có nhiều ảnh (vd `[2.5, 4.5]`)
   - `image_screentime`: `"normal"` (`2.0s`) hoặc `"long"` (`4.0s`, dùng khi không đặt `image_duration` bằng số cụ thể)
   - `image_sfx`: SFX riêng khi bật ảnh đính kèm của thẻ
+  - `image_tts_text` (alias `image_dub`, `preview_dub`) hoặc mảng `image_tts_texts` / `image_dubs`: **tiếng dub tùy chọn** đọc khi ảnh preview hiện lên (để trống = ảnh hiện im lặng; có dub thì ảnh tự kéo dài đủ để đọc hết câu + chạy phụ đề động, không cắt ngang hay chồng sang thẻ sau)
+  - `image_voice`, `image_voice_speed`, `image_subtitle_text` / `image_subtitle_texts`: tùy chọn giọng đọc, tốc độ và câu phụ đề riêng cho ảnh preview (trống = tự dùng giọng/tốc độ của thẻ cha)
 
 ### 3. 6 Giọng Đọc (`voice`), Kho SFX Biểu Cảm & 2 Track Nhạc Nền Việt
 - **6 Giọng**: `nam_hong_bien`, `nu_ke_chuyen`, `chi_google_speed`, `ba_hang_xom`, `khua_tau_hai`, `ong_chu_tram_cam`, `no_tts`

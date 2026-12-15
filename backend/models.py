@@ -56,6 +56,10 @@ class AttachedImage(BaseModel):
     duration: Optional[float] = None          # Số giây cụ thể Muse AI chỉ định (ưu tiên cao nhất)
     screentime: Literal["normal", "long"] = "normal"
     sfx: Optional[str] = None                 # SFX riêng khi bật ảnh này (tùy chọn)
+    tts_text: Optional[str] = None            # Lời dub TTS tùy chọn đọc khi ảnh preview hiện lên (trống = im lặng)
+    voice_id: Optional[str] = None            # Giọng đọc riêng cho ảnh preview (trống = dùng giọng của thẻ cha)
+    voice_speed_sps: Optional[float] = None   # Tốc độ đọc riêng cho ảnh preview (tùy chọn)
+    subtitle_text: Optional[str] = None       # Câu phụ đề riêng khi dub ảnh (trống = lấy tts_text)
 
 
 class StoryCard(BaseModel):
