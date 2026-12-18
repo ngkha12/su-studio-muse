@@ -23,8 +23,23 @@ class RaceTest(unittest.TestCase):
     def test_percent_and_absolute(self):
         pct = DataStory(**example("browser_story"))
         self.assertEqual((pct.unit, pct.top_n), ("%", 5))
+        self.assertEqual((pct.theme.radius, pct.show_rank, pct.compact, pct.transition_fraction), (0, False, False, 1.0))
         absolute = DataStory(**example("race_absolute"))
         self.assertEqual((absolute.top_n, len(absolute.series), absolute.duration), (20, 24, 12))
+        self.assertEqual((absolute.decimals, absolute.theme.background, absolute.theme.radius), (0, "#FFFFFF", 0))
+        countries = DataStory(**example("race_countries"))
+        self.assertEqual((countries.subtitle, countries.scope), ("Tổng số đầu đạn & kho dự trữ ước tính",) * 2)
+        self.assertEqual(countries.series[0].icon, "flag:ru")
+        # Hỗ trợ cả emoji cờ quốc gia lẫn tên ngắn
+        emoji_story = DataStory(**(example("race_countries") | {
+            "series": [
+                {"name": "Nga", "icon": "🇷🇺", "color": "#D52B1E", "values": [100, 145]},
+                {"name": "Việt Nam", "icon": "🇻🇳", "color": "#DA251D", "values": [80, 120]},
+            ],
+            "periods": ["2024", "2025"],
+            "notes": {},
+        }))
+        self.assertEqual((emoji_story.decimals, emoji_story.compact), (0, False))
         for track in SCORES:
             self.assertTrue((BASE_DIR / "assets/bgm/cinematic" / f"{track}.mp3").is_file())
 

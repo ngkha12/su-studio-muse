@@ -104,11 +104,20 @@
   "data_mode": "percent",
   "scale_mode": "auto",
   "top_n": 5,
-  "show_rank": true,
+  "show_rank": false,
   "decimals": 1,
   "theme": {
-    "background": "#FAFAF7",
-    "accent": "#2055CF",
-    "radius": 10
+    "header_bg": "#111827",
+    "header_text": "#FFFFFF",
+    "header_muted": "#CBD5E1",
+    "background": "#FFFFFF",
+    "text": "#0F172A",
+    "muted": "#64748B",
+    "grid": "#E2E8F0",
+    "footer_bg": "#0F172A",
+    "footer_text": "#FFFFFF",
+    "footer_muted": "#94A3B8",
+    "accent": "#2563EB",
+    "radius": 0
   }
 }

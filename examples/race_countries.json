@@ -1,0 +1,53 @@
+{
+  "mode": "data_story",
+  "subtitle": "Tổng số đầu đạn & kho dự trữ ước tính",
+  "title": "Cuộc đua sức mạnh các cường quốc",
+  "source_label": "Số liệu minh họa theo từng năm",
+  "data_mode": "absolute",
+  "unit": "đầu đạn",
+  "top_n": 8,
+  "scale_mode": "auto",
+  "decimals": 0,
+  "compact": false,
+  "show_rank": false,
+  "show_icons": true,
+  "show_grid": true,
+  "duration": 14,
+  "hold_end": 1.2,
+  "transition_fraction": 1.0,
+  "bgm_track": "five_armies",
+  "bgm_volume": 0.34,
+  "bgm_start_sec": 20,
+  "send_telegram": false,
+  "theme": {
+    "header_bg": "#1B263B",
+    "header_text": "#FFFFFF",
+    "header_muted": "#CBD5E1",
+    "background": "#FFFFFF",
+    "text": "#0F172A",
+    "muted": "#64748B",
+    "grid": "#E2E8F0",
+    "footer_bg": "#0D1B2A",
+    "footer_text": "#FFFFFF",
+    "footer_muted": "#94A3B8",
+    "accent": "#F59E0B",
+    "radius": 0,
+    "bar_ratio": 0.78
+  },
+  "periods": ["2019", "2020", "2021", "2022", "2023", "2024", "2025"],
+  "notes": {
+    "2019": "Nga và Mỹ dẫn đầu nhóm siêu cường.",
+    "2022": "Trung Quốc tăng tốc mạnh, thu hẹp khoảng cách.",
+    "2025": "Thứ hạng nhóm sau liên tục đảo chiều từng năm."
+  },
+  "series": [
+    {"name": "Nga", "icon": "flag:ru", "color": "#D52B1E", "values": [6375, 6257, 6255, 5977, 5889, 5580, 5449]},
+    {"name": "Mỹ", "icon": "flag:us", "color": "#1D4ED8", "values": [5800, 5550, 5428, 5244, 5244, 5044, 5177]},
+    {"name": "Trung Quốc", "icon": "flag:cn", "color": "#DC2626", "values": [290, 320, 350, 410, 500, 600, 685]},
+    {"name": "Pháp", "icon": "flag:fr", "color": "#2563EB", "values": [290, 290, 290, 290, 290, 290, 290]},
+    {"name": "Anh", "icon": "flag:gb", "color": "#4338CA", "values": [215, 225, 225, 225, 225, 225, 225]},
+    {"name": "Ấn Độ", "icon": "flag:in", "color": "#EA580C", "values": [150, 156, 160, 164, 172, 180, 188]},
+    {"name": "Pakistan", "icon": "flag:pk", "color": "#15803D", "values": [160, 165, 165, 170, 170, 170, 174]},
+    {"name": "Triều Tiên", "icon": "flag:kp", "color": "#7C3AED", "values": [35, 40, 45, 50, 55, 62, 70]}
+  ]
+}

@@ -3,172 +3,401 @@
 <meta charset="utf-8">
 <style>
 @font-face{font-family:Vietnam;src:url(../assets/fonts/BeVietnamPro-ExtraBold.ttf)}
+@font-face{font-family:VietnamBlack;src:url(../assets/fonts/BeVietnamPro-Black.ttf)}
 *{box-sizing:border-box}
-body{margin:0;width:1080px;height:1920px;overflow:hidden;font-family:Vietnam,sans-serif;
-  background:var(--background);color:var(--text)}
-main{position:absolute;inset:135px 90px 252px 68px}
-header{display:flex;align-items:center;gap:18px;font-size:32px;color:var(--muted);white-space:nowrap}
-header svg{flex-shrink:0;fill:var(--accent)}
-h1{font-size:99px;letter-spacing:-.05em;line-height:1.1;margin:37px 0 0;max-height:230px;text-wrap:balance}
-#race{position:absolute;top:345px;left:-4px}
+body{
+  margin:0;width:1080px;height:1920px;overflow:hidden;
+  display:flex;flex-direction:column;
+  font-family:Vietnam,sans-serif;
+  background:var(--background);color:var(--text);
+}
+/* PHẦN 1: HEADER MÀU RIÊNG — SUBTITLE NẰM TRÊN CÙNG + MỐC THỜI GIAN */
+header{
+  flex:0 0 auto;
+  background:var(--header_bg);color:var(--header_text);
+  padding:74px 64px 28px;
+  display:flex;align-items:center;justify-content:space-between;gap:28px;
+}
+.header-left{display:flex;align-items:center;gap:20px;min-width:0;flex:1}
+.header-bar{width:9px;height:62px;background:var(--accent);flex-shrink:0}
+.header-copy{min-width:0;flex:1}
+#subtitle{
+  font-size:36px;line-height:1.2;letter-spacing:-.02em;
+  color:var(--header_text);max-height:92px;overflow:hidden;
+}
+#unit-line{
+  font-size:24px;line-height:1.2;margin-top:6px;
+  color:var(--header_muted);white-space:nowrap;
+}
+#year{
+  flex-shrink:0;text-align:right;
+  font-family:VietnamBlack,Vietnam,sans-serif;
+  font-size:66px;line-height:1;letter-spacing:-.04em;
+  color:var(--accent);font-variant-numeric:tabular-nums;
+  max-width:340px;white-space:nowrap;
+}
+
+/* PHẦN 2: NỘI DUNG BIỂU ĐỒ — NỀN TRẮNG MẶC ĐỊNH, BAR VUÔNG VỨC, ICON + TÊN */
+main{
+  flex:1 1 auto;min-height:0;
+  background:var(--background);
+  padding:28px 54px 18px;
+  display:flex;align-items:center;justify-content:center;
+  position:relative;overflow:hidden;
+}
+#race{width:100%;height:100%;display:flex;align-items:center;justify-content:center}
+#race svg{overflow:visible}
 #race .domain,#race .controls,#race .overlays,#race .dateCounterText{display:none}
-#race .tick line{stroke:var(--grid);stroke-width:2;stroke-dasharray:7 12}
-#race .tick text{fill:var(--muted);font:25px Vietnam;transform:translateY(-15px)}
-#race .bar{rx:var(--radius);ry:var(--radius);transform-box:fill-box;transform-origin:center;transform:scaleY(var(--ratio))}
-#race .label,#race .valueLabel,#race .rank{font:var(--size) Vietnam;letter-spacing:-1px;fill:var(--text);dominant-baseline:middle}
-#race .valueLabel{transform:translate(10px,var(--dy));paint-order:stroke;stroke:var(--background);stroke-width:5}
-#race .label{transform:translate(-10px,var(--dy))}
-#race .rank{fill:var(--muted);font-size:calc(var(--size) * .82)}
-footer{position:absolute;bottom:0;width:100%}
-#year{font-size:142px;letter-spacing:-.06em;line-height:1;color:var(--accent)}
-#timeline{height:9px;background:var(--grid);margin:36px 0 35px;border-radius:10px;overflow:hidden}
-#timeline div{background:var(--accent);height:100%;transform-origin:left}
-#note{font-size:46px;line-height:1.27;height:132px;letter-spacing:-1px;text-wrap:balance}
-#source,#music{color:var(--muted);font-size:27px;white-space:nowrap;margin-top:28px}
-#music{position:absolute;top:100%;font-size:23px;margin-top:9px}
-.dense h1{font-size:75px;white-space:nowrap;margin-top:25px}
-.dense #race{top:199px}
-.dense #year{font-size:92px}
-.dense #note{font-size:34px;height:90px}
-.dense #timeline{margin:18px 0}
-.dense #source{margin-top:12px}
+#race .tick line{stroke:var(--grid);stroke-width:2}
+#race .tick text{fill:var(--muted);font:24px Vietnam;font-variant-numeric:tabular-nums;transform:translateY(-14px)}
+#race .bar{
+  rx:var(--radius);ry:var(--radius);
+  transform-box:fill-box;transform-origin:center;transform:scaleY(var(--ratio));
+}
+#race .label,#race .valueLabel,#race .rank,#race .emoji-icon{
+  font:var(--size) Vietnam;letter-spacing:-.5px;fill:var(--text);dominant-baseline:middle;
+}
+#race .valueLabel{
+  transform:translate(12px,var(--dy));
+  font-variant-numeric:tabular-nums;
+  paint-order:stroke;stroke:var(--background);stroke-width:6;stroke-linejoin:round;
+}
+#race .label{
+  text-anchor:start !important;
+  transform:translate(0px,var(--dy));
+}
+#race .rank{fill:var(--muted);font-size:calc(var(--size) * .78);font-variant-numeric:tabular-nums}
+#race .emoji-icon{text-anchor:middle}
+
+/* THANH TIẾN ĐỘ NẰM NGAY RANH GIỚI NỘI DUNG & FOOTER */
+#timeline{flex:0 0 8px;width:100%;background:var(--grid);overflow:hidden;position:relative;z-index:2}
+#timeline div{background:var(--accent);height:100%;width:100%;transform-origin:left;transform:scaleX(0)}
+
+/* PHẦN 3: FOOTER MÀU RIÊNG — TITLE LỚN DƯỚI CÙNG + GHI CHÚ + NGUỒN CUỐI CÙNG */
+footer{
+  flex:0 0 auto;position:relative;z-index:2;
+  background:var(--footer_bg);color:var(--footer_text);
+  padding:32px 64px 50px;
+  display:flex;flex-direction:column;gap:14px;
+}
+h1{
+  margin:0;
+  font-family:VietnamBlack,Vietnam,sans-serif;
+  font-size:66px;line-height:1.12;letter-spacing:-.04em;
+  color:var(--footer_text);max-height:152px;text-wrap:balance;
+}
+#note{
+  font-size:31px;line-height:1.28;letter-spacing:-.4px;
+  color:var(--footer_muted);min-height:0;max-height:86px;text-wrap:balance;
+}
+#note:empty{display:none}
+.footer-meta{
+  margin-top:4px;display:flex;flex-direction:column;gap:6px;
+  border-top:1px solid #FFFFFF1F;padding-top:14px;
+}
+#source{color:var(--footer_muted);font-size:25px;white-space:nowrap;overflow:hidden}
+#music{color:var(--footer_muted);opacity:.78;font-size:20px;white-space:nowrap;overflow:hidden}
+#music:empty{display:none}
+
+/* CHẾ ĐỘ NHIỀU ỨNG VIÊN (TOP 10–24) */
+.dense header{padding:62px 60px 22px}
+.dense #subtitle{font-size:32px;max-height:80px}
+.dense #year{font-size:56px}
+.dense main{padding:18px 46px 12px}
+.dense footer{padding:24px 60px 42px;gap:10px}
+.dense h1{font-size:54px;max-height:122px}
+.dense #note{font-size:27px;max-height:70px}
+.dense .footer-meta{padding-top:10px}
 </style>
+
+<header>
+  <div class="header-left">
+    <div class="header-bar"></div>
+    <div class="header-copy">
+      <div id="subtitle"></div>
+      <div id="unit-line"></div>
+    </div>
+  </div>
+  <div id="year"></div>
+</header>
+
 <main>
-  <header>
-    <svg width="51" height="49" viewBox="0 0 51 49"><rect y="27" width="13" height="22" rx="4"/><rect x="19" y="13" width="13" height="36" rx="4"/><rect x="38" width="13" height="49" rx="4"/></svg>
-    <span id="scope"></span>
-  </header>
-  <h1></h1>
   <div id="race"></div>
-  <footer><div id="year"></div><div id="timeline"><div></div></div><div id="note"></div><div id="source"></div><div id="music"></div></footer>
 </main>
+
+<div id="timeline"><div></div></div>
+
+<footer>
+  <h1></h1>
+  <div id="note"></div>
+  <div class="footer-meta">
+    <div id="source"></div>
+    <div id="music"></div>
+  </div>
+</footer>
+
 <script src="../frontend/node_modules/racing-bars/racing-bars.umd.js"></script>
+<script src="flags.js"></script>
 <script>
-const get = selector => document.querySelector(selector);
+const get = (selector) => document.querySelector(selector);
+
 function fit(selector, text, width, height) {
   const el = get(selector);
   el.textContent = text;
   el.style.fontSize = '';
+  if (!text) return;
+  const limitW = Math.max(width, el.clientWidth || 0);
   let px = parseFloat(getComputedStyle(el).fontSize);
-  while ((el.scrollWidth > width || el.scrollHeight > height) && px > 23)
-    el.style.fontSize = (--px) + 'px';
-  if (el.scrollWidth > width || el.scrollHeight > height) throw Error('Nhãn quá dài: '+text);
+  while ((el.scrollWidth > limitW + 1 || el.scrollHeight > height) && px > 18) {
+    el.style.fontSize = --px + 'px';
+  }
+  if (el.scrollWidth > limitW + 1 || el.scrollHeight > height) throw Error('Nhãn quá dài: ' + text);
 }
-function squeeze(label,width) {
+
+function squeeze(label, width) {
   label.removeAttribute('textLength');
   if (label.getComputedTextLength() > width) {
-    label.setAttribute('textLength',width);
-    label.setAttribute('lengthAdjust','spacingAndGlyphs');
+    label.setAttribute('textLength', width);
+    label.setAttribute('lengthAdjust', 'spacingAndGlyphs');
   }
 }
+
 async function mount(story, tickDuration, music) {
-  await document.fonts.load('40px Vietnam');
+  await Promise.all(['Vietnam', 'VietnamBlack'].map((f) => document.fonts.load('40px ' + f)));
   const topN = Math.min(story.top_n, story.series.length);
   const dense = topN > 9;
-  const height = dense ? 1030 : 746;
-  const step = (height-62)/topN;
-  const dy = -step*.10;
-  const size = Math.min(story.theme.label_size, step*.69);
-  const iconSize = Math.min(68,step*.78);
-  const withIcons = story.show_icons && story.series.some(s=>s.icon);
-  const left = (story.show_rank ? 54 : 0) + (withIcons ? iconSize+12 : 0);
-  const format = (value,axis=false) => Number(value).toLocaleString('vi-VN',{
-    maximumFractionDigits:axis ? 2 : story.decimals,
-    notation: (story.compact || axis) && Math.abs(value)>=10000 ? 'compact' : 'standard'
-  });
-  document.body.classList.toggle('dense',dense);
-  for (const [key,value] of Object.entries({...story.theme,size:size+'px',dy:dy+'px',
-    radius:story.theme.radius+'px',ratio:story.theme.bar_ratio}))
-    document.body.style.setProperty('--'+key,value);
-  fit('#scope', story.scope + (story.unit ? '  (' + story.unit + ')' : ''), 840, 60);
-  fit('h1', story.title, 923, dense ? 96 : 230);
-  fit('#source', 'Nguồn  /  '+story.source_label, 925, 55);
-  if (music) fit('#music',music+'  /  Kevin MacLeod · incompetech.com · CC BY 4.0',925,40);
-  const data = story.periods.flatMap((date,i) => story.series.map(s=>({
-    name:s.name, value:s.values[i], date, color:s.color
-  })));
-  const labelsWidth = Math.min(272,Math.max(148,Math.max(...story.series.map(s=>s.name.length))*size*.61+22));
+  document.body.classList.toggle('dense', dense);
+
+  // Áp bảng màu section & style vuông vức (radius=0 mặc định)
+  for (const [key, value] of Object.entries({
+    ...story.theme,
+    radius: story.theme.radius + 'px',
+    ratio: story.theme.bar_ratio,
+  })) {
+    document.body.style.setProperty('--' + key, value);
+  }
+
+  // Đặt text Header (Mốc thời gian + Subtitle trên cùng) và Footer (Title dưới cùng + Nguồn cuối cùng)
+  fit('#year', story.date_labels[story.periods[0]] || story.periods[0], 340, 84);
+  const sub = story.subtitle || story.scope || '';
+  fit('#subtitle', sub, 600, dense ? 84 : 96);
+  const unitEl = get('#unit-line');
+  if (story.unit) {
+    unitEl.textContent = 'Đơn vị: ' + story.unit;
+    unitEl.style.display = '';
+  } else {
+    unitEl.style.display = 'none';
+  }
+  fit('h1', story.title, 952, dense ? 122 : 152);
+  const firstNoteKey = story.periods.find((d) => Object.hasOwn(story.notes, d));
+  if (firstNoteKey) fit('#note', story.notes[firstNoteKey] || '', 952, dense ? 70 : 86);
+  else get('#note').textContent = '';
+  fit('#source', 'Nguồn: ' + story.source_label, 952, 42);
+  if (music) fit('#music', 'Nhạc: ' + music + ' · Kevin MacLeod (incompetech.com) · CC BY 4.0', 952, 34);
+  else get('#music').textContent = '';
+
+  // Đo chính xác vùng content trắng sau khi Header & Footer đã bố cục xong
+  const mainRect = get('main').getBoundingClientRect();
+  const mainStyle = getComputedStyle(get('main'));
+  const chartW = Math.floor(mainRect.width - parseFloat(mainStyle.paddingLeft) - parseFloat(mainStyle.paddingRight));
+  const chartH = Math.floor(mainRect.height - parseFloat(mainStyle.paddingTop) - parseFloat(mainStyle.paddingBottom));
+
+  const step = (chartH - 58) / topN;
+  const dy = -step * 0.08;
+  const size = Math.min(story.theme.label_size, Math.max(20, step * 0.62));
+  document.body.style.setProperty('--size', size + 'px');
+  document.body.style.setProperty('--dy', dy + 'px');
+
+  const withIcons = story.show_icons && story.series.some((s) => s.icon);
+  const hasFlag = withIcons && story.series.some((s) => resolveFlagCode(s.icon));
+  const iconH = Math.min(54, step * 0.72);
+  const iconW = hasFlag ? Math.round(iconH * 1.45) : Math.round(iconH);
+  const rankW = story.show_rank ? 50 : 0;
+  const iconColW = withIcons ? iconW + 14 : 0;
+
+  // Đo độ rộng tên thật để cột [Icon + Tên] sát gọn, chừa tối đa chiều ngang cho bar chart
+  const maxNameLen = Math.max(...story.series.map((s) => s.name.length));
+  const nameColW = Math.min(248, Math.max(122, Math.round(maxNameLen * size * 0.59 + 18)));
+  const totalLeft = rankW + iconColW + nameColW + 12;
+
+  // Tính bề rộng cột số liệu bên phải (ưu tiên số nguyên hàng đơn vị đầy đủ)
+  const maxVal = Math.max(...story.series.flatMap((s) => s.values), 1);
+  const format = (value, axis = false) => {
+    const rounded = story.decimals === 0 && !axis ? Math.round(value) : Number(value);
+    return Number(rounded).toLocaleString('vi-VN', {
+      minimumFractionDigits: axis ? 0 : story.decimals,
+      maximumFractionDigits: axis ? 2 : story.decimals,
+      notation: (story.compact || (axis && maxVal >= 1000000)) && Math.abs(rounded) >= 10000 ? 'compact' : 'standard',
+    });
+  };
+  const sampleValStr = format(maxVal) + (story.data_mode === 'percent' ? '%' : '');
+  const marginRight = story.show_values
+    ? Math.min(250, Math.max(128, Math.round(sampleValStr.length * size * 0.62 + 28)))
+    : 24;
+
+  const data = story.periods.flatMap((date, i) =>
+    story.series.map((s) => ({
+      name: s.name,
+      value: s.values[i],
+      date,
+      color: s.color,
+    })),
+  );
+
   const racer = await racingBars.race(data, '#race', {
-    height,width:948,marginLeft:left,labelsWidth,marginRight:story.data_mode==='percent'?136:176,marginTop:32,
-    labelsPosition:'outside',injectStyles:false,showIcons:false,controlButtons:'none',overlays:'none',
-    mouseControls:false,keyboardControls:false,highlightBars:false,selectBars:false,
-    valueLocale:'vi-VN',valueDecimals:story.decimals,topN,autorun:true,loop:false,
-    fixedScale:story.scale_mode==='fixed',tickDuration
+    height: chartH,
+    width: chartW,
+    marginLeft: rankW + iconColW,
+    labelsWidth: nameColW + 12,
+    marginRight,
+    marginTop: 34,
+    labelsPosition: 'outside',
+    injectStyles: false,
+    showIcons: false,
+    controlButtons: 'none',
+    overlays: 'none',
+    mouseControls: false,
+    keyboardControls: false,
+    highlightBars: false,
+    selectBars: false,
+    valueLocale: 'vi-VN',
+    valueDecimals: story.decimals,
+    topN,
+    autorun: true,
+    loop: false,
+    fixedScale: story.scale_mode === 'fixed',
+    tickDuration,
   });
+
   const dates = racer.getAllDates();
   if (dates.length !== story.periods.length) throw Error('Mốc thời gian bị trùng.');
   const svg = get('#race svg');
-  if (!story.show_grid) svg.querySelector('.axis').style.display='none';
-  const icons = new Map();
-  for (const s of story.series) {
-    if (!s.icon || !withIcons) continue;
-    const icon = document.createElementNS(svg.namespaceURI,'image');
-    icon.setAttribute('href','../assets/browser-logos/'+s.icon+'.png');
-    icon.setAttribute('width',iconSize);
-    icon.setAttribute('height',iconSize);
-    icon.setAttribute('x',story.show_rank ? 52 : 0);
-    svg.appendChild(icon);
-    icons.set(s.name,icon);
+  if (!story.show_grid) {
+    const axis = svg.querySelector('.axis');
+    if (axis) axis.style.display = 'none';
   }
+
+  // Tạo map giá trị gốc để nội suy mượt đến từng hàng đơn vị trên mọi khung hình
+  const seriesByName = new Map(story.series.map((s) => [s.name, s]));
+
+  // Tạo icon (Cờ quốc gia SVG vector sắc nét, logo cục bộ PNG/SVG, hoặc emoji)
+  const icons = new Map();
+  if (withIcons) {
+    for (const s of story.series) {
+      if (!s.icon) continue;
+      const flagCode = resolveFlagCode(s.icon);
+      let node;
+      if (flagCode) {
+        node = document.createElementNS(svg.namespaceURI, 'image');
+        node.setAttribute('href', buildFlagSvg(flagCode));
+        node.setAttribute('width', iconW);
+        node.setAttribute('height', iconH);
+        node.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+      } else if (/^[\w-]+$/.test(s.icon)) {
+        node = document.createElementNS(svg.namespaceURI, 'image');
+        node.setAttribute('href', '../assets/browser-logos/' + s.icon + '.png');
+        node.setAttribute('width', iconW);
+        node.setAttribute('height', iconH);
+        node.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+      } else {
+        node = document.createElementNS(svg.namespaceURI, 'text');
+        node.classList.add('emoji-icon');
+        node.style.fontSize = Math.round(iconH * 0.92) + 'px';
+        node.textContent = s.icon;
+      }
+      node.dataset.kind = node.tagName.toLowerCase();
+      node.setAttribute('x', node.tagName.toLowerCase() === 'text' ? rankW + iconW / 2 : rankW);
+      svg.appendChild(node);
+      icons.set(s.name, node);
+    }
+  }
+
   if (story.show_rank) {
-    for(let i=0;i<topN;i++) {
-      const rank = document.createElementNS(svg.namespaceURI,'text');
+    for (let i = 0; i < topN; i++) {
+      const rank = document.createElementNS(svg.namespaceURI, 'text');
       rank.classList.add('rank');
-      rank.setAttribute('y',62+step*(i+.4));
-      rank.textContent = String(i+1).padStart(2,'0');
+      rank.setAttribute('x', 0);
+      rank.setAttribute('y', 56 + step * (i + 0.42));
+      rank.textContent = String(i + 1).padStart(2, '0');
       svg.appendChild(rank);
     }
   }
-  // Bind decorations to RacingBars' SVG positions, including entries and exits.
-  let previous = -1;
-  window.frame = (elapsed,total) => {
-    const rows = [...svg.querySelectorAll('.label')].sort((a,b)=>a.__data__.rank-b.__data__.rank);
+
+  const nameX = rankW + iconColW;
+  let previousPeriod = -1;
+
+  window.frame = (elapsed, total, seg, frac) => {
+    const rows = [...svg.querySelectorAll('.label')].sort((a, b) => a.__data__.rank - b.__data__.rank);
     const opacity = new Map();
     const positions = [];
-    for (const icon of icons.values()) icon.style.opacity=0;
+    for (const icon of icons.values()) icon.style.opacity = 0;
+
     for (const label of rows) {
       const y = Number(label.getAttribute('y'));
-      const gap = Math.min(...positions.map(v=>Math.abs(v-y)));
-      const clearance = Math.min(step*.85,size*1.9);
-      const alpha = Math.max(0,Math.min(1,(gap/clearance-.52)*2.1));
-      if(alpha>.5) positions.push(y);
-      opacity.set(label.textContent,alpha);
-      label.style.opacity=alpha;
-      const icon = icons.get(label.textContent);
-      if (icon) {icon.setAttribute('y', y+dy-iconSize/2); icon.style.opacity=alpha;}
-      squeeze(label,labelsWidth-14);
+      const gap = positions.length ? Math.min(...positions.map((v) => Math.abs(v - y))) : Infinity;
+      const clearance = Math.min(step * 0.85, size * 1.85);
+      const alpha = Math.max(0, Math.min(1, (gap / clearance - 0.5) * 2.1));
+      if (alpha > 0.5) positions.push(y);
+      const name = label.__data__.name;
+      opacity.set(name, alpha);
+      label.setAttribute('x', nameX);
+      label.style.opacity = alpha;
+      squeeze(label, nameColW - 6);
+
+      const icon = icons.get(name);
+      if (icon) {
+        if (icon.dataset.kind === 'text') icon.setAttribute('y', y + dy);
+        else icon.setAttribute('y', y + dy - iconH / 2);
+        icon.style.opacity = alpha;
+      }
     }
+
     for (const bar of svg.querySelectorAll('.bar')) {
       const name = bar.__data__.name;
       const focus = !story.highlight.length || story.highlight.includes(name);
-      bar.style.opacity = (opacity.get(name) ?? 0) * (focus ? 1 : .45);
+      bar.style.opacity = (opacity.get(name) ?? 0) * (focus ? 1 : 0.42);
     }
+
+    // Số liệu chạy liên tục từng hàng đơn vị theo nội suy mượt của frame hiện tại!
     for (const label of svg.querySelectorAll('.valueLabel')) {
-      label.style.opacity = story.show_values ? opacity.get(label.__data__.name) ?? 0 : 0;
-      label.textContent = format(label.__data__.value)+(story.data_mode==='percent'?'%':'');
-      squeeze(label,story.data_mode==='percent'?148:198);
+      const name = label.__data__.name;
+      const s = seriesByName.get(name);
+      const v0 = s ? s.values[seg] : label.__data__.lastValue ?? label.__data__.value;
+      const v1 = s ? s.values[seg + 1] : label.__data__.value;
+      const liveValue = v0 + (v1 - v0) * frac;
+      label.style.opacity = story.show_values ? (opacity.get(name) ?? 0) : 0;
+      label.textContent = format(liveValue) + (story.data_mode === 'percent' ? '%' : '');
+      squeeze(label, marginRight - 14);
     }
-    // Avoid overlapping text for long axis values during rescaling.
-    const ticks = [...svg.querySelectorAll('.tick text')].sort((a,b)=>a.__data__-b.__data__);
+
+    // Tránh đè số trục X khi trục đang co dãn liên tục
+    const ticks = [...svg.querySelectorAll('.tick text')].sort((a, b) => a.__data__ - b.__data__);
     let right = -Infinity;
-    for(const tick of ticks) {
-      tick.textContent = format(tick.__data__,true);
-      const visible = parseFloat(getComputedStyle(tick.parentNode).opacity) >= .55;
+    for (const tick of ticks) {
+      tick.textContent = format(tick.__data__, true);
+      const visible = parseFloat(getComputedStyle(tick.parentNode).opacity) >= 0.55;
       const rect = tick.getBoundingClientRect();
-      const show = visible && rect.left > right+18;
+      const show = visible && rect.left > right + 30;
       tick.style.visibility = show ? 'visible' : 'hidden';
       if (show) right = rect.right;
     }
-    const period = Math.max(0,dates.indexOf(racer.getDate()));
-    if (period !== previous) {
-      const date = story.periods[period];
-      fit('#year',story.date_labels[date] || date,922,dense ? 100 : 155);
-      const note = story.periods.slice(0,period+1).reverse().find(d => Object.hasOwn(story.notes,d));
-      fit('#note',story.notes[note] || '',922,dense ? 90 : 132);
-      previous = period;
+
+    // Cập nhật mốc thời gian & ghi chú theo tiến độ liên tục
+    const displayPeriod = frac >= 0.99 ? seg + 1 : frac >= 0.5 ? seg + 1 : seg;
+    if (displayPeriod !== previousPeriod) {
+      const date = story.periods[displayPeriod];
+      fit('#year', story.date_labels[date] || date, 340, 84);
+      const noteKey = story.periods
+        .slice(0, displayPeriod + 1)
+        .reverse()
+        .find((d) => Object.hasOwn(story.notes, d));
+      if (noteKey) fit('#note', story.notes[noteKey] || '', 952, dense ? 70 : 86);
+      else get('#note').textContent = '';
+      previousPeriod = displayPeriod;
     }
-    get('#timeline div').style.transform = 'scaleX('+elapsed/total+')';
-    return period;
+
+    get('#timeline div').style.transform = 'scaleX(' + (total > 0 ? elapsed / total : 1) + ')';
+    return displayPeriod;
   };
 }
 </script>

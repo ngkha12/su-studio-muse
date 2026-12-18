@@ -16,40 +16,77 @@ from .renderer import _extract_standard_wav, _pick_bgm_track
 FPS = 30
 SCORES = {"impact_prelude": "Impact Prelude", "interloper": "Interloper", "five_armies": "Five Armies"}
 Hex = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
+FLAG_CODES = frozenset({
+    "ru", "vn", "cn", "us", "jp", "kr", "gb", "fr", "de", "it", "es", "in", "br", "ca", "au", "nz",
+    "ua", "pl", "id", "nl", "be", "at", "ie", "th", "sg", "my", "ph", "se", "fi", "dk", "no", "ch",
+    "tr", "sa", "ae", "il", "ir", "pk", "mx", "ar", "cl", "co", "za", "eg", "ng", "pt", "gr", "cz",
+    "tw", "hk", "kp", "eu",
+})
+
+
+def _resolve_icon_kind(icon: str) -> str:
+    """Xác định loại icon hợp lệ: cờ quốc gia (flag:<code> hoặc emoji cờ), file ảnh cục bộ, hoặc emoji."""
+    s = icon.strip()
+    if s.lower().startswith("flag:"):
+        code = s[5:].lower()
+        if code in FLAG_CODES:
+            return f"flag:{code}"
+        raise ValueError(f"Không hỗ trợ mã cờ {icon}. Hỗ trợ: {', '.join(sorted(FLAG_CODES))}.")
+    if len(s) == 2 and s.lower() in FLAG_CODES:
+        return f"flag:{s.lower()}"
+    if len(s) == 2 and all(0x1F1E6 <= ord(ch) <= 0x1F1FF for ch in s):
+        code = "".join(chr(ord(ch) - 0x1F1E6 + 97) for ch in s)
+        return f"flag:{code}" if code in FLAG_CODES else f"emoji:{s}"
+    if (ASSETS_DIR / "browser-logos" / f"{s}.png").is_file():
+        return f"logo:{s}"
+    if (ASSETS_DIR / "icons" / f"{s}.png").is_file() or (ASSETS_DIR / "icons" / f"{s}.svg").is_file():
+        return f"asset:{s}"
+    # Cho phép 1–4 ký tự Unicode emoji (không chứa ASCII chữ/số/đường dẫn)
+    if s and len(s) <= 8 and all(ord(ch) > 127 or ch in "\u200d\ufe0f" for ch in s):
+        return f"emoji:{s}"
+    raise ValueError(f"Không tìm thấy icon {icon}.")
 
 
 class Theme(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    background: Hex = "#F8F8F5"
-    text: Hex = "#121E35"
-    accent: Hex = "#214BD3"
-    muted: Hex = "#586986"
-    grid: Hex = "#D7DDEB"
+    # Màu từng section (màu phẳng, Muse tùy chỉnh độc lập từng vùng)
+    header_bg: Hex = "#111827"
+    header_text: Hex = "#FFFFFF"
+    header_muted: Hex = "#CBD5E1"
+    background: Hex = "#FFFFFF"
+    text: Hex = "#0F172A"
+    accent: Hex = "#2563EB"
+    muted: Hex = "#64748B"
+    grid: Hex = "#E2E8F0"
+    footer_bg: Hex = "#0F172A"
+    footer_text: Hex = "#FFFFFF"
+    footer_muted: Hex = "#94A3B8"
     label_size: int = Field(default=38, ge=22, le=55)
-    bar_ratio: float = Field(default=0.76, ge=0.35, le=1)
-    radius: int = Field(default=12, ge=0, le=32)
+    bar_ratio: float = Field(default=0.78, ge=0.35, le=1)
+    radius: int = Field(default=0, ge=0, le=32)
 
 
 class Series(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, allow_inf_nan=False, extra="forbid")
-    name: str = Field(min_length=1, max_length=20, pattern=r"^[\w .+-]+$")
+    name: str = Field(min_length=1, max_length=24, pattern=r"^[\w .+-]+$")
     color: Hex
     values: list[float] = Field(min_length=2, max_length=200)
-    icon: str | None = Field(default=None, pattern=r"^[\w-]+$")
+    icon: str | None = Field(default=None, max_length=32)
 
 
 class DataStory(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
-    title: str = Field(min_length=1, max_length=60)
-    scope: str = Field(min_length=1, max_length=45)
-    source_label: str = Field(min_length=1, max_length=52)
+    title: str = Field(min_length=1, max_length=70)
+    scope: str = Field(default="", max_length=65)
+    subtitle: str = Field(default="", max_length=65)
+    source_label: str = Field(min_length=1, max_length=60)
     source_url: str = ""
     data_mode: Literal["percent", "absolute"] = "percent"
     unit: str = Field(default="", max_length=24)
     top_n: int = Field(default=20, ge=1, le=24)
     scale_mode: Literal["auto", "fixed"] = "auto"
-    decimals: int = Field(default=1, ge=0, le=4)
-    compact: bool = True
+    decimals: int | None = Field(default=None, ge=0, le=4)
+    compact: bool = False
     show_grid: bool = True
     show_rank: bool = False
     show_icons: bool = True
@@ -58,8 +95,8 @@ class DataStory(BaseModel):
     theme: Theme = Field(default_factory=Theme)
     date_labels: dict[str, str] = Field(default_factory=dict)
     period_seconds: list[float] | None = None
-    transition_fraction: float = Field(default=0.56, ge=0.15, le=1)
-    hold_end: float = Field(default=0.75, ge=0, le=15)
+    transition_fraction: float = Field(default=1.0, ge=0.15, le=1)
+    hold_end: float = Field(default=1.0, ge=0, le=15)
     periods: list[str] = Field(min_length=2, max_length=200)
     series: list[Series] = Field(min_length=2, max_length=100)
     duration: float = Field(default=18, ge=4, le=180)
@@ -67,6 +104,14 @@ class DataStory(BaseModel):
 
     @model_validator(mode="after")
     def validate_story(self):
+        # Cho phép Muse dùng subtitle hoặc scope (đồng bộ cả hai để tương thích ngược)
+        header_sub = (self.subtitle or self.scope).strip()
+        if not header_sub:
+            raise ValueError("Cần subtitle (hoặc scope) hiển thị ở phần đầu.")
+        self.subtitle = header_sub
+        self.scope = header_sub
+        if self.decimals is None:
+            self.decimals = 1 if self.data_mode == "percent" else 0
         dates = []
         for period in self.periods:
             fmt = {4: "%Y", 7: "%Y-%m", 10: "%Y-%m-%d"}.get(len(period))
@@ -100,8 +145,8 @@ class DataStory(BaseModel):
                 raise ValueError(f"{s.name} cần một số không âm cho mỗi mốc.")
             if self.unit == "%" and max(s.values) > 100:
                 raise ValueError(f"{s.name} vượt 100%.")
-            if s.icon and not (ASSETS_DIR / "browser-logos" / f"{s.icon}.png").is_file():
-                raise ValueError(f"Không tìm thấy icon {s.icon}.")
+            if s.icon:
+                _resolve_icon_kind(s.icon)
         return self
 
 
@@ -188,35 +233,50 @@ async def render_data_story(payload: dict, cfg: RenderConfig, job_id: str, progr
         await page.clock.install(time=now)
         await page.clock.pause_at(now + timedelta(seconds=2))
         await page.goto(Path(__file__).with_name("race.html").as_uri())
-        # Drive the library's own D3 clock. Each virtual second is one race interval.
-        lengths = story.period_seconds or [(story.duration - story.hold_end) / len(story.periods)] * len(
-            story.periods
-        )
+        # Điều khiển đồng hồ D3 liên tục từng frame qua các chặng (N - 1 chuyển tiếp mượt, không đứng hình snapshot).
+        n_periods = len(story.periods)
+        n_segs = n_periods - 1
+        active_dur = max(0.2, story.duration - story.hold_end)
+        if story.period_seconds:
+            weights = story.period_seconds[1:]
+            scale = active_dur / sum(weights)
+            seg_lengths = [w * scale for w in weights]
+        else:
+            seg_lengths = [active_dur / n_segs] * n_segs
+
+        seg_starts = [0.0]
+        for length in seg_lengths:
+            seg_starts.append(seg_starts[-1] + length)
+        timeline = [{"period": story.periods[i], "start": round(seg_starts[i], 3)} for i in range(n_periods)]
+
         await page.evaluate(
             "args=>mount(...args)", [story.model_dump(), 1000, SCORES.get(track.stem, "") if credit else ""]
         )
         proc = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.PIPE)
         try:
-            await page.clock.run_for(32)
-            elapsed = idx = 0
-            start = 0.0
+            # Kích hoạt ngay chặng 0 -> 1 tại t=1000ms (progress=0.0) để video chuyển động mượt ngay từ đầu.
+            await page.clock.run_for(1000)
+            elapsed_ms = 1000
+            seg = 0
             for f in range(frames):
-                while idx < len(lengths) - 1 and f / FPS >= start + lengths[idx]:
-                    start += lengths[idx]
-                    idx += 1
-                fraction = min(1, (f / FPS - start) / (lengths[idx] * story.transition_fraction))
-                # Leave the last frame of this tick on screen until the next period.
-                ms = 1000 * idx + round(966 * fraction)
-                if ms > elapsed:
-                    await page.clock.run_for(ms - elapsed)
-                elapsed = ms
-                period = await page.evaluate("args=>frame(...args)", [f, frames - 1])
-                if len(timeline) <= period:
-                    timeline.append({"period": story.periods[period], "start": f / FPS})
+                sec = f / FPS
+                if sec >= active_dur:
+                    seg = n_segs - 1
+                    frac = 1.0
+                    target_ms = (n_segs + 1) * 1000
+                else:
+                    while seg < n_segs - 1 and sec >= seg_starts[seg + 1]:
+                        seg += 1
+                    frac = min(1.0, (sec - seg_starts[seg]) / (seg_lengths[seg] * story.transition_fraction))
+                    target_ms = 1000 + seg * 1000 + round(frac * 999)
+                if target_ms > elapsed_ms:
+                    await page.clock.run_for(target_ms - elapsed_ms)
+                    elapsed_ms = target_ms
+                period_idx = await page.evaluate("args=>frame(...args)", [f, frames - 1, seg, frac])
                 proc.stdin.write(await page.screenshot(type="jpeg", quality=94))
                 await proc.stdin.drain()
                 if f % FPS == 0:
-                    progress_cb(5 + int(f / frames * 90), "RacingBars · " + story.periods[period])
+                    progress_cb(5 + int(f / frames * 90), "RacingBars · " + story.periods[period_idx])
         finally:
             proc.stdin.close()
             await proc.wait()

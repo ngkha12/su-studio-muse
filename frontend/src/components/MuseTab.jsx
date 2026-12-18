@@ -3,8 +3,9 @@ import { Brain, ChartBar, Clapperboard, Crown, Download, FileJson, Loader2, LogI
 import { api } from '../api';
 
 const formats = [
-  ['browser_story', 'Bar chart race', 'race', 'Đặt các mốc trong periods. Thứ tự số liệu trong values phải trùng với thứ tự các mốc.'],
-  ['race_absolute', 'Top 20', 'race_absolute', 'Mẫu số tuyệt đối giả lập. Đặt top_n để đổi số hàng và scale_mode để chọn trục tự co giãn hoặc cố định.'],
+  ['browser_story', 'Bar chart race', 'race', 'Đặt subtitle trên cùng, title dưới cùng, nền nội dung trắng và thanh vuông vức. Hỗ trợ cờ quốc gia (flag:ru, 🇻🇳) và số chạy liên tục.'],
+  ['race_countries', 'Cờ quốc gia', 'race_countries', 'Mẫu cờ + tên quốc gia chạy liên tục từng hàng đơn vị. Muse chỉnh màu từng phần qua theme.header_bg, background, footer_bg.'],
+  ['race_absolute', 'Top 20', 'race_absolute', 'Mẫu số tuyệt đối 20 ứng viên. Đặt top_n để đổi số hàng và scale_mode để chọn trục tự co giãn hoặc cố định.'],
   ['chess_replay', 'Chess Replay', 'chess_replay', 'Nhịp 1 dùng chess_analyze để lấy đánh giá Stockfish. Nhịp 2 biên tập viên chọn pauses, notes và move_labels rồi xuất video.'],
   ['quiz', 'Quiz / Trivia', 'quiz', 'Mỗi câu có 2–5 lựa chọn. Điền chữ A–E vào answer và lời giải vào explanation. Có thể đặt thời gian riêng cho từng câu.'],
   ['reddit_live', 'Reddit từ link', 'reddit_live', 'Dùng permalink từ bản quét. Muse viết bản dịch trong translation và lời đọc trong tts_text.'],

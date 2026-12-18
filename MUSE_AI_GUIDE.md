@@ -19,7 +19,7 @@
 | **Reddit · Quét pool (Nhịp 1)** | `"scrape"` | `source: "reddit"` hoặc có `reddit_url` | `manifest.json` (không MP4) | [reddit_scrape.json](examples/reddit_scrape.json) |
 | **Reddit · Dựng từ link thật (Nhịp 2)** | `"storyboard"` | `source: "reddit"` + `reddit_url` | `MP4` + `manifest.json` | [reddit_live.json](examples/reddit_live.json) |
 | **Reddit · Dựng từ ảnh chụp (Nhịp 2)** | `"storyboard"` | `source: "reddit"` + `screenshot` | `MP4` + `manifest.json` | [reddit.json](examples/reddit.json) |
-| **Data Story · Bar Chart Race** | `"data_story"` | — | `MP4` + `manifest.json` | [browser_story.json](examples/browser_story.json), [race_absolute.json](examples/race_absolute.json) |
+| **Data Story · Bar Chart Race** | `"data_story"` | — | `MP4` + `manifest.json` | [browser_story.json](examples/browser_story.json), [race_countries.json](examples/race_countries.json), [race_absolute.json](examples/race_absolute.json) |
 | **Chess · Phân tích Stockfish (Nhịp 1)** | `"chess_analyze"` (`chess_review`, hoặc `mode: "chess_replay"` + `action: "analyze"`) | — | `manifest.json` (không MP4) | [chess_analyze.json](examples/chess_analyze.json) |
 | **Chess · Dựng video + đồng hồ (Nhịp 2)** | `"chess_replay"` | — | `MP4` + `manifest.json` | [chess_replay.json](examples/chess_replay.json), [chess_brilliant.json](examples/chess_brilliant.json) |
 | **Quiz / Trivia** | `"quiz"` (alias: `"trivia"`) | — | `MP4` + `manifest.json` | [quiz.json](examples/quiz.json) |
@@ -81,6 +81,7 @@ gh workflow run su_studio_muse.yml --ref main -f payload="$(cat examples/chess_a
 .venv/bin/python -m backend.cli_pipeline --config-file examples/reddit_scrape.json --out-dir ci_output/pool
 .venv/bin/python -m backend.cli_pipeline --config-file examples/reddit_live.json --out-dir ci_output/reddit
 .venv/bin/python -m backend.cli_pipeline --config-file examples/browser_story.json --out-dir ci_output/race
+.venv/bin/python -m backend.cli_pipeline --config-file examples/race_countries.json --out-dir ci_output/countries
 .venv/bin/python -m backend.cli_pipeline --config-file examples/race_absolute.json --out-dir ci_output/top20
 .venv/bin/python -m backend.cli_pipeline --config-file examples/chess_analyze.json --out-dir ci_output/chess_analyze
 .venv/bin/python -m backend.cli_pipeline --config-file examples/chess_replay.json --out-dir ci_output/chess_replay
@@ -339,51 +340,59 @@ Xem [examples/quiz.json](examples/quiz.json). Video dọc 1080 × 1920, 30 FPS, 
 
 ## 6. Data Story · Bar Chart Race (`mode: "data_story"`)
 
-Chạy thư viện **RacingBars 0.5.1** theo đồng hồ Playwright từng khung hình (`30 FPS`, màu phẳng không gradient). Xem [examples/browser_story.json](examples/browser_story.json) (mẫu `%`) và [examples/race_absolute.json](examples/race_absolute.json) (mẫu số tuyệt đối Top 20 co giãn trục).
+Chạy thư viện **RacingBars 0.5.1** theo đồng hồ Playwright **chạy liên tục từng khung hình (`30 FPS`)** — thanh biểu đồ và trục X co dãn mượt liên tục không đứng hình snapshot, số liệu nội suy tăng/giảm từng hàng đơn vị theo mỗi frame (`tabular-nums`). Bố cục 3 phần chia màu phẳng (không gradient) do Muse tùy chỉnh độc lập:
+- **Header màu riêng (`header_bg`, `header_text`, `header_muted`)**: đặt **Subtitle** ở trên cùng + đơn vị + mốc thời gian chạy trực tiếp.
+- **Nội dung nền trắng mặc định (`background: "#FFFFFF"`)**: thanh bar **vuông vức** (`radius: 0`), **không số thứ tự** (`show_rank: false`), ưu tiên cột **[Icon / Cờ] + Tên** sát nhau (vd cờ Nga + Nga).
+- **Footer màu riêng (`footer_bg`, `footer_text`, `footer_muted`)**: đặt **Title** lớn ở dưới cùng, ghi chú mốc (`notes`) và **Nguồn (`source_label`)** nằm cuối cùng.
+
+Xem [examples/browser_story.json](examples/browser_story.json) (mẫu `%`), [examples/race_countries.json](examples/race_countries.json) (mẫu cờ quốc gia + số nguyên hàng đơn vị) và [examples/race_absolute.json](examples/race_absolute.json) (mẫu số tuyệt đối Top 20 co giãn trục).
 
 **Đầy đủ 100% tham số `DataStory`:**
 
 | Trường | Kiểu | Mặc định | Miền giá trị & Quy tắc validate |
 |---|---|---|---|
 | `mode` | string | bắt buộc | `"data_story"` |
-| `title` | string | bắt buộc | `1..60` ký tự |
-| `scope` | string | bắt buộc | `1..45` ký tự — phạm vi/bối cảnh tập dữ liệu |
-| `source_label` | string | bắt buộc | `1..52` ký tự — tên nguồn dữ liệu hiển thị trên khung hình |
+| `title` | string | bắt buộc | `1..70` ký tự — hiển thị lớn ở **Footer (dưới cùng)** |
+| `subtitle` (hoặc `scope`) | string | bắt buộc 1 trong 2 | `1..65` ký tự — hiển thị ở **Header (trên cùng)** (dùng `subtitle` hoặc `scope` đều được, tự đồng bộ cả hai) |
+| `source_label` | string | bắt buộc | `1..60` ký tự — tên nguồn hiển thị ở dòng cuối cùng của Footer |
 | `source_url` | string | `""` | Link nguồn lưu vào manifest |
 | `data_mode` | enum | `"percent"` | `"percent"` (giá trị `0..100`, `unit` tự là `"%"`, không chấp nhận `unit` khác) \| `"absolute"` (số không âm `0..1e15`, **không** dùng `unit: "%"`) |
-| `unit` | string | `""` (`"%"` nếu `percent`) | Tối đa `24` ký tự (vd `"lượt"`, `"triệu USD"`) |
+| `unit` | string | `""` (`"%"` nếu `percent`) | Tối đa `24` ký tự (vd `"lượt"`, `"đơn vị"`, `"tỷ USD"`) |
 | `periods` | `list[str]` | bắt buộc | `2..200` mốc **tăng dần, không trùng**, định dạng `YYYY`, `YYYY-MM` hoặc `YYYY-MM-DD` |
 | `series` | `list[Series]` | bắt buộc | `2..100` ứng viên, tên `name` duy nhất |
-| `top_n` | int | `20` | `1..24` số hàng hiển thị (tự giới hạn theo số ứng viên; từ 10 hàng trở lên tự thu gọn tiêu đề & cỡ nhãn) |
-| `scale_mode` | enum | `"auto"` | `"auto"` (phóng to/thu nhỏ trục theo từng mốc) \| `"fixed"` (giữ nguyên thang đo toàn video) |
-| `decimals` | int | `1` | `0..4` chữ số thập phân |
-| `compact` | bool | `true` | Rút gọn số lớn (K/M/B) |
-| `show_grid` | bool | `true` | Hiện lưới trục |
-| `show_rank` | bool | `false` | Hiện số thứ hạng |
-| `show_icons` | bool | `true` | Hiện logo ứng viên (nếu có `icon`) |
-| `show_values` | bool | `true` | Hiện số liệu bên cạnh thanh |
+| `top_n` | int | `20` | `1..24` số hàng hiển thị (tự giới hạn theo số ứng viên; từ 10 hàng trở lên tự thu gọn chữ) |
+| `scale_mode` | enum | `"auto"` | `"auto"` (phóng to/thu nhỏ trục liên tục từng frame) \| `"fixed"` (giữ nguyên thang đo toàn video) |
+| `decimals` | int \| `null` | `1` (`percent`) / `0` (`absolute`) | `0..4` chữ số thập phân (ưu tiên `0` hàng đơn vị cho `absolute`) |
+| `compact` | bool | `false` | `false` giữ đủ số hàng đơn vị (vd `145.823`); `true` rút gọn K/M/B |
+| `show_grid` | bool | `true` | Hiện lưới trục dọc |
+| `show_rank` | bool | `false` | Bỏ số thứ tự mặc định (đặt `true` nếu muốn bật lại) |
+| `show_icons` | bool | `true` | Hiện cờ/icon ngay trước tên ứng viên |
+| `show_values` | bool | `true` | Hiện số liệu chạy liên tục bên cạnh thanh |
 | `highlight` | `list[str]` | `[]` | Danh sách `name` cần nhấn nổi bật — **mọi tên phải khớp chính xác trong `series`** |
 | `date_labels` | `dict[str, str]` | `{}` | Đổi nhãn hiển thị cho mốc — **mọi key phải nằm trong `periods`** |
-| `notes` | `dict[str, str]` | `{}` | Nhận xét gắn theo mốc (giữ đến mốc có nhận xét tiếp theo; đặt `""` để xóa) — **mọi key phải nằm trong `periods`** |
+| `notes` | `dict[str, str]` | `{}` | Nhận xét gắn theo mốc ở Footer (giữ đến mốc có nhận xét tiếp theo; đặt `""` để xóa) — **mọi key phải nằm trong `periods`** |
 | `duration` | float | `18.0` | `4..180` giây (gồm cả `hold_end`; phải đủ ít nhất `0.2s` cho mỗi mốc). Bị ghi đè nếu truyền `period_seconds`. |
 | `period_seconds` | `list[float]` \| `null` | `null` | Nếu truyền: độ dài bằng `len(periods)`, mỗi phần tử `0.2..60` giây; tổng `sum(period_seconds) + hold_end` phải trong `4..180` giây. |
-| `transition_fraction` | float | `0.56` | `0.15..1.0` tỷ lệ thời gian chuyển động trong mỗi mốc |
-| `hold_end` | float | `0.75` | `0..15` giây giữ khung hình cuối |
-| `theme` | `Theme` | mặc định bên dưới | Object giao diện phẳng (`extra="forbid"`) |
+| `transition_fraction` | float | `1.0` | `0.15..1.0` (`1.0` chạy liên tục không dừng snapshot giữa các mốc) |
+| `hold_end` | float | `1.0` | `0..15` giây giữ khung hình cuối |
+| `theme` | `Theme` | mặc định bên dưới | Object màu phẳng cho từng section (`extra="forbid"`) |
 | `bgm_track`, `bgm_volume`, `bgm_start_sec`, `bgm_fade_out_sec` | như Chess | `"cinematic"`, `0.11` | Nhạc nền |
 | `custom_caption`, `send_telegram`, `publish_note` | như Chess | — | Metadata & Telegram |
 
 **Cấu trúc `Series` (`extra="forbid"`):**
-- `name`: string `1..20` ký tự, khớp regex `^[\w .+-]+$`, không trùng nhau.
+- `name`: string `1..24` ký tự, khớp regex `^[\w .+-]+$`, không trùng nhau.
 - `color`: màu `#RRGGBB` (bắt buộc).
 - `values`: mảng số dài **đúng bằng `len(periods)`**, giá trị `0..1e15` (và `<= 100` nếu `data_mode == "percent"`).
-- `icon`: `null` hoặc tên tệp PNG bỏ đuôi (khớp `^[\w-]+$`) có sẵn trong `assets/browser-logos/`. Hiện có 5 icon: `chrome`, `firefox`, `internet-explorer_9-11`, `opera`, `safari`.
+- `icon`: `null` hoặc 1 trong 3 định dạng sau (tối đa `32` ký tự):
+  1. **Cờ quốc gia vector sắc nét** (tích hợp sẵn 52 cờ, vẽ SVG đồng nhất macOS & Linux): truyền `"flag:<code>"` (vd `"flag:ru"`, `"flag:vn"`, `"flag:us"`, `"flag:cn"`), mã 2 chữ (`"ru"`, `"vn"`), hoặc **emoji cờ** (`"🇷🇺"`, `"🇻🇳"`, `"🇺🇸"`). Danh sách 52 mã hỗ trợ: `ae`, `ar`, `at`, `au`, `be`, `br`, `ca`, `ch`, `cl`, `cn`, `co`, `cz`, `de`, `dk`, `eg`, `es`, `eu`, `fi`, `fr`, `gb`, `gr`, `hk`, `id`, `ie`, `il`, `in`, `ir`, `it`, `jp`, `kp`, `kr`, `mx`, `my`, `ng`, `nl`, `no`, `nz`, `ph`, `pk`, `pl`, `pt`, `ru`, `sa`, `se`, `sg`, `th`, `tr`, `tw`, `ua`, `us`, `vn`, `za`.
+  2. **Logo cục bộ** trong `assets/browser-logos/` (`chrome`, `firefox`, `internet-explorer_9-11`, `opera`, `safari`) hoặc `assets/icons/<name>.(png|svg)`.
+  3. **Emoji bất kỳ** (vd `"🚀"`, `"⚡"`, `"📱"`).
 
-**Cấu trúc `Theme` (`extra="forbid"`):**
-- `background` (`#F8F8F5`), `text` (`#121E35`), `accent` (`#214BD3`), `muted` (`#586986`), `grid` (`#D7DDEB`) — tất cả dạng `#RRGGBB`.
-- `label_size`: int `22..55` (mặc định `38`).
-- `bar_ratio`: float `0.35..1.0` (mặc định `0.76`).
-- `radius`: int `0..32` (mặc định `12`).
+**Cấu trúc `Theme` (`extra="forbid"` — toàn bộ màu phẳng dạng `#RRGGBB`, Muse tự chỉnh từng section):**
+- **Header:** `header_bg` (`#111827`), `header_text` (`#FFFFFF`), `header_muted` (`#CBD5E1`).
+- **Nội dung (Chart):** `background` (`#FFFFFF` — nền trắng mặc định), `text` (`#0F172A`), `muted` (`#64748B`), `grid` (`#E2E8F0`).
+- **Footer:** `footer_bg` (`#0F172A`), `footer_text` (`#FFFFFF`), `footer_muted` (`#94A3B8`).
+- **Nhấn & Hình học thanh:** `accent` (`#2563EB`), `label_size` (`38`, `22..55`), `bar_ratio` (`0.78`, `0.35..1.0`), `radius` (`0` vuông vức mặc định, `0..32`).
 
 - **Manifest trả về:** toàn bộ cấu hình + `engine: "racing-bars"`, `timeline[]` (`{period, start}`), `bgm_track`, `bgm_volume`, `bgm_start_sec`, `bgm_fade_out_sec`, `music_credit`, `caption`, `duration`, `size_mb`.
 
@@ -609,12 +618,13 @@ Xem [examples/reddit_scrape.json](examples/reddit_scrape.json):
 ### 9.7. 5 Biểu Tượng Trình Duyệt Cho `data_story` (`assets/browser-logos/`)
 `chrome`, `firefox`, `internet-explorer_9-11`, `opera`, `safari`
 
-### 9.8. Toàn Bộ 10 Tệp Mẫu Trong `examples/`
+### 9.8. Toàn Bộ 11 Tệp Mẫu Trong `examples/`
 - [examples/chess_analyze.json](examples/chess_analyze.json) — Chess Nhịp 1 (phân tích Stockfish trả JSON)
 - [examples/chess_replay.json](examples/chess_replay.json) — Chess Nhịp 2 (khai cuộc + chiếu hết 4 nước, không pause)
 - [examples/chess_brilliant.json](examples/chess_brilliant.json) — Chess Nhịp 2 (thí hậu `!! Brilliant` + đồng hồ đếm ngược `pauses`)
 - [examples/quiz.json](examples/quiz.json) — Quiz / Trivia 2–5 lựa chọn
 - [examples/browser_story.json](examples/browser_story.json) — Bar Chart Race chế độ `%` + logo
+- [examples/race_countries.json](examples/race_countries.json) — Bar Chart Race cờ quốc gia vector (`flag:ru`, `flag:us`...) + số nguyên chạy liên tục hàng đơn vị
 - [examples/race_absolute.json](examples/race_absolute.json) — Bar Chart Race chế độ `absolute` Top 20 tự co giãn trục
 - [examples/reddit_login.json](examples/reddit_login.json) — Kiểm tra phiên Reddit
 - [examples/reddit_scrape.json](examples/reddit_scrape.json) — Quét pool bài + bình luận Reddit
