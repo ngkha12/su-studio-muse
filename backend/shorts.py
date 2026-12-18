@@ -30,7 +30,7 @@ class ChessReplay(Short):
     moves: list[Annotated[str, Field(min_length=1, max_length=12)]] = Field(default_factory=list, max_length=300)
     fen: str = Field(default="", max_length=120)
     analysis_enabled: bool = True
-    stockfish_depth: int = Field(default=13, ge=8, le=16)
+    stockfish_depth: int = Field(default=14, ge=8, le=16)
     show_opening: bool = True
     show_badges: bool = True
     move_labels: dict[int, Label] = Field(default_factory=dict)

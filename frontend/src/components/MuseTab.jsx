@@ -137,7 +137,7 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
             </select>
             <label htmlFor="depth" className="text-zinc-400">Stockfish</label>
             <select id="depth" className="bg-zinc-900 rounded-lg px-3 py-2"
-              value={base.analysis_enabled === false ? 'off' : base.stockfish_depth ?? 13}
+              value={base.analysis_enabled === false ? 'off' : base.stockfish_depth ?? 14}
               onChange={e => {
                 base.analysis_enabled = e.target.value !== 'off';
                 if (base.analysis_enabled) base.stockfish_depth = Number(e.target.value);

@@ -35,7 +35,7 @@ Dùng [chess_replay.json](examples/chess_replay.json) với `mode` là `chess_re
 
 Trên macOS chạy `brew install stockfish`, trên Ubuntu dùng `sudo apt install stockfish`. Có thể đặt biến môi trường `STOCKFISH_BIN` trỏ đến tệp thực thi. GitHub Actions tự cài khi chạy Chess Replay. Stockfish chạy trên máy dựng video, không gửi PGN đến dịch vụ khác.
 
-- `analysis_enabled` mặc định bật. Đặt `false` để bỏ phân tích Stockfish, vẫn tra khai cuộc và dùng nhãn thủ công. `stockfish_depth` mặc định 13, cho phép 8–16. Mỗi thế giới hạn 500.000 nút tìm kiếm, độ sâu thực tế ghi vào manifest.
+- `analysis_enabled` mặc định bật. Đặt `false` để bỏ phân tích Stockfish, vẫn tra khai cuộc và dùng nhãn thủ công. `stockfish_depth` mặc định 14, cho phép 8–16. Mỗi thế giới hạn 500.000 nút tìm kiếm, độ sâu thực tế ghi vào manifest.
 - `show_opening` và `show_badges` bật mặc định. Khi quân cờ đến ô đích, video hiện biểu tượng, tên nhãn và cập nhật khai cuộc. Bộ tra cứu ngoại tuyến dùng [dữ liệu CC0 của Lichess](https://github.com/lichess-org/chess-openings), khớp theo thế cờ để nhận ra các thứ tự nước đi khác nhau. Tên và mã ECO gần nhất được giữ lại khi rời sách. Nếu chưa từng khớp thì không hiển thị tên.
 - `move_labels` cho phép biên tập lại theo lượt, ví dụ `{"3":"great","7":"best"}`. Giá trị hợp lệ gồm `book`, `brilliant`, `great`, `best`, `excellent`, `good`, `inaccuracy`, `mistake`, `blunder`, `miss`, `forced`. Nhãn tự động ban đầu vẫn có trong `auto_label` khi Muse ghi đè.
 - Manifest lưu `engine`, `opening` và từng lượt trong `timeline` với `label`, `book_move`, `opening`, `best_move` dạng UCI, `best_score` và `played_score` theo góc nhìn bên vừa đi. `cp` tính bằng 1/100 tốt, `mate` dương là bên vừa đi có đường chiếu hết và âm là đối thủ có đường chiếu hết.

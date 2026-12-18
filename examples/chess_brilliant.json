@@ -6,7 +6,7 @@
   "intro_seconds": 2.5,
   "move_seconds": 2.2,
   "hold_end": 1,
-  "stockfish_depth": 13,
+  "stockfish_depth": 14,
   "notes": {
     "1": "Hậu chiếu, buộc xe đen rời a8.",
     "2": "Xe đen ăn hậu. Đến lượt Trắng.",

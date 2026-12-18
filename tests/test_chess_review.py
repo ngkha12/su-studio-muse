@@ -5,7 +5,7 @@ from pathlib import Path
 from playwright.async_api import async_playwright
 from pydantic import ValidationError
 
-from backend.chess_review import Line, annotate, classify, opening_book
+from backend.chess_review import UCI, Line, annotate, classify, opening_book
 from backend.config import BASE_DIR
 from backend.shorts import ChessReplay, load_game, timeline_for
 
@@ -51,6 +51,19 @@ class EngineTest(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(await page.evaluate("f=>drawFrame(f).length > 10000", m["land"]))
             await browser.close()
             return result, timeline
+
+    async def test_uci_ignores_bound_lines(self):
+        class FakeUCI(UCI):
+            async def command(self, commands, until):
+                return [
+                    "info depth 14 seldepth 4 multipv 1 score mate 2 nodes 1000 pv e5e8 a8e8 e1e8",
+                    "info depth 14 seldepth 16 multipv 2 score cp 14 nodes 1000 pv e5e4 b3b8",
+                    "info depth 15 seldepth 18 multipv 2 score cp 410 lowerbound nodes 500000 pv e5e4",
+                ]
+
+        best, second = await FakeUCI(None).search("r5k1/5ppp/8/4Q3/8/1q6/5PPP/4R1K1 w - - 0 1", [], 14)
+        self.assertEqual((best.uci, best.mate), ("e5e8", 2))
+        self.assertEqual((second.uci, second.cp, second.depth), ("e5e4", 14, 14))
 
     async def test_book_without_engine(self):
         self.assertGreater(len(opening_book()), 7000)

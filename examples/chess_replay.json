@@ -4,7 +4,7 @@
   "white": "Bên trắng",
   "black": "Bên đen",
   "analysis_enabled": true,
-  "stockfish_depth": 13,
+  "stockfish_depth": 14,
   "show_opening": true,
   "show_badges": true,
   "move_labels": {},

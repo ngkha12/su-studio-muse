@@ -76,20 +76,24 @@ class UCI:
         moves = " moves " + " ".join(played) if played else ""
         cmd = f"position fen {initial}{moves}\ngo depth {depth} nodes 500000"
         lines = await asyncio.wait_for(self.command(cmd, "bestmove "), 25)
-        results = {}
+        exact, fallback = {}, {}
         for line in lines:
             if not line.startswith("info depth ") or " pv " not in line or " score " not in line:
                 continue
             parts = line.split()
             i = parts.index("score")
-            n = int(parts[i+2])
-            mate = parts[i+1] == "mate"
-            results[int(parts[parts.index("multipv")+1])] = Line(
-                parts[parts.index("pv")+1], 0 if mate else n, int(parts[2]), n if mate else None
-            )
-        if 1 not in results:
+            n = int(parts[i + 2])
+            mate = parts[i + 1] == "mate"
+            mpv = int(parts[parts.index("multipv") + 1]) if "multipv" in parts else 1
+            entry = Line(parts[parts.index("pv") + 1], 0 if mate else n, int(parts[2]), n if mate else None)
+            if "lowerbound" in parts or "upperbound" in parts:
+                fallback[mpv] = entry
+            else:
+                exact[mpv] = entry
+        best = exact.get(1) or fallback.get(1)
+        if not best:
             raise RuntimeError("Stockfish không trả về nước đi hợp lệ.")
-        return results[1], results.get(2)
+        return best, exact.get(2) or fallback.get(2)
 
 
 @asynccontextmanager
