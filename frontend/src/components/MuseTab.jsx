@@ -97,14 +97,14 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
       </div>
       <div className="grid lg:grid-cols-[1fr_350px] gap-6 items-start">
         <section className="min-w-0">
-          <div className="flex flex-wrap gap-1.5 mb-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4 gap-1.5 mb-4">
             {formats.map(([id, title], i) => {
               const Icon = {chess_replay: Crown, quiz: Brain, reddit_login: LogIn}[id] ?? (id.startsWith('reddit') ? MessagesSquare : ChartBar);
               const color = {chess_replay: 'text-lime-300', quiz: 'text-amber-300'}[id] ?? (id.startsWith('reddit') ? 'text-orange-400' : 'text-blue-400');
               return <button type="button" key={id} disabled={busy} aria-pressed={selected === i}
                 onClick={() => { setSelected(i); resetResult(); }}
-                className="flex items-center gap-2 py-2 px-3 text-xs font-semibold text-zinc-400 hover:text-white aria-pressed:bg-white/10 aria-pressed:text-white rounded-lg">
-                <Icon size={16} className={color}/>{title}
+                className="flex items-center gap-2 py-2 px-2.5 text-xs font-semibold text-zinc-400 hover:text-white aria-pressed:bg-white/10 aria-pressed:text-white rounded-lg">
+                <Icon size={16} className={color + ' shrink-0'}/>{title}
               </button>;
             })}
           </div>
@@ -130,7 +130,7 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
               : [['think_seconds', 'Suy nghĩ', 5, 1], ['reveal_seconds', 'Lời giải', 3, 0.4]]
             ).map(([name, caption, initial, min]) => <label key={name} className="flex gap-2 items-center text-zinc-400">
               {caption}
-              <input className="w-24 accent-lime-400" type="range" min={min} max={name === 'hold_end' ? 15 : 30} step="0.1"
+              <input className="w-24 accent-lime-400" type="range" min={min} max={name === 'hold_end' ? 15 : 30} step={chess ? "0.05" : "0.1"}
                 value={base[name] ?? initial} onChange={e => editField(name, Number(e.target.value))}/>
               <span className="w-12 tabular-nums text-white">{base[name] ?? initial}s</span>
             </label>)}

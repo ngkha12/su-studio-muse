@@ -85,7 +85,7 @@ export default function App() {
                 </span>
               </div>
               <p className="text-[11px] text-zinc-500 hidden sm:block">
-                Threads · Reddit · Bar chart race
+                Dựng video dọc · 5 định dạng
               </p>
             </div>
           </div>
