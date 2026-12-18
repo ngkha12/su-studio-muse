@@ -5,7 +5,7 @@ import { api } from '../api';
 const formats = [
   ['browser_story', 'Bar chart race', 'race', 'Đặt các mốc trong periods. Thứ tự số liệu trong values phải trùng với thứ tự các mốc.'],
   ['race_absolute', 'Top 20', 'race_absolute', 'Mẫu số tuyệt đối giả lập. Đặt top_n để đổi số hàng và scale_mode để chọn trục tự co giãn hoặc cố định.'],
-  ['chess_replay', 'Chess Replay', 'chess_replay', 'Dán PGN vào pgn hoặc thay bằng mảng moves. Đánh số từng lượt Trắng và Đen từ 1 trong notes và timings.'],
+  ['chess_replay', 'Chess Replay', 'chess_replay', 'Thay PGN hoặc mảng moves. Stockfish đánh giá từng lượt. Dùng move_labels để chỉnh nhãn, ví dụ {"3":"great"}.'],
   ['quiz', 'Quiz / Trivia', 'quiz', 'Mỗi câu có 2–5 lựa chọn. Điền chữ A–E vào answer và lời giải vào explanation. Có thể đặt thời gian riêng cho từng câu.'],
   ['reddit_live', 'Reddit từ link', 'reddit_live', 'Dùng permalink từ bản quét. Muse viết bản dịch trong translation và lời đọc trong tts_text.'],
   ['reddit', 'Ảnh chụp Reddit', 'reddit', 'Đặt vùng crop trên ảnh gốc và text_box trên phần đã cắt. Các tọa độ tính bằng pixel.'],
@@ -25,7 +25,10 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
   const [selected, setSelected] = useState(0);
   const [job, setJob] = useState(null);
   const [error, setError] = useState('');
-  const [key, label, poster, hint] = formats[selected];
+  const [chessExample, setChessExample] = useState('chess_replay');
+  const [format, label, preview, hint] = formats[selected];
+  const key = format === 'chess_replay' ? chessExample : format;
+  const poster = format === 'chess_replay' ? chessExample : preview;
   const busy = job?.status === 'running';
   const draft = drafts[key] ?? examples[key] ?? '';
 
@@ -108,6 +111,14 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
               </button>;
             })}
           </div>
+          {format === 'chess_replay' && <fieldset disabled={busy} className="mb-4 flex flex-wrap items-center gap-3 text-sm">
+            <label htmlFor="chess-example" className="text-zinc-400">Ván mẫu</label>
+            <select id="chess-example" value={chessExample} className="bg-zinc-900 rounded-lg px-3 py-2"
+              onChange={e => { setChessExample(e.target.value); resetResult(); }}>
+              <option value="chess_replay">Khai cuộc · Chiếu hết sau 4 nước</option>
+              <option value="chess_brilliant">Brilliant · Thí hậu</option>
+            </select>
+          </fieldset>}
           <div className="overflow-hidden rounded-2xl bg-[#101014] border border-white/10">
             <div className="px-4 py-3 bg-white/[.035] flex justify-between text-xs text-zinc-400">
               <span className="font-mono flex gap-2 items-center"><FileJson size={16}/>{key}.json</span>
@@ -124,6 +135,22 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
               <option value="white">Bên trắng</option>
               <option value="black">Bên đen</option>
             </select>
+            <label htmlFor="depth" className="text-zinc-400">Stockfish</label>
+            <select id="depth" className="bg-zinc-900 rounded-lg px-3 py-2"
+              value={base.analysis_enabled === false ? 'off' : base.stockfish_depth ?? 13}
+              onChange={e => {
+                base.analysis_enabled = e.target.value !== 'off';
+                if (base.analysis_enabled) base.stockfish_depth = Number(e.target.value);
+                update(JSON.stringify(config, null, 2));
+              }}>
+              <option value="off">Tắt</option>
+              {Array.from({ length: 9 }, (_, i) => i + 8).map(d => <option key={d} value={d}>Độ sâu {d}</option>)}
+            </select>
+            {[['show_badges', 'Biểu tượng'], ['show_opening', 'Tên khai cuộc']].map(([name, caption]) =>
+              <label key={name} className="inline-flex items-center gap-2">
+                <input type="checkbox" className="accent-lime-400" checked={base[name] !== false}
+                  onChange={e => editField(name, e.target.checked)}/>{caption}
+              </label>)}
           </fieldset>}
           {(chess || quiz) && <fieldset disabled={busy} className="mt-4 flex flex-wrap gap-4 items-center text-sm">
             {(chess ? [['move_seconds', 'Mỗi lượt', 1.2, 0.4], ['hold_end', 'Giữ cuối', 2, 0]]

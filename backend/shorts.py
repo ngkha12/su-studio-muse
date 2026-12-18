@@ -10,6 +10,7 @@ from typing import Annotated, Literal
 from playwright.async_api import async_playwright
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .chess_review import Label, annotate
 from .config import BASE_DIR, JOBS_DIR
 from .data_story import FPS, Hex, story_encoder
 
@@ -28,6 +29,11 @@ class ChessReplay(Short):
     pgn: str = Field(default="", max_length=30000)
     moves: list[Annotated[str, Field(min_length=1, max_length=12)]] = Field(default_factory=list, max_length=300)
     fen: str = Field(default="", max_length=120)
+    analysis_enabled: bool = True
+    stockfish_depth: int = Field(default=13, ge=8, le=16)
+    show_opening: bool = True
+    show_badges: bool = True
+    move_labels: dict[int, Label] = Field(default_factory=dict)
     orientation: Literal["white", "black"] = "white"
     white: str = Field(default="", max_length=35)
     black: str = Field(default="", max_length=35)
@@ -85,8 +91,8 @@ def timeline_for(story, moves=None):
     else:
         if not moves or len(moves) > 300:
             raise ValueError("Cần 1–300 lượt đi hợp lệ.")
-        if any(i < 1 or i > len(moves) for i in story.notes.keys() | story.timings.keys()):
-            raise ValueError("notes và timings đánh số từ 1 đến hết danh sách lượt đi.")
+        if any(i < 1 or i > len(moves) for i in story.notes.keys() | story.timings.keys() | story.move_labels.keys()):
+            raise ValueError("notes, timings và move_labels đánh số từ 1 đến hết danh sách lượt đi.")
         offset = round(story.intro_seconds * FPS)
         for i, move in enumerate(moves, 1):
             length = round(story.timings.get(i, story.move_seconds) * FPS)
@@ -144,6 +150,8 @@ async def render_short(mode, payload, cfg, job_id, progress_cb):
         await page.goto(Path(__file__).with_name("shorts.html").as_uri())
         moves = await load_game(page, story) if isinstance(story, ChessReplay) else None
         timeline = timeline_for(story, moves)
+        review = await annotate(story, timeline, progress_cb) if moves else {}
+        start_pct = 25 if moves and story.analysis_enabled else 5
         frames = timeline[-1]["end"]
         await page.evaluate("args => setup(...args)", [story.model_dump(), timeline, FPS])
         effects = None
@@ -159,7 +167,7 @@ async def render_short(mode, payload, cfg, job_id, progress_cb):
                 proc.stdin.write(base64.b64decode(jpeg))
                 await proc.stdin.drain()
                 if f % FPS == 0:
-                    progress_cb(5 + int(f / frames * 90), f"{story.title} · {f // FPS}s")
+                    progress_cb(start_pct + int(f / frames * (95 - start_pct)), f"{story.title} · {f // FPS}s")
         finally:
             proc.stdin.close()
             await proc.wait()
@@ -168,7 +176,7 @@ async def render_short(mode, payload, cfg, job_id, progress_cb):
         raise RuntimeError("Không mã hóa được video.")
     (work / "story.mp4").replace(video)
     return video, {
-        **story.model_dump(), "mode": mode, "source": mode, "action": "auto_produce", "job_id": job_id,
+        **story.model_dump(), **review, "mode": mode, "source": mode, "action": "auto_produce", "job_id": job_id,
         "fps": FPS, "timeline": timeline, "bgm_track": track.stem if track else None,
         "bgm_volume": cfg.bgm_volume, "music_credit": credit,
         "caption": (payload.get("custom_caption") or story.title) + ("\n" + credit if credit else ""),

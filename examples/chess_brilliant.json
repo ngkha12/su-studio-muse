@@ -1,0 +1,18 @@
+{
+  "mode": "chess_replay",
+  "title": "Bạn có dám thí hậu?",
+  "fen": "r5k1/5ppp/8/4Q3/8/1q6/5PPP/4R1K1 w - - 0 1",
+  "moves": ["Qe8+", "Rxe8", "Rxe8#"],
+  "intro_seconds": 2.5,
+  "move_seconds": 2.2,
+  "hold_end": 1,
+  "stockfish_depth": 13,
+  "notes": {
+    "1": "Hậu chiếu, buộc xe đen rời a8.",
+    "2": "Xe đen ăn hậu. Đến lượt Trắng.",
+    "3": "Ba tốt chặn đường thoát của vua đen."
+  },
+  "bgm_track": "five_armies",
+  "bgm_volume": 0.23,
+  "send_telegram": false
+}

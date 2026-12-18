@@ -515,7 +515,7 @@ async def api_render_project(job_id: str, project: Optional[StoryboardProject] =
 
 @app.get("/api/muse/examples")
 def api_muse_examples():
-    names = ("browser_story", "race_absolute", "chess_replay", "quiz", "reddit_live", "reddit", "reddit_scrape", "reddit_login")
+    names = ("browser_story", "race_absolute", "chess_replay", "chess_brilliant", "quiz", "reddit_live", "reddit", "reddit_scrape", "reddit_login")
     return {name: (BASE_DIR / "examples" / f"{name}.json").read_text(encoding="utf-8") for name in names}
 
 

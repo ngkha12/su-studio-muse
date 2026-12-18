@@ -1,5 +1,21 @@
 // chess.js supplies the legal positions. Keep both sides of a move for captures,
 // en passant and promotion. Castling interpolates two pieces in the same beat.
+// Estimate the immediate material conceded if the opponent accepts a sacrifice.
+// Recaptures must be legal (pins and king safety matter). Either side can stop.
+const values = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+function exchange(board, square, depth = 0) {
+  if (depth === 6) return 0;
+  let gain = 0;
+  for (const take of board.moves({ verbose: true })) {
+    if (take.to !== square || !take.captured) continue;
+    board.move(take);
+    const promotion = take.promotion ? values[take.promotion] - 1 : 0;
+    gain = Math.max(gain, values[take.captured] + promotion - exchange(board, square, depth + 1));
+    board.undo();
+  }
+  return gain;
+}
+
 const positions = [];
 let names;
 function loadChess(input, Chess) {
@@ -30,6 +46,13 @@ function loadChess(input, Chess) {
     board.move(m.san);
     positions.push(board.board().flat().filter(Boolean));
     return {
+      before: m.before,
+      uci: m.lan,
+      sacrifice:
+        values[m.piece] >= 3 && board.isAttacked(m.to, board.turn())
+          ? Math.max(0, exchange(board, m.to) - (values[m.captured] || 0))
+          : 0,
+      stalemate: board.isStalemate(),
       san: m.san,
       from: m.from,
       to: m.to,
@@ -109,6 +132,45 @@ function squareXY(square) {
   const black = story.orientation === 'black';
   return [left + (black ? 7 - x : x) * cell, topBoard + (black ? 7 - y : y) * cell];
 }
+// Original symbols rendered as vectors so Linux and macOS use the same icons.
+const grades = {
+  book: ['Book move', '#99683D', '#FFCF93', 'book'],
+  brilliant: ['Brilliant', '#008D88', '#53F1DC', '!!'],
+  great: ['Great move', '#2577D6', '#86C9FF', '!'],
+  best: ['Best move', '#4B862F', '#B4EF81', 'star'],
+  excellent: ['Excellent', '#448449', '#96E5AB', 'check'],
+  good: ['Good', '#4B786B', '#ACE3C9', '+'],
+  inaccuracy: ['Inaccuracy', '#BC8210', '#FFD775', '?!'],
+  mistake: ['Mistake', '#D95B19', '#FFAD6F', '?'],
+  blunder: ['Blunder', '#D92D47', '#FF8591', '??'],
+  miss: ['Miss', '#C0446C', '#FFA5BF', '×'],
+  forced: ['Forced', '#51637B', '#CBD9ED', 'arrow'],
+};
+
+function badge(label, x, y, scale) {
+  const [, fill, , symbol] = grades[label];
+  g.save();
+  g.translate(x, y);
+  g.scale(scale, scale);
+  disk(0, 0, 34, '#102321');
+  disk(0, 0, 31, fill);
+  g.fillStyle = white;
+  if (symbol === 'book') {
+    g.fill(
+      new Path2D('M-20 -14 Q-10 -17 -2 -11 V17 Q-10 11 -20 14 Z M20 -14 Q10 -17 2 -11 V17 Q10 11 20 14Z'),
+    );
+  } else if (symbol === 'star') {
+    g.fill(new Path2D('M0 -23 L7 -8 L23 -6 L11 5 L14 21 L0 13 L-14 21 L-11 5 L-23 -6 L-7 -8Z'));
+  } else if (symbol === 'check' || symbol === 'arrow') {
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    g.lineWidth = 7;
+    g.strokeStyle = white;
+    g.stroke(new Path2D(symbol === 'check' ? 'M-16 0L-5 11L16 -12' : 'M-16 0H15M3 -13L16 0L3 13'));
+  } else text(symbol, 0, 1, symbol.length === 1 ? 44 : 35, white, 'center', 'Heavy');
+  g.restore();
+}
+
 function replay(f, idx) {
   const m = cues[idx],
     started = f >= m.start,
@@ -123,7 +185,15 @@ function replay(f, idx) {
   box(72, 120, 27, 27, accent, 5);
   text('CHESS REPLAY', 119, 135, 32, accent);
   text((started ? idx + 1 : 0) + ' / ' + cues.length, 1008, 135, 34, muted, 'right');
-  fit(story.title, 70, 262, 935, 186, 78, white, 'left', 'Heavy');
+  const displayOpening = story.show_opening && cues.some((c) => c.opening);
+  const opening = landed ? m.opening : cues[idx - 1]?.opening;
+  if (displayOpening) {
+    fit(story.title, 70, 220, 935, 115, 76, white, 'left', 'Heavy');
+    if (opening) {
+      text(opening.eco, 73, 321, 35, accent);
+      fit(opening.name, 183, 321, 819, 86, 38, white);
+    }
+  } else fit(story.title, 70, 262, 935, 186, 78, white, 'left', 'Heavy');
   function player(color, y) {
     const active = started && color === m.color;
     disk(94, y, 21, color === 'w' ? white : muted);
@@ -162,8 +232,17 @@ function replay(f, idx) {
   pending.forEach((args) => piece(...args));
   const state = landed && (m.mate ? 'Chiếu hết' : m.draw ? 'Hòa cờ' : m.check ? 'Chiếu' : '');
   const note = started && story.notes[m.ply];
-  if (state) text(state.toUpperCase(), 72, 1563, 33, accent);
-  if (note) fit(note, 72, 1640 + 10 * (1 - u), 916, 125, 45, white);
+  const show = story.show_badges && landed && m.label;
+  if (show) {
+    const [x, y] = squareXY(m.to);
+    const [title, , color] = grades[m.label];
+    const pop = ease((f - m.land + 1) / 7);
+    badge(m.label, x + cell - 7, y + 8, 0.64 + 0.36 * pop);
+    badge(m.label, 99, 1570, 0.84);
+    text(title, 142, 1570 + 8 * (1 - pop), 40, color);
+  }
+  if (state) text(state.toUpperCase(), 1006, 1570, 33, accent, 'right');
+  if (note) fit(note, 72, 1667 + 10 * (1 - u), 916, 121, 43, white);
   box(72, 1746, 936, 9, '#FFFFFF29', 5);
   box(72, 1746, (936 * (f + 1)) / cues.at(-1).end, 9, accent, 5);
 }

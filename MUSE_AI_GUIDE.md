@@ -29,7 +29,18 @@ Dùng [chess_replay.json](examples/chess_replay.json) với `mode` là `chess_re
 - Dán chuỗi `pgn`. Với thế cờ tùy chỉnh, đặt SetUp và FEN trong phần đầu PGN. Tên người chơi lấy từ White và Black hoặc ghi đè bằng `white` và `black`.
 - Dùng `moves` dạng `["e4","e5","Nf3"]` theo ký hiệu SAN. Có thể thêm `fen` để bắt đầu giữa ván. Nước đi sai sẽ làm tác vụ dừng.
 
-Đặt `orientation` bằng `white` hoặc `black`. Các màu `light_square`, `dark_square`, `accent` dùng dạng `#RRGGBB`. Chỉnh giây mở đầu, mỗi lượt và giữ cuối bằng `intro_seconds`, `move_seconds`, `hold_end`. Mỗi bên đi một lần tính là **một lượt**, đếm từ 1, tối đa 300 lượt. Ví dụ `"timings": {"3": 2.5}` giữ lượt thứ ba trong 2,5 giây, `"notes": {"3": "Tượng nhắm vào f7."}` thêm nhận xét. Manifest ghi SAN, FEN sau mỗi lượt và các khung hình `start`, `land`, `end` ở 30 fps. Đây là phát lại ván cờ, Muse tự viết phân tích.
+Đặt `orientation` bằng `white` hoặc `black`. Các màu `light_square`, `dark_square`, `accent` dùng dạng `#RRGGBB`. Chỉnh giây mở đầu, mỗi lượt và giữ cuối bằng `intro_seconds`, `move_seconds`, `hold_end`. Mỗi bên đi một lần tính là **một lượt**, đếm từ 1, tối đa 300 lượt. Ví dụ `"timings": {"3": 2.5}` giữ lượt thứ ba trong 2,5 giây, `"notes": {"3": "Tượng nhắm vào f7."}` thêm nhận xét. Manifest ghi SAN, FEN sau mỗi lượt và các khung hình `start`, `land`, `end` ở 30 fps. Muse viết lời bình trong `notes` và có thể dùng đánh giá tự động dưới đây.
+
+#### Stockfish và khai cuộc
+
+Trên macOS chạy `brew install stockfish`, trên Ubuntu dùng `sudo apt install stockfish`. Có thể đặt biến môi trường `STOCKFISH_BIN` trỏ đến tệp thực thi. GitHub Actions tự cài khi chạy Chess Replay. Stockfish chạy trên máy dựng video, không gửi PGN đến dịch vụ khác.
+
+- `analysis_enabled` mặc định bật. Đặt `false` để bỏ phân tích Stockfish, vẫn tra khai cuộc và dùng nhãn thủ công. `stockfish_depth` mặc định 13, cho phép 8–16. Mỗi thế giới hạn 500.000 nút tìm kiếm, độ sâu thực tế ghi vào manifest.
+- `show_opening` và `show_badges` bật mặc định. Khi quân cờ đến ô đích, video hiện biểu tượng, tên nhãn và cập nhật khai cuộc. Bộ tra cứu ngoại tuyến dùng [dữ liệu CC0 của Lichess](https://github.com/lichess-org/chess-openings), khớp theo thế cờ để nhận ra các thứ tự nước đi khác nhau. Tên và mã ECO gần nhất được giữ lại khi rời sách. Nếu chưa từng khớp thì không hiển thị tên.
+- `move_labels` cho phép biên tập lại theo lượt, ví dụ `{"3":"great","7":"best"}`. Giá trị hợp lệ gồm `book`, `brilliant`, `great`, `best`, `excellent`, `good`, `inaccuracy`, `mistake`, `blunder`, `miss`, `forced`. Nhãn tự động ban đầu vẫn có trong `auto_label` khi Muse ghi đè.
+- Manifest lưu `engine`, `opening` và từng lượt trong `timeline` với `label`, `book_move`, `opening`, `best_move` dạng UCI, `best_score` và `played_score` theo góc nhìn bên vừa đi. `cp` tính bằng 1/100 tốt, `mate` dương là bên vừa đi có đường chiếu hết và âm là đối thủ có đường chiếu hết.
+
+Su Studio tự phân loại dựa trên hai phương án Stockfish ưu tiên và điểm sau nước đi. Nhãn có thể khác [Game Review của Chess.com](https://support.chess.com/en/articles/8572705-how-are-moves-classified-what-is-a-blunder-or-brilliant-etc) và thay đổi theo phiên bản engine hoặc độ sâu. Một nước trong sách có thể bị gắn lỗi nếu đánh mất lợi thế đáng kể. Brilliant tìm nước tốt hoặc gần tốt nhất có thí quân, ước tính mất ít nhất hai tốt sau chuỗi bắt lại trên ô đích, vẫn giữ thế cờ và không có phương án thứ hai thắng rõ. Quy tắc này có thể bỏ sót các đòn thí quân gián tiếp. Thử [mẫu thí hậu](examples/chess_brilliant.json) để xem `Qe8+` và [mẫu khai cuộc](examples/chess_replay.json) để xem `1.e4` cùng mã B00.
 
 ### Quiz / Trivia
 
