@@ -79,6 +79,9 @@ jobs:
               eff_action = "send_telegram_manifest"
           elif mode == "login":
               eff_action = "scrape_preview"
+          elif mode in {"chess_analyze", "chess_review"} or (mode == "chess_replay" and action.lower() in {"analyze", "chess_analyze", "review"}):
+              eff_action = "scrape_preview"
+              cfg["mode"] = "chess_analyze"
           elif mode in {"scrape", "scrape_preview", "pool"} or action == "scrape_preview":
               eff_action = "scrape_preview"
               cfg["mode"] = "scrape"
@@ -143,7 +146,7 @@ jobs:
           fi
 
       - name: Cài Stockfish để phân tích ván cờ
-        if: steps.params.outputs.mode == 'chess_replay'
+        if: steps.params.outputs.mode == 'chess_replay' || steps.params.outputs.mode == 'chess_analyze'
         run: sudo apt-get install -y stockfish
 
       - name: Cài thư viện Python Su Studio
@@ -153,7 +156,7 @@ jobs:
           pip install -r requirements.txt
 
       - name: Cài RacingBars và chess.js
-        if: steps.params.outputs.mode == 'data_story' || steps.params.outputs.mode == 'chess_replay'
+        if: steps.params.outputs.mode == 'data_story' || steps.params.outputs.mode == 'chess_replay' || steps.params.outputs.mode == 'chess_analyze'
         run: npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
 
       - name: Cache trình duyệt Playwright Chromium

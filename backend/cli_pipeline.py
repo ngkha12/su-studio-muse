@@ -959,8 +959,11 @@ def _build_telegram_messages(
 
 def _resolve_execution_mode(args: argparse.Namespace, payload_cfg: dict[str, Any]) -> str:
     raw_mode = str(payload_cfg.get("mode") or getattr(args, "mode", "") or "").strip().lower()
+    raw_action = str(payload_cfg.get("action") or "").strip().lower()
     if raw_mode == "trivia":
         return "quiz"
+    if raw_mode in {"chess_analyze", "chess_review"} or (raw_mode == "chess_replay" and raw_action in {"analyze", "chess_analyze", "review"}):
+        return "chess_analyze"
     if raw_mode in {"data_story", "login", "chess_replay", "quiz"}:
         return raw_mode
     if raw_mode in {"scrape", "scrape_preview", "pool"}:
@@ -1040,6 +1043,16 @@ async def _run_produce(args: argparse.Namespace, progress_cb=None) -> int:
         resolved_sps=resolved_sps,
         fallback_args=args,
     )
+
+    if exec_mode == "chess_analyze":
+        from .shorts import analyze_chess
+        manifest = await analyze_chess(payload_cfg, job_id, progress_cb)
+        manifest["release_url"] = args.release_url or ""
+        manifest_path = out_dir / "manifest.json"
+        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"CHESS_ANALYZE_MOVES={manifest['total_plies']}")
+        print(f"PREVIEW_MANIFEST={manifest_path}")
+        return 0
 
     if exec_mode in {"chess_replay", "quiz"}:
         from .shorts import render_short
@@ -1408,7 +1421,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="auto_produce",
         choices=["auto_produce", "scrape_preview", "notify_published", "send_telegram_manifest"],
     )
-    parser.add_argument("--mode", default="", choices=["", "scrape", "storyboard", "data_story", "login", "chess_replay", "quiz", "trivia"])
+    parser.add_argument("--mode", default="", choices=["", "scrape", "storyboard", "data_story", "login", "chess_replay", "chess_analyze", "chess_review", "quiz", "trivia"])
     parser.add_argument("--config-file", default="")
     parser.add_argument("--config-json", default="")
     parser.add_argument("--threads-url", default="")

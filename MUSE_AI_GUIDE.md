@@ -14,7 +14,9 @@ Mỗi tệp mẫu là một payload hoàn chỉnh. Chạy CLI từ thư mục g�
 .venv/bin/python -m backend.cli_pipeline --config-file examples/reddit_live.json --out-dir ci_output/reddit
 .venv/bin/python -m backend.cli_pipeline --config-file examples/browser_story.json --out-dir ci_output/race
 .venv/bin/python -m backend.cli_pipeline --config-file examples/race_absolute.json --out-dir ci_output/top20
+.venv/bin/python -m backend.cli_pipeline --config-file examples/chess_analyze.json --out-dir ci_output/chess_analyze
 .venv/bin/python -m backend.cli_pipeline --config-file examples/chess_replay.json --out-dir ci_output/chess_replay
+.venv/bin/python -m backend.cli_pipeline --config-file examples/chess_brilliant.json --out-dir ci_output/chess_brilliant
 .venv/bin/python -m backend.cli_pipeline --config-file examples/quiz.json --out-dir ci_output/quiz
 ```
 
@@ -22,14 +24,32 @@ Mỗi tệp mẫu là một payload hoàn chỉnh. Chạy CLI từ thư mục g�
 
 Hai chế độ xuất video dọc tối đa 180 giây. Muse viết `title`, chọn `bgm_track` (ví dụ `interloper`, `impact_prelude`, `five_armies`, `cinematic` ngẫu nhiên hoặc `none`), `bgm_volume` và `sfx_volume` từ 0 đến 1. Đặt cả hai âm lượng về 0 để xuất bản không tiếng. Hai chế độ này dùng nhạc và hiệu ứng, lời bình hiển thị bằng chữ. Tùy chọn `custom_caption`, `source_url` và `send_telegram` giống các mẫu khác. Kết quả trên GitHub Release của kho công khai ai cũng có thể tải, kể cả manifest chứa kịch bản.
 
-### Chess Replay
+### Chess Replay (Quy trình 2 nhịp cho biên tập viên)
 
-Dùng [chess_replay.json](examples/chess_replay.json) với `mode` là `chess_replay`. Bộ kết xuất dùng chess.js và phát lại biến chính của ván cờ tiêu chuẩn. Chọn một trong hai cách nhập.
+Giống Threads và Reddit, Chess Replay hỗ trợ **2 nhịp** để Muse AI đọc kết quả phân tích Stockfish trước rồi mới tự quyết định nhịp dựng, lời bình và điểm dừng đồng hồ đếm ngược.
+
+#### Nhịp 1 — `mode: "chess_analyze"` (Phân tích Stockfish & khai cuộc, không xuất MP4)
+
+Dùng [chess_analyze.json](examples/chess_analyze.json) với `mode: "chess_analyze"` (hoặc `mode: "chess_replay"` kèm `"action": "analyze"`). Su Studio chạy `chess.js`, sách khai cuộc và Stockfish rồi chỉ xuất `manifest.json` (trên GitHub Actions tải từ `manifest_<RUN_ID>.json` trên Release, không gửi Telegram).
+
+- `moves[]`: danh sách từng lượt (`ply` đếm từ 1) kèm `san`, `uci`, `fen`, `before`, `label`, `sacrifice`, `opening`, `best_move`, `best_score`, `played_score`.
+- `suggested_pauses[]`: danh sách gợi ý các nước đáng chú ý (`brilliant`, `great`, thí quân, chiếu hết, sai lầm lớn) để biên tập viên tham khảo. **Su Studio tuyệt đối không tự bật đồng hồ đếm ngược** khi xuất video.
+
+#### Nhịp 2 — `mode: "chess_replay"` (Biên tập & xuất MP4 9:16)
+
+Dùng [chess_replay.json](examples/chess_replay.json) hoặc [chess_brilliant.json](examples/chess_brilliant.json) với `mode` là `chess_replay`. Bộ kết xuất dùng chess.js và phát lại biến chính của ván cờ tiêu chuẩn. Chọn một trong hai cách nhập.
 
 - Dán chuỗi `pgn`. Với thế cờ tùy chỉnh, đặt SetUp và FEN trong phần đầu PGN. Tên người chơi lấy từ White và Black hoặc ghi đè bằng `white` và `black`.
 - Dùng `moves` dạng `["e4","e5","Nf3"]` theo ký hiệu SAN. Có thể thêm `fen` để bắt đầu giữa ván. Nước đi sai sẽ làm tác vụ dừng.
 
-Đặt `orientation` bằng `white` hoặc `black`. Các màu `light_square`, `dark_square`, `accent` dùng dạng `#RRGGBB`. Chỉnh giây mở đầu, mỗi lượt và giữ cuối bằng `intro_seconds`, `move_seconds`, `hold_end`. Mỗi bên đi một lần tính là **một lượt**, đếm từ 1, tối đa 300 lượt. Ví dụ `"timings": {"3": 2.5}` giữ lượt thứ ba trong 2,5 giây, `"notes": {"3": "Tượng nhắm vào f7."}` thêm nhận xét. Manifest ghi SAN, FEN sau mỗi lượt và các khung hình `start`, `land`, `end` ở 30 fps. Muse viết lời bình trong `notes` và có thể dùng đánh giá tự động dưới đây.
+Đặt `orientation` bằng `white` hoặc `black`. Các màu `light_square`, `dark_square`, `accent` dùng dạng `#RRGGBB`. Chỉnh giây mở đầu, mỗi lượt và giữ cuối bằng `intro_seconds`, `move_seconds`, `hold_end`. Mỗi bên đi một lần tính là **một lượt (`ply`)**, đếm từ 1, tối đa 300 lượt. Ví dụ `"timings": {"3": 2.5}` giữ lượt thứ ba trong 2,5 giây, `"notes": {"3": "Tượng nhắm vào f7."}` thêm nhận xét.
+
+**Đồng hồ đếm ngược kêu gọi dừng video (`pauses`, 100% do biên tập viên chỉ định)**:
+- Truyền `"pauses"` đánh số theo `ply` (từ 1 đến hết ván cờ) để chèn pha dừng **ngay trước khi nước đi `ply` được thực hiện**. Nếu bỏ trống hoặc không truyền `pauses`, video sẽ không chèn bất kỳ đồng hồ nào kể cả khi có nước `brilliant`.
+- Mỗi mục trong `pauses` nhận object `{ "seconds": 4, "cta": "DỪNG VIDEO · SUY NGHĨ", "prompt": "Dừng video và tìm nước thí hậu thiên tài cho Trắng!", "show_countdown": true, "accent": "#FFB84D" }` (hoặc viết tắt thành một chuỗi `prompt`, mặc định `4` giây).
+- Trong suốt pha dừng, bàn cờ giữ nguyên thế trước nước đi, không lộ ký hiệu nước đi sắp diễn ra, hiện vòng đồng hồ đếm ngược + thanh tiến độ + tiếng tick, rồi ngay khi hết giờ quân cờ mới di chuyển và bật biểu tượng đánh giá (`!! Brilliant`, v.v.).
+
+Manifest ghi SAN, FEN sau mỗi lượt và các khung hình `pause_start`, `start`, `land`, `end` ở 30 fps. Muse viết lời bình trong `notes` và có thể dùng đánh giá tự động dưới đây.
 
 #### Stockfish và khai cuộc
 

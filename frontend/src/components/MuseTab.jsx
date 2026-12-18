@@ -5,7 +5,7 @@ import { api } from '../api';
 const formats = [
   ['browser_story', 'Bar chart race', 'race', 'Đặt các mốc trong periods. Thứ tự số liệu trong values phải trùng với thứ tự các mốc.'],
   ['race_absolute', 'Top 20', 'race_absolute', 'Mẫu số tuyệt đối giả lập. Đặt top_n để đổi số hàng và scale_mode để chọn trục tự co giãn hoặc cố định.'],
-  ['chess_replay', 'Chess Replay', 'chess_replay', 'Thay PGN hoặc mảng moves. Stockfish đánh giá từng lượt. Dùng move_labels để chỉnh nhãn, ví dụ {"3":"great"}.'],
+  ['chess_replay', 'Chess Replay', 'chess_replay', 'Nhịp 1 dùng chess_analyze để lấy đánh giá Stockfish. Nhịp 2 biên tập viên chọn pauses, notes và move_labels rồi xuất video.'],
   ['quiz', 'Quiz / Trivia', 'quiz', 'Mỗi câu có 2–5 lựa chọn. Điền chữ A–E vào answer và lời giải vào explanation. Có thể đặt thời gian riêng cho từng câu.'],
   ['reddit_live', 'Reddit từ link', 'reddit_live', 'Dùng permalink từ bản quét. Muse viết bản dịch trong translation và lời đọc trong tts_text.'],
   ['reddit', 'Ảnh chụp Reddit', 'reddit', 'Đặt vùng crop trên ảnh gốc và text_box trên phần đã cắt. Các tọa độ tính bằng pixel.'],
@@ -28,7 +28,7 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
   const [chessExample, setChessExample] = useState('chess_replay');
   const [format, label, preview, hint] = formats[selected];
   const key = format === 'chess_replay' ? chessExample : format;
-  const poster = format === 'chess_replay' ? chessExample : preview;
+  const poster = format === 'chess_replay' ? (chessExample === 'chess_analyze' ? null : chessExample) : preview;
   const busy = job?.status === 'running';
   const draft = drafts[key] ?? examples[key] ?? '';
 
@@ -37,9 +37,10 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
   const base = config?.client_payload?.payload ?? config?.payload ?? config;
   const track = base?.bgm_track;
   const login = base?.mode === 'login';
+  const chessAnalyze = base?.mode === 'chess_analyze' || base?.mode === 'chess_review';
   const chess = base?.mode === 'chess_replay';
   const quiz = ['quiz', 'trivia'].includes(base?.mode);
-  const action = login ? 'Kiểm tra phiên' : base?.mode === 'scrape' ? 'Quét bài viết' : 'Xuất video';
+  const action = login ? 'Kiểm tra phiên' : chessAnalyze ? 'Phân tích ván cờ' : base?.mode === 'scrape' ? 'Quét bài viết' : 'Xuất video';
 
   useEffect(() => {
     api.museExamples().then(setExamples).catch(e => setError(e.message));
@@ -115,8 +116,9 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
             <label htmlFor="chess-example" className="text-zinc-400">Ván mẫu</label>
             <select id="chess-example" value={chessExample} className="bg-zinc-900 rounded-lg px-3 py-2"
               onChange={e => { setChessExample(e.target.value); resetResult(); }}>
-              <option value="chess_replay">Khai cuộc · Chiếu hết sau 4 nước</option>
-              <option value="chess_brilliant">Brilliant · Thí hậu</option>
+              <option value="chess_analyze">Nhịp 1 · Phân tích Stockfish (JSON)</option>
+              <option value="chess_replay">Nhịp 2 · Khai cuộc & Chiếu hết sau 4 nước</option>
+              <option value="chess_brilliant">Nhịp 2 · Thí hậu Brilliant + Đếm ngược dừng video</option>
             </select>
           </fieldset>}
           <div className="overflow-hidden rounded-2xl bg-[#101014] border border-white/10">
@@ -190,7 +192,11 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
             poster ? <img className="w-full rounded-2xl" src={'/muse/'+poster+'.jpg'} alt={'Khung hình mẫu '+label}/> :
               <div className="rounded-2xl p-6 border border-white/10 text-sm text-zinc-300 leading-7">
                 <FileJson className="mb-4 text-orange-400" size={32}/>
-                {login ? 'Reddit xác nhận phiên trong trình duyệt. Tệp kết quả chỉ báo trạng thái đăng nhập.' : 'Tệp kết quả chứa bài gốc, bình luận, liên kết và danh sách giọng đọc, âm thanh.'}
+                {login
+                  ? 'Reddit xác nhận phiên trong trình duyệt. Tệp kết quả chỉ báo trạng thái đăng nhập.'
+                  : chessAnalyze
+                    ? 'Chạy Stockfish và sách khai cuộc, trả về JSON từng nước đi và gợi ý dừng để biên tập viên tự chọn pauses trước khi xuất MP4.'
+                    : 'Tệp kết quả chứa bài gốc, bình luận, liên kết và danh sách giọng đọc, âm thanh.'}
               </div>}
           {busy && <progress aria-label="Tiến độ" className="w-full accent-lime-400 h-1.5" value={job.progress} max="100"/>}
           {job?.manifest_url && <div className="flex gap-5 mt-4 text-sm">

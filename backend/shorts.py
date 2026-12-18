@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from playwright.async_api import async_playwright
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .chess_review import Label, annotate
 from .config import BASE_DIR, JOBS_DIR
@@ -25,6 +25,15 @@ class Short(BaseModel):
     sfx_volume: float = Field(default=0.45, ge=0, le=1)
 
 
+class ChessPause(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid", allow_inf_nan=False)
+    seconds: float = Field(default=4.0, ge=1.0, le=15.0)
+    prompt: str = Field(default="Dừng video và tìm nước đi tốt nhất!", min_length=1, max_length=120)
+    cta: str = Field(default="DỪNG VIDEO · SUY NGHĨ", min_length=1, max_length=42)
+    show_countdown: bool = True
+    accent: Hex | None = None
+
+
 class ChessReplay(Short):
     pgn: str = Field(default="", max_length=30000)
     moves: list[Annotated[str, Field(min_length=1, max_length=12)]] = Field(default_factory=list, max_length=300)
@@ -34,6 +43,7 @@ class ChessReplay(Short):
     show_opening: bool = True
     show_badges: bool = True
     move_labels: dict[int, Label] = Field(default_factory=dict)
+    pauses: dict[int, ChessPause] = Field(default_factory=dict)
     orientation: Literal["white", "black"] = "white"
     white: str = Field(default="", max_length=35)
     black: str = Field(default="", max_length=35)
@@ -45,6 +55,13 @@ class ChessReplay(Short):
     light_square: Hex = "#F1E7D2"
     dark_square: Hex = "#699488"
     accent: Hex = "#D3F866"
+
+    @field_validator("pauses", mode="before")
+    @classmethod
+    def normalize_pauses(cls, value):
+        if not isinstance(value, dict):
+            return value
+        return {k: ({"prompt": v} if isinstance(v, str) else v) for k, v in value.items()}
 
     @model_validator(mode="after")
     def check_input(self):
@@ -91,15 +108,29 @@ def timeline_for(story, moves=None):
     else:
         if not moves or len(moves) > 300:
             raise ValueError("Cần 1–300 lượt đi hợp lệ.")
-        if any(i < 1 or i > len(moves) for i in story.notes.keys() | story.timings.keys() | story.move_labels.keys()):
-            raise ValueError("notes, timings và move_labels đánh số từ 1 đến hết danh sách lượt đi.")
+        indexed_keys = story.notes.keys() | story.timings.keys() | story.move_labels.keys() | story.pauses.keys()
+        if any(i < 1 or i > len(moves) for i in indexed_keys):
+            raise ValueError("notes, timings, move_labels và pauses đánh số từ 1 đến hết danh sách lượt đi.")
         offset = round(story.intro_seconds * FPS)
         for i, move in enumerate(moves, 1):
+            pause = story.pauses.get(i)
+            pause_fields = {"pause_start": None}
+            if pause:
+                pause_start = offset
+                offset += round(pause.seconds * FPS)
+                pause_fields = {
+                    "pause_start": pause_start,
+                    "pause_seconds": pause.seconds,
+                    "pause_prompt": pause.prompt,
+                    "pause_cta": pause.cta,
+                    "pause_show_countdown": pause.show_countdown,
+                    "pause_accent": pause.accent,
+                }
             length = round(story.timings.get(i, story.move_seconds) * FPS)
             end = offset + length
             if i == len(moves):
                 end += round(story.hold_end * FPS)
-            timeline.append(dict(**move, ply=i, start=offset, land=offset + min(12, length // 2), end=end))
+            timeline.append(dict(**move, **pause_fields, ply=i, start=offset, land=offset + min(12, length // 2), end=end))
             offset = end
     if offset > 180 * FPS:
         raise ValueError("Video dài quá 180 giây. Hãy giảm thời gian hoặc chia tập.")
@@ -116,10 +147,19 @@ def write_effects(path, timeline, volume):
         for i in range(min(int(length * rate), len(samples) - start)):
             t = i / rate
             envelope = min(1, t * 500) * math.exp(-6 * t / length)
-            samples[start + i] += int(22000 * volume * gain * envelope * math.sin(math.tau * hz * t))
+            val = samples[start + i] + int(22000 * volume * gain * envelope * math.sin(math.tau * hz * t))
+            samples[start + i] = max(-32767, min(32767, val))
 
     for entry in timeline:
         if "land" in entry:
+            if entry.get("pause_start") is not None:
+                total_ticks = min(5, max(1, int(math.ceil(entry.get("pause_seconds") or 0))))
+                for tick in range(1, total_ticks + 1):
+                    frame = entry["start"] - tick * FPS
+                    if frame >= entry["pause_start"]:
+                        tone(frame, 1020 if tick <= 2 else 860, .085, .52 if tick <= 2 else .42)
+                tone(entry["start"], 659, .24, .55)
+                tone(entry["start"] + 3, 880, .28, .50)
             tone(entry["land"], 370 if entry["capture"] else 515, .115, .85)
             tone(entry["land"], 1103, .06, .38)
         else:
@@ -140,6 +180,87 @@ async def load_game(page, story):
         raise ValueError("Cài chess.js bằng npm ci --prefix frontend.")
     await page.add_script_tag(content="const exports = {};\n" + engine.read_text(encoding="utf-8"))
     return await page.evaluate("story => loadChess(story, exports.Chess)", story.model_dump())
+
+
+def suggest_pauses(timeline):
+    """Gợi ý các nước đi đáng chú ý để biên tập viên tham khảo; Su Studio không tự bật đồng hồ."""
+    reasons = {
+        "brilliant": "Nước thí quân thiên tài (brilliant)",
+        "great": "Nước đi duy nhất / bước ngoặt (great)",
+        "blunder": "Sai lầm nghiêm trọng mở cơ hội cho đối thủ (blunder)",
+    }
+    suggestions = []
+    for m in timeline:
+        label = m.get("label")
+        if label in reasons:
+            reason = reasons[label]
+        elif m.get("mate") and m.get("ply", 0) > 1:
+            reason = "Nước chiếu hết kết thúc ván cờ"
+        elif m.get("sacrifice", 0) >= 2 and label in {"best", "excellent"}:
+            reason = "Nước thí quân chính xác"
+        else:
+            continue
+        suggestions.append({
+            "ply": m["ply"],
+            "number": m["number"],
+            "color": m["color"],
+            "san": m["san"],
+            "label": label,
+            "sacrifice": m.get("sacrifice", 0),
+            "reason": reason,
+        })
+    return suggestions
+
+
+async def analyze_chess(payload, job_id, progress_cb):
+    """Nhịp 1 cho biên tập viên: chạy chess.js + sách khai cuộc + Stockfish, trả JSON không xuất MP4."""
+    normalized = dict(payload)
+    if not str(normalized.get("title") or "").strip():
+        normalized["title"] = "Phân tích ván cờ"
+    story = ChessReplay.model_validate(normalized)
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch()
+        page = await browser.new_page()
+        try:
+            await page.goto(Path(__file__).with_name("shorts.html").as_uri())
+            moves = await load_game(page, story)
+            names = await page.evaluate("() => names")
+        finally:
+            await browser.close()
+    timeline = timeline_for(story, moves)
+    review = await annotate(story, timeline, progress_cb)
+    progress_cb(100, f"Hoàn tất phân tích {len(timeline)} lượt")
+    move_keys = (
+        "ply", "number", "color", "san", "uci", "from", "to", "before", "fen",
+        "label", "auto_label", "book_move", "opening", "sacrifice",
+        "capture", "castle", "check", "mate", "draw",
+        "best_move", "depth", "best_score", "played_score",
+    )
+    analyzed = [{k: m[k] for k in move_keys if k in m} for m in timeline]
+    return {
+        "job_id": job_id,
+        "mode": "chess_analyze",
+        "source": "chess_replay",
+        "action": "chess_analyze",
+        "title": story.title,
+        "white": (names or {}).get("w") or story.white or "Trắng",
+        "black": (names or {}).get("b") or story.black or "Đen",
+        "orientation": story.orientation,
+        "pgn": story.pgn,
+        "fen": story.fen,
+        "analysis_enabled": story.analysis_enabled,
+        "stockfish_depth": story.stockfish_depth,
+        **review,
+        "total_plies": len(analyzed),
+        "moves": analyzed,
+        "suggested_pauses": suggest_pauses(analyzed),
+        "pauses_applied": {str(k): v.model_dump() for k, v in story.pauses.items()},
+        "editor_note": (
+            "Su Studio không tự bật đồng hồ đếm ngược. Biên tập viên xem mảng moves/suggested_pauses "
+            "rồi truyền pauses theo số ply (ví dụ {\"1\": {\"seconds\": 4, \"prompt\": \"Dừng video và tìm lời giải!\"}}) "
+            "khi gọi mode='chess_replay' để xuất video."
+        ),
+    }
 
 
 async def render_short(mode, payload, cfg, job_id, progress_cb):

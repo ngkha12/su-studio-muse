@@ -515,7 +515,7 @@ async def api_render_project(job_id: str, project: Optional[StoryboardProject] =
 
 @app.get("/api/muse/examples")
 def api_muse_examples():
-    names = ("browser_story", "race_absolute", "chess_replay", "chess_brilliant", "quiz", "reddit_live", "reddit", "reddit_scrape", "reddit_login")
+    names = ("browser_story", "race_absolute", "chess_analyze", "chess_replay", "chess_brilliant", "quiz", "reddit_live", "reddit", "reddit_scrape", "reddit_login")
     return {name: (BASE_DIR / "examples" / f"{name}.json").read_text(encoding="utf-8") for name in names}
 
 
@@ -523,10 +523,10 @@ def api_muse_examples():
 async def api_muse_render(payload: dict[str, Any]):
     # Local previews only run the production pipeline. Never dispatch notifications.
     cfg = _unwrap_payload_dict(payload.get("client_payload", payload))
-    if cfg.get("mode") not in ("data_story", "chess_replay", "quiz", "trivia") and not (
+    if cfg.get("mode") not in ("data_story", "chess_replay", "chess_analyze", "chess_review", "quiz", "trivia") and not (
         cfg.get("mode") in ("login", "scrape", "storyboard") and cfg.get("source") == "reddit"
     ):
-        raise HTTPException(400, "Chọn data_story, chess_replay, quiz hoặc Reddit (login, scrape, storyboard).")
+        raise HTTPException(400, "Chọn data_story, chess_analyze, chess_replay, quiz hoặc Reddit (login, scrape, storyboard).")
     job_id = "muse_" + uuid.uuid4().hex[:12]
     output = JOBS_DIR / job_id
     args = build_parser().parse_args(["--send-telegram", "false", "--out-dir", str(output)])
@@ -545,6 +545,9 @@ async def api_muse_render(payload: dict[str, Any]):
             if filename:
                 result.update(video_url=to_media_url(OUTPUTS_DIR / filename), filename=filename,
                               message=f"Đã xuất video {manifest['duration']} giây")
+            elif manifest.get("mode") == "chess_analyze":
+                sug = len(manifest.get("suggested_pauses") or [])
+                result.update(message=f"Đã phân tích {manifest['total_plies']} lượt ({sug} gợi ý dừng)")
             elif manifest.get("logged_in"):
                 result.update(message="Reddit đã xác nhận đăng nhập")
             else:

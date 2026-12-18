@@ -171,8 +171,56 @@ function badge(label, x, y, scale) {
   g.restore();
 }
 
+function pauseCard(f, m, pauseColor, remaining, urgent) {
+  const enter = ease((f - m.pause_start) / 8);
+  const dy = 14 * (1 - enter);
+  const y0 = 1538 + dy;
+  const showRing = m.pause_show_countdown !== false;
+  const secLeft = Math.max(1, Math.ceil((m.start - f) / fps));
+  const beat = Math.sin((1 - ((m.start - f) % fps) / fps) * Math.PI);
+
+  g.save();
+  g.globalAlpha = 0.25 + 0.75 * enter;
+  box(72, y0, 936, 186, '#17312E', 24);
+  g.strokeStyle = pauseColor + '88';
+  g.lineWidth = 2.5;
+  g.beginPath();
+  g.roundRect(72, y0, 936, 186, 24);
+  g.stroke();
+
+  if (showRing) {
+    const cx = 152,
+      cy = y0 + 93,
+      r = 46;
+    disk(cx, cy, r + 4, '#102321');
+    g.lineWidth = 8;
+    g.strokeStyle = '#FFFFFF22';
+    g.beginPath();
+    g.arc(cx, cy, r, 0, Math.PI * 2);
+    g.stroke();
+    g.strokeStyle = pauseColor;
+    g.lineCap = 'round';
+    g.beginPath();
+    g.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + remaining * Math.PI * 2);
+    g.stroke();
+    text(String(secLeft), cx, cy + 2, 48 + (urgent ? 6 : 2.5) * beat, pauseColor, 'center', 'Heavy');
+  }
+
+  const rx = showRing ? 224 : 106,
+    rw = showRing ? 754 : 868;
+  // Biểu tượng tạm dừng dạng vector để hiển thị đồng nhất trên macOS và Linux.
+  box(rx, y0 + 25, 6, 22, pauseColor, 2);
+  box(rx + 10, y0 + 25, 6, 22, pauseColor, 2);
+  text((m.pause_cta || 'DỪNG VIDEO · SUY NGHĨ').toUpperCase(), rx + 28, y0 + 36, 27, pauseColor, 'left', 'Heavy');
+  fit(m.pause_prompt || 'Dừng video và tìm nước đi tốt nhất!', rx, y0 + 99, rw, 84, 38, white);
+  box(rx, y0 + 157, rw, 10, '#FFFFFF22', 5);
+  box(rx, y0 + 157, rw * remaining, 10, pauseColor, 5);
+  g.restore();
+}
+
 function replay(f, idx) {
   const m = cues[idx],
+    pausing = m.pause_start != null && f >= m.pause_start && f < m.start,
     started = f >= m.start,
     landed = f >= m.land;
   const t = clamp((f - m.start) / (m.land - m.start)),
@@ -181,10 +229,15 @@ function replay(f, idx) {
   const muted = '#ACBFB9',
     dark = '#102321',
     flip = story.orientation === 'black';
+  const pauseSpan = pausing ? Math.max(1, m.start - m.pause_start) : 1;
+  const pauseRemaining = pausing ? clamp((m.start - f) / pauseSpan) : 0;
+  const pauseUrgent = pausing && pauseRemaining < 0.34;
+  const pauseColor = pauseUrgent ? '#FF7E6B' : m.pause_accent || '#FFB84D';
+
   box(0, 0, 1080, 1920, dark);
-  box(72, 120, 27, 27, accent, 5);
-  text('CHESS REPLAY', 119, 135, 32, accent);
-  text((started ? idx + 1 : 0) + ' / ' + cues.length, 1008, 135, 34, muted, 'right');
+  box(72, 120, 27, 27, pausing ? pauseColor : accent, 5);
+  text('CHESS REPLAY', 119, 135, 32, pausing ? pauseColor : accent);
+  text((started ? idx + 1 : idx) + ' / ' + cues.length, 1008, 135, 34, muted, 'right');
   const displayOpening = story.show_opening && cues.some((c) => c.opening);
   const opening = landed ? m.opening : cues[idx - 1]?.opening;
   if (displayOpening) {
@@ -195,17 +248,25 @@ function replay(f, idx) {
     }
   } else fit(story.title, 70, 262, 935, 186, 78, white, 'left', 'Heavy');
   function player(color, y) {
-    const active = started && color === m.color;
+    const active = (started || pausing) && color === m.color;
     disk(94, y, 21, color === 'w' ? white : muted);
     if (color === 'b') disk(94, y, 16, '#131922');
-    fit(names[color], 138, y, 512, 72, 38, active ? white : muted);
-    if (active)
+    fit(names[color], 138, y, 500, 72, 38, active ? white : muted);
+    if (started && color === m.color)
       text(m.number + (color === 'w' ? '. ' : '... ') + m.san, 1004, y, 45, accent, 'right', 'Heavy');
+    else if (pausing && color === m.color)
+      text(color === 'w' ? 'LƯỢT TRẮNG' : 'LƯỢT ĐEN', 1004, y, 34, pauseColor, 'right', 'Heavy');
   }
   player(flip ? 'w' : 'b', 410);
   player(flip ? 'b' : 'w', 1494);
   const after = positions[idx + 1];
-  const checkedKing = landed && m.check && after.find((p) => p.type === 'k' && p.color !== m.color);
+  const prev = idx > 0 ? cues[idx - 1] : null;
+  const checkedKing =
+    landed && m.check
+      ? after.find((p) => p.type === 'k' && p.color !== m.color)
+      : !started && prev && prev.check
+        ? positions[idx].find((p) => p.type === 'k' && p.color !== prev.color)
+        : null;
   for (let i = 0; i < 8; i++) {
     const file = String.fromCharCode(97 + i);
     text(file, squareXY(file + '1')[0] + cell / 2, 1430, 22, muted, 'center');
@@ -216,33 +277,48 @@ function replay(f, idx) {
       box(x, y, cell, cell, (i + j) % 2 ? dark_square : light_square);
       if (started && (sq === m.from || sq === m.to))
         box(x, y, cell, cell, accent + (sq === m.from ? '90' : 'DD'));
+      else if (!started && prev && (sq === prev.from || sq === prev.to))
+        box(x, y, cell, cell, accent + (sq === prev.from ? '55' : '88'));
       if (checkedKing && sq === checkedKing.square) box(x, y, cell, cell, '#FF8069');
     }
+  }
+  if (pausing) {
+    const pulse = 0.55 + 0.35 * Math.sin(((f - m.pause_start) / fps) * Math.PI * 2);
+    g.save();
+    g.globalAlpha = pulse;
+    g.strokeStyle = pauseColor;
+    g.lineWidth = 6;
+    g.strokeRect(left - 3, topBoard - 3, cell * 8 + 6, cell * 8 + 6);
+    g.restore();
   }
   const moving = { [m.from]: m.to };
   if (m.castle) moving[(m.to[0] === 'g' ? 'h' : 'a') + m.from[1]] = (m.to[0] === 'g' ? 'f' : 'd') + m.from[1];
   const pending = [];
   for (const p of landed ? after : positions[idx]) {
     const [x, y] = squareXY(p.square);
-    if (!landed && moving[p.square]) {
+    if (started && !landed && moving[p.square]) {
       const [tx, ty] = squareXY(moving[p.square]);
       pending.push([p.type, p.color, x + 6 + (tx - x) * u, y + 7 + (ty - y) * u, 13 * Math.sin(Math.PI * u)]);
     } else piece(p.type, p.color, x + 6, y + 7);
   }
   pending.forEach((args) => piece(...args));
-  const state = landed && (m.mate ? 'Chiếu hết' : m.draw ? 'Hòa cờ' : m.check ? 'Chiếu' : '');
-  const note = started && story.notes[m.ply];
-  const show = story.show_badges && landed && m.label;
-  if (show) {
-    const [x, y] = squareXY(m.to);
-    const [title, , color] = grades[m.label];
-    const pop = ease((f - m.land + 1) / 7);
-    badge(m.label, x + cell - 7, y + 8, 0.64 + 0.36 * pop);
-    badge(m.label, 99, 1570, 0.84);
-    text(title, 142, 1570 + 8 * (1 - pop), 40, color);
+  if (pausing) {
+    pauseCard(f, m, pauseColor, pauseRemaining, pauseUrgent);
+  } else {
+    const state = landed && (m.mate ? 'Chiếu hết' : m.draw ? 'Hòa cờ' : m.check ? 'Chiếu' : '');
+    const note = started && story.notes[m.ply];
+    const show = story.show_badges && landed && m.label;
+    if (show) {
+      const [x, y] = squareXY(m.to);
+      const [title, , color] = grades[m.label];
+      const pop = ease((f - m.land + 1) / 7);
+      badge(m.label, x + cell - 7, y + 8, 0.64 + 0.36 * pop);
+      badge(m.label, 99, 1570, 0.84);
+      text(title, 142, 1570 + 8 * (1 - pop), 40, color);
+    }
+    if (state) text(state.toUpperCase(), 1006, 1570, 33, accent, 'right');
+    if (note) fit(note, 72, 1667 + 10 * (1 - u), 916, 121, 43, white);
   }
-  if (state) text(state.toUpperCase(), 1006, 1570, 33, accent, 'right');
-  if (note) fit(note, 72, 1667 + 10 * (1 - u), 916, 121, 43, white);
   box(72, 1746, 936, 9, '#FFFFFF29', 5);
-  box(72, 1746, (936 * (f + 1)) / cues.at(-1).end, 9, accent, 5);
+  box(72, 1746, (936 * (f + 1)) / cues.at(-1).end, 9, pausing ? pauseColor : accent, 5);
 }

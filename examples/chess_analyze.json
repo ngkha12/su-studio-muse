@@ -1,0 +1,8 @@
+{
+  "mode": "chess_analyze",
+  "title": "Bạn có dám thí hậu?",
+  "fen": "r5k1/5ppp/8/4Q3/8/1q6/5PPP/4R1K1 w - - 0 1",
+  "moves": ["Qe8+", "Rxe8", "Rxe8#"],
+  "stockfish_depth": 14,
+  "send_telegram": false
+}
