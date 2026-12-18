@@ -28,10 +28,183 @@ class Short(BaseModel):
 class ChessPause(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid", allow_inf_nan=False)
     seconds: float = Field(default=4.0, ge=1.0, le=15.0)
-    prompt: str = Field(default="Dừng video và tìm nước đi tốt nhất!", min_length=1, max_length=120)
-    cta: str = Field(default="DỪNG VIDEO · SUY NGHĨ", min_length=1, max_length=42)
+    prompt: str = Field(default="Tìm nước đi tốt nhất!", min_length=1, max_length=120)
+    cta: str = Field(default="", max_length=42)
     show_countdown: bool = True
     accent: Hex | None = None
+
+
+# 4 bộ phong cách đồng bộ hoàn chỉnh cho Chess Replay (quân cờ + bàn cờ + họa tiết + nền + font chữ + màu sắc).
+CHESS_STYLE_PRESETS: dict[str, dict] = {
+    "classic": {
+        "preset": "classic",
+        "piece_set": "classic",
+        "bg": "#141413",
+        "bg_texture": "none",
+        "light_square": "#EFECE6",
+        "dark_square": "#5A5651",
+        "board_texture": "none",
+        "board_frame": "none",
+        "frame_color": "#2C2A27",
+        "accent": "#D6B46C",
+        "highlight_from": "#D6B46C68",
+        "highlight_to": "#D6B46CAA",
+        "prev_from": "#D6B46C44",
+        "prev_to": "#D6B46C70",
+        "text": "#FFFDF6",
+        "muted": "#A6A198",
+        "coord": "#A6A198",
+        "card_bg": "#201F1D",
+        "card_border": "#D6B46C88",
+        "card_shadow": "",
+        "card_radius": 20,
+        "ring_bg": "#141413",
+        "track_bg": "#FFFFFF22",
+        "badge_ring": "#141413",
+        "check_square": "#B83B3B",
+        "urgent": "#D9534F",
+        "brilliant_glow": "#53F1DC",
+        "font_body": "Viet",
+        "font_display": "Heavy",
+        "font_coord": "Viet",
+        "display_scale": 1.0,
+        "pixelated": False,
+        "piece_shadow": False,
+        "player_dot_dark": "#1C1917",
+    },
+    "modern_pop": {
+        "preset": "modern_pop",
+        "piece_set": "anarcandy",
+        "bg": "#F7F0E4",
+        "bg_texture": "halftone",
+        "light_square": "#FAF6EE",
+        "dark_square": "#736B78",
+        "board_texture": "risograph",
+        "board_frame": "pop",
+        "frame_color": "#161B33",
+        "accent": "#F04E77",
+        "highlight_from": "#FFB70378",
+        "highlight_to": "#FFB703BD",
+        "prev_from": "#FFB70348",
+        "prev_to": "#FFB70375",
+        "text": "#161B33",
+        "muted": "#5E5668",
+        "coord": "#474152",
+        "card_bg": "#FFFFFF",
+        "card_border": "#161B33",
+        "card_shadow": "#161B33",
+        "card_radius": 14,
+        "ring_bg": "#FFF2F5",
+        "track_bg": "#161B331F",
+        "badge_ring": "#161B33",
+        "check_square": "#E63946",
+        "urgent": "#E63946",
+        "brilliant_glow": "#00D4C8",
+        "font_body": "Viet",
+        "font_display": "PopDisplay",
+        "font_coord": "Viet",
+        "display_scale": 1.02,
+        "pixelated": False,
+        "piece_shadow": False,
+        "player_dot_dark": "#161B33",
+    },
+    "8bit": {
+        "preset": "8bit",
+        "piece_set": "pixel",
+        "bg": "#0E1113",
+        "bg_texture": "scanlines",
+        "light_square": "#D9D4BE",
+        "dark_square": "#5C6458",
+        "board_texture": "pixel_dither",
+        "board_frame": "pixel",
+        "frame_color": "#F5B700",
+        "accent": "#F5B700",
+        "highlight_from": "#F5B70062",
+        "highlight_to": "#F5B700A8",
+        "prev_from": "#F5B7003A",
+        "prev_to": "#F5B70066",
+        "text": "#F5F1E0",
+        "muted": "#9AA496",
+        "coord": "#B6C0B0",
+        "card_bg": "#171C1F",
+        "card_border": "#F5B700",
+        "card_shadow": "#000000",
+        "card_radius": 0,
+        "ring_bg": "#0E1113",
+        "track_bg": "#FFFFFF24",
+        "badge_ring": "#0E1113",
+        "check_square": "#C93232",
+        "urgent": "#FF4D4D",
+        "brilliant_glow": "#3BF4DE",
+        "font_body": "PixelTech",
+        "font_display": "PixelDisplay",
+        "font_coord": "PixelDisplay",
+        "display_scale": 1.26,
+        "pixelated": True,
+        "piece_shadow": False,
+        "player_dot_dark": "#0E1113",
+    },
+    "avant": {
+        "preset": "avant",
+        "piece_set": "pirouetti",
+        "bg": "#EFEBE2",
+        "bg_texture": "swiss_grid",
+        "light_square": "#C8BEB0",
+        "dark_square": "#56534D",
+        "board_texture": "gallery_grain",
+        "board_frame": "gallery",
+        "frame_color": "#181715",
+        "accent": "#C43E29",
+        "highlight_from": "#D4A1485C",
+        "highlight_to": "#D4A148A3",
+        "prev_from": "#D4A14838",
+        "prev_to": "#D4A14866",
+        "text": "#161513",
+        "muted": "#68635B",
+        "coord": "#57524B",
+        "card_bg": "#FAF8F3",
+        "card_border": "#181715",
+        "card_shadow": "",
+        "card_radius": 2,
+        "ring_bg": "#EFEBE2",
+        "track_bg": "#1817151C",
+        "badge_ring": "#FAF8F3",
+        "check_square": "#C43E29",
+        "urgent": "#B82E22",
+        "brilliant_glow": "#0D9488",
+        "font_body": "Viet",
+        "font_display": "GallerySerif",
+        "font_coord": "Viet",
+        "display_scale": 1.04,
+        "pixelated": False,
+        "piece_shadow": True,
+        "player_dot_dark": "#161513",
+    },
+}
+
+CHESS_THEME_BGM_GROUP: dict[str, str] = {
+    "classic": "chess",
+    "modern_pop": "chess_pop",
+    "8bit": "chess_8bit",
+    "avant": "chess_avant",
+}
+
+_CHESS_PRESET_ALIASES = {
+    "default": "classic",
+    "pop": "modern_pop",
+    "modern-pop": "modern_pop",
+    "modernpop": "modern_pop",
+    "anarcandy": "modern_pop",
+    "pixel": "8bit",
+    "8-bit": "8bit",
+    "retro": "8bit",
+    "retro_8bit": "8bit",
+    "avant_garde": "avant",
+    "avant-garde": "avant",
+    "avantgarde": "avant",
+    "pirouetti": "avant",
+    "gallery": "avant",
+}
 
 
 class ChessReplay(Short):
@@ -45,6 +218,7 @@ class ChessReplay(Short):
     show_move_notation: bool = False
     dramatic_brilliant: bool = True
     result: Literal["auto", "none", "white_resign", "black_resign", "draw"] = "auto"
+    style_preset: Literal["classic", "modern_pop", "8bit", "avant"] = "classic"
     move_labels: dict[int, Label] = Field(default_factory=dict)
     pauses: dict[int, ChessPause] = Field(default_factory=dict)
     orientation: Literal["white", "black"] = "white"
@@ -55,9 +229,33 @@ class ChessReplay(Short):
     hold_end: float = Field(default=2, ge=0, le=15)
     notes: dict[int, Annotated[str, Field(max_length=120)]] = Field(default_factory=dict)
     timings: dict[int, Seconds] = Field(default_factory=dict)
-    light_square: Hex = "#EFECE6"
-    dark_square: Hex = "#5A5651"
-    accent: Hex = "#D6B46C"
+    light_square: Hex | None = None
+    dark_square: Hex | None = None
+    accent: Hex | None = None
+
+    @field_validator("style_preset", mode="before")
+    @classmethod
+    def normalize_style_preset(cls, value):
+        if isinstance(value, str):
+            low = value.strip().lower()
+            return _CHESS_PRESET_ALIASES.get(low, low)
+        return value
+
+    def resolved_style(self) -> dict:
+        style = dict(CHESS_STYLE_PRESETS[self.style_preset])
+        if self.light_square:
+            style["light_square"] = self.light_square
+        if self.dark_square:
+            style["dark_square"] = self.dark_square
+        if self.accent:
+            style["accent"] = self.accent
+            if self.style_preset == "classic":
+                style["highlight_from"] = self.accent + "68"
+                style["highlight_to"] = self.accent + "AA"
+                style["prev_from"] = self.accent + "44"
+                style["prev_to"] = self.accent + "70"
+                style["card_border"] = self.accent + "88"
+        return style
 
     @field_validator("pauses", mode="before")
     @classmethod
@@ -313,6 +511,21 @@ async def analyze_chess(payload, job_id, progress_cb):
     }
 
 
+def load_piece_uris(piece_set: str) -> dict[str, str]:
+    """Đọc 12 file SVG quân cờ cục bộ thành data-URI base64 để vẽ lên Canvas không bị taint trên file://."""
+    if not piece_set or piece_set == "classic":
+        return {}
+    folder = BASE_DIR / "assets/chess/pieces" / piece_set
+    uris: dict[str, str] = {}
+    for code in ("wK", "wQ", "wR", "wB", "wN", "wP", "bK", "bQ", "bR", "bB", "bN", "bP"):
+        svg_path = folder / f"{code}.svg"
+        if not svg_path.is_file():
+            raise ValueError(f"Thiếu tệp quân cờ {svg_path}.")
+        b64 = base64.b64encode(svg_path.read_bytes()).decode("ascii")
+        uris[code] = f"data:image/svg+xml;base64,{b64}"
+    return uris
+
+
 async def render_short(mode, payload, cfg, job_id, progress_cb):
     story = (ChessReplay if mode == "chess_replay" else Quiz).model_validate(payload)
     async with async_playwright() as pw:
@@ -327,6 +540,10 @@ async def render_short(mode, payload, cfg, job_id, progress_cb):
         story_data = story.model_dump()
         if isinstance(story, Quiz):
             story_data["palette"] = story.resolved_palette()
+        else:
+            style = story.resolved_style()
+            story_data["style"] = style
+            story_data["piece_uris"] = load_piece_uris(style["piece_set"])
         await page.evaluate("args => setup(...args)", [story_data, timeline, FPS])
         effects = None
         if story.sfx_volume:
@@ -338,7 +555,7 @@ async def render_short(mode, payload, cfg, job_id, progress_cb):
                 story.sfx_volume,
                 dramatic_brilliant=getattr(story, "dramatic_brilliant", False),
             )
-        default_group = "chess" if isinstance(story, ChessReplay) else "trivia"
+        default_group = CHESS_THEME_BGM_GROUP.get(story.style_preset, "chess") if isinstance(story, ChessReplay) else "trivia"
         work, video, track, credit, cmd = story_encoder(cfg, job_id, frames, effects, default_group=default_group)
         proc = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.PIPE)
         try:

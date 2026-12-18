@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from backend.cli_pipeline import _resolve_execution_mode
 from backend.config import BASE_DIR
-from backend.shorts import QUIZ_MODES, ChessReplay, Quiz, load_game, timeline_for
+from backend.shorts import CHESS_STYLE_PRESETS, CHESS_THEME_BGM_GROUP, QUIZ_MODES, ChessPause, ChessReplay, Quiz, load_game, load_piece_uris, timeline_for
 
 
 def sample(mode):
@@ -39,7 +39,7 @@ class ShortTests(unittest.TestCase):
         self.assertNotEqual(dark["background"], light["background"])
 
     def test_chess_inputs(self):
-        for data in ({}, {"pgn": "1. e4", "moves": ["e4"]}, {"moves": ["e4"], "orientation": "bad"}, {"moves": ["e4"], "result": "bad"}):
+        for data in ({}, {"pgn": "1. e4", "moves": ["e4"]}, {"moves": ["e4"], "orientation": "bad"}, {"moves": ["e4"], "result": "bad"}, {"moves": ["e4"], "style_preset": "alien"}):
             with self.assertRaises(ValidationError):
                 ChessReplay(title="Title", **data)
         with self.assertRaises(ValueError):
@@ -48,6 +48,15 @@ class ShortTests(unittest.TestCase):
         self.assertFalse(default_chess.show_move_notation)
         self.assertTrue(default_chess.dramatic_brilliant)
         self.assertEqual(default_chess.result, "auto")
+        self.assertEqual(default_chess.style_preset, "classic")
+        self.assertEqual(ChessPause().cta, "")
+        self.assertEqual(set(CHESS_STYLE_PRESETS), {"classic", "modern_pop", "8bit", "avant"})
+        self.assertEqual(set(CHESS_THEME_BGM_GROUP), {"classic", "modern_pop", "8bit", "avant"})
+        for alias, expected in (("pop", "modern_pop"), ("pixel", "8bit"), ("avant_garde", "avant")):
+            c = ChessReplay(title="Title", moves=["e4"], style_preset=alias)
+            self.assertEqual(c.style_preset, expected)
+            uris = load_piece_uris(c.resolved_style()["piece_set"])
+            self.assertEqual(len(uris), 12)
 
 
 class ChessEngineTests(unittest.IsolatedAsyncioTestCase):

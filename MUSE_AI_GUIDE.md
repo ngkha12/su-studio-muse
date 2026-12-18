@@ -198,8 +198,11 @@ Xem [examples/chess_replay.json](examples/chess_replay.json) (khai cuộc) và [
   "orientation": "white",
   "analysis_enabled": true,
   "stockfish_depth": 14,
+  "style_preset": "classic",
   "show_opening": true,
   "show_badges": true,
+  "show_move_notation": false,
+  "dramatic_brilliant": true,
   "move_labels": {},
   "intro_seconds": 0.9,
   "move_seconds": 2.2,
@@ -207,10 +210,8 @@ Xem [examples/chess_replay.json](examples/chess_replay.json) (khai cuộc) và [
   "pauses": {
     "1": {
       "seconds": 4,
-      "cta": "DỪNG VIDEO · SUY NGHĨ",
       "prompt": "Dừng video lại và tìm nước thí hậu thiên tài cho Trắng!",
-      "show_countdown": true,
-      "accent": "#FFB84D"
+      "show_countdown": true
     }
   },
   "notes": {
@@ -219,12 +220,22 @@ Xem [examples/chess_replay.json](examples/chess_replay.json) (khai cuộc) và [
     "3": "Ba tốt chặn đường thoát của vua đen."
   },
   "timings": {},
-  "bgm_track": "five_armies",
+  "bgm_track": "the_escalation",
   "bgm_volume": 0.23,
   "sfx_volume": 0.45,
   "send_telegram": false
 }
 ```
+
+**4 bộ Theme đồng bộ hoàn chỉnh (`style_preset`) + Gợi ý ghép nhạc nền để KHÔNG BỊ LẠC QUẺ:**
+*(Khi Muse bỏ trống `bgm_track`, Su Studio sẽ **tự động chọn đúng nhóm nhạc của `style_preset`**, nên chỉ cần chọn `style_preset` là hình ảnh + font + quân cờ + texture bàn cờ + nhạc nền đã ăn khớp 100%!)*
+
+| `style_preset` (và alias) | Thiết kế quân & Môi trường đồng bộ | Nhóm nhạc tự động | 1–2 bài nhạc khuyên dùng (`bgm_track`) |
+|---|---|---|---|
+| `"classic"` *(mặc định)* | Quân Staunton cổ điển · bàn kem–đen lì (`#EFECE6`/`#5A5651`) · nền tối `#141413` · font `Be Vietnam Pro` · vàng đồng `#D6B46C` | `"chess"` | `measured_paces` (trầm sâu trí tuệ), `the_escalation` (dồn dập cao trào), `constance` (kịch tính tàn cuộc) |
+| `"modern_pop"` (`pop`, `anarcandy`) | Quân pop-art `anarcandy` · nền giấy kem chấm halftone risograph · khung comic viền mực + bóng cứng · font `Paytone One` · hồng san hô & vàng | `"chess_pop"` | `funk_game_loop` (funky groove năng động), `pamgaea` (pop hiện đại sôi nổi) |
+| `"8bit"` (`pixel`, `retro`) | Quân `pixel` 8-bit sắc cạnh · màn hình CRT scanlines + khung arcade vàng · ô bàn cờ dither pixel · đồng hồ vuông + thanh khối · font `VT323` & `Chakra Petch` | `"chess_8bit"` | `bit_quest` (chiptune phiêu lưu 8-bit), `8bit_dungeon_boss` (nhạc đánh boss 8-bit cực căng) |
+| `"avant"` (`avant_garde`, `pirouetti`, `gallery`) | Quân hình học tối giản `pirouetti` · poster bảo tàng Thụy Sĩ giấy mỹ thuật + lưới hairline · bàn cờ vân đá travertine–basalt · font serif `Playfair Display` · đỏ Bauhaus | `"chess_avant"` | `cool_vibes` (vibraphone & jazz bảo tàng tối giản), `bass_walker` (double-bass nghệ thuật tinh tế) |
 
 **Đầy đủ 100% tham số `ChessReplay`:**
 
@@ -245,17 +256,18 @@ Xem [examples/chess_replay.json](examples/chess_replay.json) (khai cuộc) và [
 | `show_move_notation` | bool | `false` | Mặc định **tắt** ghi chú ký hiệu nước đi (như `23. Be7#`) bên cạnh tên kỳ thủ; đặt `true` để bật lại. |
 | `dramatic_brilliant` | bool | `true` | Bật/tắt hiệu ứng dramatic cho nước `brilliant` (spotlight bàn cờ, vòng xung kích teal, sao 4 cánh, rung nhẹ & sub-bass/chime). |
 | `result` | enum | `"auto"` | Hiển thị icon kết thúc trên ô Vua ở nước cuối (`#` chiếu hết, cờ trắng đầu hàng `resign`, vương miện thắng, `½` hòa): `"auto"` (tự nhận chiếu hết hoặc PGN `1-0`/`0-1`/`1/2-1/2` không chiếu hết → đầu hàng), `"white_resign"`, `"black_resign"`, `"draw"`, `"none"`. |
+| `style_preset` | enum | `"classic"` | `"classic"` \| `"modern_pop"` (`pop`, `anarcandy`) \| `"8bit"` (`pixel`, `retro`) \| `"avant"` (`avant_garde`, `pirouetti`, `gallery`). Đổi đồng bộ quân cờ, màu & texture bàn cờ, nền, font chữ và tự chọn đúng nhóm nhạc nền tương ứng. |
 | `move_labels` | `dict[int, Label]` | `{}` | Ghi đè nhãn theo `ply` (`1..len(moves)`). 11 giá trị hợp lệ duy nhất: `"book"`, `"brilliant"`, `"great"`, `"best"`, `"excellent"`, `"good"`, `"inaccuracy"`, `"mistake"`, `"blunder"`, `"miss"`, `"forced"`. Nhãn engine ban đầu được giữ trong `auto_label`. |
-| `pauses` | `dict[int, ChessPause \| str]` | `{}` | **100% do biên tập viên chỉ định**, đánh số theo `ply` (`1..len(moves)`), chèn thẻ đồng hồ đếm ngược **phía trên bàn cờ ngay trước khi nước đi `ply` được thực hiện**. Bỏ trống = không có đồng hồ. Có thể truyền string rút gọn (tự chuyển thành `{"prompt": "<str>", "seconds": 4}`) hoặc object `ChessPause` bên dưới. |
+| `pauses` | `dict[int, ChessPause \| str]` | `{}` | **100% do biên tập viên chỉ định**, đánh số theo `ply` (`1..len(moves)`), chèn thẻ đồng hồ đếm ngược gọn **phía trên bàn cờ ngay trước khi nước đi `ply` được thực hiện**. Bỏ trống = không có đồng hồ. Có thể truyền string rút gọn (tự chuyển thành `{"prompt": "<str>", "seconds": 4}`) hoặc object `ChessPause` bên dưới. |
 | `intro_seconds` | float | `1.0` | `0..10` giây giữ bàn cờ ban đầu trước nước 1 (hoặc trước pause của nước 1). |
 | `move_seconds` | float | `1.2` | `0.4..30` giây mặc định cho mỗi nước đi. |
 | `hold_end` | float | `2.0` | `0..15` giây giữ khung hình cuối sau nước cuối cùng. |
 | `timings` | `dict[int, float]` | `{}` | Ghi đè thời lượng (`0.4..30` giây) cho từng `ply` (`1..len(moves)`). |
 | `notes` | `dict[int, str]` | `{}` | Lời bình hiển thị **phía trên bàn cờ** (dễ đọc ngay tầm mắt) khi nước `ply` diễn ra (mỗi câu tối đa `120` ký tự). |
-| `light_square` | `#RRGGBB` | `"#EFECE6"` | Màu ô sáng bàn cờ (tông kem lì). |
-| `dark_square` | `#RRGGBB` | `"#5A5651"` | Màu ô tối bàn cờ (tông than lì). |
-| `accent` | `#RRGGBB` | `"#D6B46C"` | Màu nhấn (highlight nước đi, mã ECO, thanh nhấn lời bình). |
-| `bgm_track` | string | `"chess"` | `"chess"` (mặc định ngẫu nhiên 3 bài Chess), `"cinematic"`, `"trivia"`, tên bài cụ thể (`measured_paces`, `the_escalation`, `constance`...), hoặc `"none"` tắt nhạc. |
+| `light_square` | `#RRGGBB` \| `null` | theo `style_preset` | Ghi đè màu ô sáng bàn cờ (để `null` để dùng đúng màu của `style_preset`). |
+| `dark_square` | `#RRGGBB` \| `null` | theo `style_preset` | Ghi đè màu ô tối bàn cờ (để `null` để dùng đúng màu của `style_preset`). |
+| `accent` | `#RRGGBB` \| `null` | theo `style_preset` | Ghi đè màu nhấn (để `null` để dùng đúng màu của `style_preset`). |
+| `bgm_track` | string | tự khớp `style_preset` | Để trống để tự chọn đúng nhóm nhạc theo `style_preset` (`chess`, `chess_pop`, `chess_8bit`, `chess_avant`), hoặc truyền trực tiếp tên nhóm/tên bài (xem bảng ghép nhạc ở trên & mục 9.5), hoặc `"none"` tắt nhạc. |
 | `bgm_volume` | float | `0.11` | `0.0..0.45` (đặt `0` hoặc `bgm_track: "none"` để tắt nhạc). |
 | `bgm_start_sec` | float | `0.0` | `0.0..300.0` giây bắt đầu trích đoạn nhạc. |
 | `bgm_fade_out_sec` | float | `2.0` | `0.2..6.0` giây nhỏ dần cuối video. |
@@ -270,10 +282,10 @@ Xem [examples/chess_replay.json](examples/chess_replay.json) (khai cuộc) và [
 | Trường | Kiểu | Mặc định | Miền giá trị & Hành vi |
 |---|---|---|---|
 | `seconds` | float | `4.0` | `1.0..15.0` giây đếm ngược trước nước đi `ply`. |
-| `prompt` | string | `"Dừng video và tìm nước đi tốt nhất!"` | `1..120` ký tự — phụ đề kêu gọi người xem tạm dừng video tìm lời giải. |
-| `cta` | string | `"DỪNG VIDEO · SUY NGHĨ"` | `1..42` ký tự — nhãn in hoa kèm biểu tượng tạm dừng (`⏸`) phía trên phụ đề. |
-| `show_countdown` | bool | `true` | `true` hiện vòng tròn đếm số giây + thanh tiến độ; `false` chỉ hiện thẻ phụ đề + thanh tiến độ. |
-| `accent` | `#RRGGBB` \| `null` | `null` | Màu nhấn của thẻ & viền bàn cờ khi dừng (mặc định `#FFB84D` vàng hổ phách, tự chuyển `#FF7E6B` đỏ san hô ở 1/3 thời gian cuối). |
+| `prompt` | string | `"Tìm nước đi tốt nhất!"` | `1..120` ký tự — lời nhắc ngắn hiển thị gọn ngay cạnh đồng hồ đếm ngược. |
+| `cta` | string | `""` | `0..42` ký tự — mặc định để trống (bỏ dòng `"DỪNG VIDEO · SUY NGHĨ"` để hộp gọn gàng hơn); chỉ hiển thị nếu biên tập viên chủ động điền. |
+| `show_countdown` | bool | `true` | `true` hiện đồng hồ đếm giây + thanh tiến độ; `false` chỉ hiện thẻ lời nhắc + thanh tiến độ. |
+| `accent` | `#RRGGBB` \| `null` | `null` | Màu nhấn của thẻ & viền bàn cờ khi dừng (mặc định lấy theo `style_preset`, tự chuyển màu khẩn cấp ở 1/3 thời gian cuối). |
 
 - **Giới hạn tổng thời lượng video:** tối đa **`180` giây** (tính cả `intro_seconds`, `pauses`, `timings`/`move_seconds`, `hold_end`).
 - **Hành vi khi dừng (`pauses`):** bàn cờ giữ nguyên thế **trước** nước `ply`, giữ highlight nước đối thủ vừa đi (nếu `ply > 1`), chỉ hiện `LƯỢT TRẮNG` / `LƯỢT ĐEN` (tuyệt đối không spoil ký hiệu nước đi), phát tiếng tick mỗi giây ở tối đa 5 giây cuối và chime nhẹ ngay lúc quân cờ di chuyển.
@@ -341,10 +353,10 @@ Xem [examples/quiz.json](examples/quiz.json). Video dọc 1080 × 1920, 30 FPS, 
 
 ## 6. Data Story · Bar Chart Race (`mode: "data_story"`)
 
-Chạy thư viện **RacingBars 0.5.1** theo đồng hồ Playwright **chạy liên tục từng khung hình (`30 FPS`)** — thanh biểu đồ và trục X co dãn mượt liên tục không đứng hình snapshot, số liệu nội suy tăng/giảm từng hàng đơn vị theo mỗi frame (`tabular-nums`). Bố cục 3 phần chia màu phẳng với **2 thanh Header & Footer khóa cứng chiều cao tối đa ngay khi khởi tạo** (tuyệt đối không nhảy bố cục khi đổi comment/mốc):
-- **Header màu riêng**: đặt **Comment (`notes`) ở trên cùng**, bên dưới là **Subtitle** + mốc thời gian (hỗ trợ bước nhảy `time_step`).
-- **Nội dung nền trắng mặc định (`background: "#FFFFFF"`)**: **đơn vị (`unit`) đặt ngay trong lãnh thổ của chart**, thanh bar **vuông vức** (`radius: 0`), **không số thứ tự** (`show_rank: false`), ưu tiên cột **[Icon / Cờ / Logo] + Tên** sát nhau.
-- **Footer màu riêng**: đặt **Title** lớn ở dưới cùng, dòng **Nguồn** và **Nhạc** có thể tắt độc lập (`show_source`, `show_music`).
+Chạy thư viện **RacingBars 0.5.1** theo đồng hồ Playwright **chạy liên tục từng khung hình (`30 FPS`)** — thanh biểu đồ và trục X co dãn mượt liên tục không đứng hình snapshot, số liệu nội suy tăng/giảm từng hàng đơn vị theo mỗi frame (`tabular-nums`). Bố cục **3 phần tinh gọn có khóa cứng vùng an toàn TikTok** (`150px` lề trên + `260px` lề dưới không bao giờ đặt chữ, chiều cao Header & Footer khóa cứng sau khi tính toán cục bộ nên không bao giờ nhảy khung):
+- **Header màu riêng (lề trên cố định `150px`):** **CHỈ chứa Comment (`notes`, nếu có) + Năm / Mốc thời gian** (hỗ trợ bước nhảy `time_step`). **Bỏ hoàn toàn dòng subtitle** trên khung hình.
+- **Nội dung nền trắng mặc định (`background: "#FFFFFF"`):** thanh bar **vuông vức** (`radius: 0`), **không số thứ tự** (`show_rank: false`), ưu tiên cột **[Icon / Cờ / Logo] + Tên**, và **đơn vị (`unit`) đặt nổi (`float`) ở góc dưới bên phải ngay trong lãnh thổ chart**.
+- **Footer màu riêng (lề dưới cố định `260px`):** **CHỈ chứa Title + Nguồn (`show_source: true | false`)**. **Tắt vĩnh viễn dòng credit nhạc trên khung hình video** (`music_credit` vẫn tự động xuất vào `manifest.json` và `caption` để dán vào mô tả khi đăng).
 
 Xem [examples/browser_story.json](examples/browser_story.json) (mẫu `modern` `%`), [examples/race_countries.json](examples/race_countries.json) (mẫu `classy` kem-đen cờ quốc gia + số nguyên hàng đơn vị) và [examples/race_absolute.json](examples/race_absolute.json) (mẫu `playful` Top 20 co giãn trục).
 
@@ -354,11 +366,10 @@ Xem [examples/browser_story.json](examples/browser_story.json) (mẫu `modern` `
 |---|---|---|---|
 | `mode` | string | bắt buộc | `"data_story"` |
 | `title` | string | bắt buộc | `1..70` ký tự — hiển thị lớn ở **Footer (dưới cùng)** |
-| `subtitle` (hoặc `scope`) | string | bắt buộc 1 trong 2 | `1..65` ký tự — hiển thị ở **Header** (dùng `subtitle` hoặc `scope` đều được) |
+| `subtitle` / `scope` | string | `""` | Tùy chọn (giữ tương thích ngược JSON cũ, **không hiển thị trên khung hình video**) |
 | `source_label` | string | `""` | `0..60` ký tự (bắt buộc nếu `show_source: true`; có thể để trống khi `show_source: false`) |
 | `source_url` | string | `""` | Link nguồn lưu vào manifest |
-| `show_source` | bool | `true` | Đặt `false` để tắt dòng nguồn trên video |
-| `show_music` | bool | `true` | Đặt `false` để tắt dòng credit nhạc trên video |
+| `show_source` | bool | `true` | Bật/tắt dòng nguồn ở Footer |
 | `style_preset` | enum | `"modern"` | `"modern"` (hiện đại: đen-trắng-đỏ), `"classy"` (kem-đen + vàng đồng), `"playful"` (vui nhộn: san hô-vàng cúc nhiều màu). Có thể ghi đè từng màu qua `theme.*`. |
 | `time_step` | int \| `null` | `null` | `1..1000` — chế độ bước nhảy đơn vị thời gian hiển thị (vd `1`, `2`, `5`, `10`, `100` năm/tháng/ngày tùy định dạng `periods`). Để `null` để hiện đúng nhãn mốc `periods`/`date_labels`. |
 | `data_mode` | enum | `"percent"` | `"percent"` (giá trị `0..100`, `unit` tự là `"%"`, không chấp nhận `unit` khác) \| `"absolute"` (số không âm `0..1e15`, **không** dùng `unit: "%"`) |
@@ -607,11 +618,14 @@ Xem [examples/reddit_scrape.json](examples/reddit_scrape.json):
 - **`vn_nature`**: `halong_bay_drone`, `ninh_binh_trangan_4k`, `sapa_above_clouds_drone`
 
 ### 9.5. Kho Nhạc Nền (`bgm_track`)
-- **9 bản nhạc CC BY 4.0 chia theo 3 nhóm mood** (Kevin MacLeod — [incompetech.com](https://incompetech.com/); khi đăng video nhớ giữ dòng `music_credit` tự nối vào `caption`):
-  - **Nhóm `"chess"` (`assets/bgm/chess/`, mặc định cho `chess_replay`):** `measured_paces` (Measured Paces — tối giản trí tuệ), `the_escalation` (The Escalation — dồn dập kịch tính), `constance` (Constance — cao trào tàn cuộc).
+- **15 bản nhạc CC BY 4.0 chia theo 6 nhóm mood/theme** (Kevin MacLeod — [incompetech.com](https://incompetech.com/); khi đăng video nhớ giữ dòng `music_credit` tự nối vào `caption`):
+  - **Nhóm `"chess"` (`assets/bgm/chess/`, tự động khớp Chess `style_preset: "classic"`):** `measured_paces` (Measured Paces — tối giản trí tuệ), `the_escalation` (The Escalation — dồn dập kịch tính), `constance` (Constance — cao trào tàn cuộc).
+  - **Nhóm `"chess_pop"` (`assets/bgm/chess_pop/`, tự động khớp Chess `style_preset: "modern_pop"`):** `funk_game_loop` (Funk Game Loop — funky pop-art groove), `pamgaea` (Pamgaea — pop năng động trẻ trung).
+  - **Nhóm `"chess_8bit"` (`assets/bgm/chess_8bit/`, tự động khớp Chess `style_preset: "8bit"`):** `bit_quest` (Bit Quest — chiptune 8-bit cổ điển), `8bit_dungeon_boss` (8bit Dungeon Boss — nhạc đánh boss 8-bit kịch tính).
+  - **Nhóm `"chess_avant"` (`assets/bgm/chess_avant/`, tự động khớp Chess `style_preset: "avant"`):** `cool_vibes` (Cool Vibes — vibraphone & jazz bảo tàng tối giản), `bass_walker` (Bass Walker — double-bass nghệ thuật).
   - **Nhóm `"trivia"` (`assets/bgm/trivia/`, mặc định cho `quiz`):** `lobby_time` (Lobby Time — studio sạch sang), `cipher` (Cipher — nhịp đếm suy nghĩ), `funkorama` (Funkorama — vui nhộn phản xạ nhanh).
   - **Nhóm `"cinematic"` (`assets/bgm/cinematic/`, mặc định cho `data_story`):** `five_armies` (Five Armies — hùng tráng), `impact_prelude` (Impact Prelude — khám phá), `interloper` (Interloper — hồi hộp).
-  - Truyền `"chess"`, `"trivia"` hoặc `"cinematic"` để chọn ngẫu nhiên trong nhóm, hoặc truyền trực tiếp tên từng bài.
+  - **Khuyến nghị cho Muse AI:** Với Chess, luôn dùng cặp `style_preset` + nhóm nhạc khớp nhau (hoặc **bỏ trống `bgm_track`** để Su Studio tự chọn đúng nhạc của theme). Có thể truyền tên nhóm (`"chess"`, `"chess_pop"`, `"chess_8bit"`, `"chess_avant"`, `"trivia"`, `"cinematic"`) để chọn ngẫu nhiên trong nhóm, hoặc truyền trực tiếp tên từng bài.
 - **8 bản nhạc nền trong `assets/bgm/`** (dùng được cho mọi chế độ):
   - Remix Việt: `em_da_biet_x_khong_sao_ma_em_day_roi_remix`, `roi_em_se_gap_mot_chang_trai_khac_remix`
   - Nhạc nền kể chuyện/hài: `fluffing_a_duck`, `investigations_detective`, `monkeys_spinning_monkeys`, `scheming_weasel`, `sneaky_snitch`, `wii_shop_chill_story`

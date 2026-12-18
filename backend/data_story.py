@@ -19,7 +19,7 @@ from .models import RenderConfig
 from .renderer import _extract_standard_wav, _pick_bgm_track
 
 FPS = 30
-# Toàn bộ 9 bản nhạc Kevin MacLeod CC BY 4.0 chia theo 3 nhóm mood (cinematic, chess, trivia).
+# Toàn bộ 15 bản nhạc Kevin MacLeod CC BY 4.0 chia theo 6 nhóm mood/theme.
 BGM_GROUPS: dict[str, dict[str, str]] = {
     "cinematic": {
         "impact_prelude": "Impact Prelude",
@@ -30,6 +30,18 @@ BGM_GROUPS: dict[str, dict[str, str]] = {
         "measured_paces": "Measured Paces",
         "the_escalation": "The Escalation",
         "constance": "Constance",
+    },
+    "chess_pop": {
+        "funk_game_loop": "Funk Game Loop",
+        "pamgaea": "Pamgaea",
+    },
+    "chess_8bit": {
+        "bit_quest": "Bit Quest",
+        "8bit_dungeon_boss": "8bit Dungeon Boss",
+    },
+    "chess_avant": {
+        "cool_vibes": "Cool Vibes",
+        "bass_walker": "Bass Walker",
     },
     "trivia": {
         "lobby_time": "Lobby Time",
@@ -243,7 +255,7 @@ class DataStory(BaseModel):
     source_label: str = Field(default="", max_length=60)
     source_url: str = ""
     show_source: bool = True
-    show_music: bool = True
+    show_music: bool = False
     style_preset: Literal["modern", "classy", "playful"] = "modern"
     time_step: int | None = Field(default=None, ge=1, le=1000)
     data_mode: Literal["percent", "absolute"] = "percent"
@@ -277,11 +289,12 @@ class DataStory(BaseModel):
 
     @model_validator(mode="after")
     def validate_story(self):
+        # Giữ subtitle/scope tương thích ngược nhưng không bắt buộc và không hiển thị lên video.
         header_sub = (self.subtitle or self.scope).strip()
-        if not header_sub:
-            raise ValueError("Cần subtitle (hoặc scope) hiển thị ở phần đầu.")
         self.subtitle = header_sub
         self.scope = header_sub
+        # Tắt vĩnh viễn dòng credit nhạc trên khung hình video (vẫn giữ music_credit trong manifest/caption).
+        self.show_music = False
         if self.show_source and not self.source_label:
             raise ValueError("Cần source_label khi show_source=true (hoặc đặt show_source=false).")
         if self.decimals is None:

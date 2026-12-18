@@ -3,10 +3,10 @@ import { Brain, ChartBar, Clapperboard, Crown, Download, FileJson, Loader2, LogI
 import { api } from '../api';
 
 const formats = [
-  ['browser_story', 'Bar chart race', 'race', 'Đặt subtitle trên cùng, title dưới cùng, nền nội dung trắng và thanh vuông vức. Hỗ trợ cờ quốc gia (flag:ru, 🇻🇳) và số chạy liên tục.'],
-  ['race_countries', 'Cờ quốc gia', 'race_countries', 'Mẫu cờ + tên quốc gia chạy liên tục từng hàng đơn vị. Muse chỉnh màu từng phần qua theme.header_bg, background, footer_bg.'],
+  ['browser_story', 'Bar chart race', 'race', 'Bố cục 3 phần có vùng an toàn TikTok (150px trên / 260px dưới): Header chỉ chứa Comment + Năm, Chart có đơn vị nổi góc dưới phải, Footer chỉ Title + Nguồn.'],
+  ['race_countries', 'Cờ quốc gia', 'race_countries', 'Mẫu cờ + tên quốc gia chạy liên tục từng hàng đơn vị. Muse chọn style_preset (modern, classy, playful) hoặc chỉnh màu riêng qua theme.'],
   ['race_absolute', 'Top 20', 'race_absolute', 'Mẫu số tuyệt đối 20 ứng viên. Đặt top_n để đổi số hàng và scale_mode để chọn trục tự co giãn hoặc cố định.'],
-  ['chess_replay', 'Chess Replay', 'chess_replay', 'Nhịp 1 dùng chess_analyze để lấy đánh giá Stockfish. Nhịp 2 biên tập viên chọn pauses, notes và move_labels rồi xuất video.'],
+  ['chess_replay', 'Chess Replay', 'chess_replay', 'Nhịp 1 dùng chess_analyze lấy đánh giá Stockfish. Nhịp 2 chọn style_preset (classic, modern_pop, 8bit, avant), pauses, notes rồi xuất video.'],
   ['quiz', 'Quiz / Trivia', 'quiz', 'Mỗi câu có 2–5 lựa chọn. Điền chữ A–E vào answer và lời giải vào explanation. Có thể đặt thời gian riêng cho từng câu.'],
   ['reddit_live', 'Reddit từ link', 'reddit_live', 'Dùng permalink từ bản quét. Muse viết bản dịch trong translation và lời đọc trong tts_text.'],
   ['reddit', 'Ảnh chụp Reddit', 'reddit', 'Đặt vùng crop trên ảnh gốc và text_box trên phần đã cắt. Các tọa độ tính bằng pixel.'],
@@ -20,13 +20,26 @@ const racePresets = {
   playful: 'Vui nhộn (Nhiều màu)',
 };
 
+const chessPresets = {
+  classic: 'Classic · Kem–Đen',
+  modern_pop: 'Modern Pop · Anarcandy',
+  '8bit': '8-Bit · Pixel Arcade',
+  avant: 'Avant · Swiss Gallery',
+};
+
 const tracks = {
   five_armies: ['cinematic', 'Cinematic · Five Armies'],
   impact_prelude: ['cinematic', 'Cinematic · Impact Prelude'],
   interloper: ['cinematic', 'Cinematic · Interloper'],
-  measured_paces: ['chess', 'Chess · Measured Paces'],
-  the_escalation: ['chess', 'Chess · The Escalation'],
-  constance: ['chess', 'Chess · Constance'],
+  measured_paces: ['chess', 'Chess Classic · Measured Paces'],
+  the_escalation: ['chess', 'Chess Classic · The Escalation'],
+  constance: ['chess', 'Chess Classic · Constance'],
+  funk_game_loop: ['chess_pop', 'Chess Pop · Funk Game Loop'],
+  pamgaea: ['chess_pop', 'Chess Pop · Pamgaea'],
+  bit_quest: ['chess_8bit', 'Chess 8-Bit · Bit Quest'],
+  '8bit_dungeon_boss': ['chess_8bit', 'Chess 8-Bit · Dungeon Boss'],
+  cool_vibes: ['chess_avant', 'Chess Avant · Cool Vibes'],
+  bass_walker: ['chess_avant', 'Chess Avant · Bass Walker'],
   lobby_time: ['trivia', 'Trivia · Lobby Time'],
   cipher: ['trivia', 'Trivia · Cipher'],
   funkorama: ['trivia', 'Trivia · Funkorama'],
@@ -144,6 +157,11 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
               readOnly={busy} value={draft} onChange={e => update(e.target.value)} spellCheck={false}/>
           </div>
           {chess && <fieldset disabled={busy} className="mt-4 flex flex-wrap gap-3 items-center text-sm">
+            <label htmlFor="chess-style" className="text-zinc-400">Theme</label>
+            <select id="chess-style" className="bg-zinc-900 rounded-lg px-3 py-2" value={base.style_preset || 'classic'}
+              onChange={e => editField('style_preset', e.target.value)}>
+              {Object.entries(chessPresets).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            </select>
             <label htmlFor="orientation" className="text-zinc-400">Góc nhìn</label>
             <select id="orientation" className="bg-zinc-900 rounded-lg px-3 py-2" value={base.orientation || 'white'}
               onChange={e => editField('orientation', e.target.value)}>
@@ -182,11 +200,10 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
               onChange={e => editField('style_preset', e.target.value)}>
               {Object.entries(racePresets).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
             </select>
-            {[['show_source', 'Hiện nguồn'], ['show_music', 'Hiện nhạc']].map(([name, caption]) =>
-              <label key={name} className="inline-flex items-center gap-2">
-                <input type="checkbox" className="accent-lime-400" checked={base[name] !== false}
-                  onChange={e => editField(name, e.target.checked)}/>{caption}
-              </label>)}
+            <label className="inline-flex items-center gap-2">
+              <input type="checkbox" className="accent-lime-400" checked={base.show_source !== false}
+                onChange={e => editField('show_source', e.target.checked)}/>Hiện nguồn
+            </label>
           </fieldset>}
           {(chess || quiz) && <fieldset disabled={busy} className="mt-4 flex flex-wrap gap-4 items-center text-sm">
             {(chess ? [['move_seconds', 'Mỗi lượt', 1.2, 0.4], ['hold_end', 'Giữ cuối', 2, 0]]
@@ -202,11 +219,14 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
             <label htmlFor="score" className="text-zinc-400">Nhạc nền</label>
             <select id="score" value={track || (chess ? 'chess' : quiz ? 'trivia' : 'cinematic')} disabled={busy}
               className="bg-zinc-900 rounded-lg px-3 py-2" onChange={e => editField('bgm_track', e.target.value)}>
-              <option value="chess">Nhóm Chess (ngẫu nhiên)</option>
+              <option value="chess">Nhóm Chess Classic (ngẫu nhiên)</option>
+              <option value="chess_pop">Nhóm Chess Pop (ngẫu nhiên)</option>
+              <option value="chess_8bit">Nhóm Chess 8-Bit (ngẫu nhiên)</option>
+              <option value="chess_avant">Nhóm Chess Avant (ngẫu nhiên)</option>
               <option value="trivia">Nhóm Trivia (ngẫu nhiên)</option>
               <option value="cinematic">Nhóm Cinematic (ngẫu nhiên)</option>
               {Object.entries(tracks).map(([id, [, name]]) => <option key={id} value={id}>{name}</option>)}
-              {track && ![...Object.keys(tracks), 'none', 'cinematic', 'chess', 'trivia'].includes(track) && <option>{track}</option>}
+              {track && ![...Object.keys(tracks), 'none', 'cinematic', 'chess', 'chess_pop', 'chess_8bit', 'chess_avant', 'trivia'].includes(track) && <option>{track}</option>}
               <option value="none">Tắt nhạc</option>
             </select>
             {Object.hasOwn(tracks, track) && <audio className="h-9 w-60" aria-label="Nghe thử nhạc nền" controls

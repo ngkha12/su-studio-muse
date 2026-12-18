@@ -11,44 +11,40 @@ body{
   font-family:Vietnam,sans-serif;
   background:var(--background);color:var(--text);
 }
-/* PHẦN 1: HEADER MÀU — COMMENT NẰM TRÊN CÙNG + SUBTITLE + MỐC THỜI GIAN (KHÓA CỨNG CHIỀU CAO) */
+/* PHẦN 1: HEADER MÀU — CHỈ CHỨA COMMENT (NẾU CÓ) + MỐC THỜI GIAN · VÙNG AN TOÀN TIKTOK 150PX PHÍA TRÊN */
 header{
   flex:0 0 auto;overflow:hidden;position:relative;z-index:2;
   background:var(--header_bg);color:var(--header_text);
-  padding:66px 64px 26px;
-  display:flex;flex-direction:column;gap:14px;
+  padding:150px 64px 24px;
+  display:flex;align-items:center;justify-content:space-between;gap:24px;
 }
+.header-left{display:flex;align-items:center;gap:16px;min-width:0;flex:1}
+.header-bar{width:8px;min-height:46px;align-self:stretch;background:var(--accent);flex-shrink:0}
+.header-left.empty .header-bar{display:none}
 #note{
   font-size:32px;line-height:1.25;letter-spacing:-.02em;
-  color:var(--header_text);overflow:hidden;
-}
-.header-row{display:flex;align-items:center;justify-content:space-between;gap:24px}
-.header-left{display:flex;align-items:center;gap:16px;min-width:0;flex:1}
-.header-bar{width:8px;height:44px;background:var(--accent);flex-shrink:0}
-#subtitle{
-  font-size:30px;line-height:1.2;letter-spacing:-.015em;
-  color:var(--header_muted);overflow:hidden;
+  color:var(--header_text);overflow:hidden;flex:1;
 }
 #year{
   flex-shrink:0;text-align:right;
   font-family:VietnamBlack,Vietnam,sans-serif;
-  font-size:64px;line-height:1;letter-spacing:-.04em;
+  font-size:68px;line-height:1;letter-spacing:-.04em;
   color:var(--accent);font-variant-numeric:tabular-nums;
   max-width:340px;white-space:nowrap;
 }
 
-/* PHẦN 2: NỘI DUNG BIỂU ĐỒ NỀN TRẮNG — ĐƠN VỊ NẰM TRONG LÃNH THỔ CHART, BAR VUÔNG VỨC */
+/* PHẦN 2: NỘI DUNG BIỂU ĐỒ NỀN TRẮNG — ĐƠN VỊ NỔI GÓC DƯỚI PHẢI TRONG LÃNH THỔ CHART, BAR VUÔNG VỨC */
 main{
   flex:1 1 auto;min-height:0;overflow:hidden;
   background:var(--background);
-  padding:18px 54px 16px;
+  padding:16px 54px 16px;
   display:flex;flex-direction:column;position:relative;
 }
 #chart-unit{
-  flex:0 0 auto;text-align:right;
-  font-size:23px;line-height:1.2;
-  color:var(--muted);
-  margin:0 0 4px;
+  position:absolute;right:54px;bottom:16px;z-index:4;pointer-events:none;
+  font-size:24px;line-height:1.2;letter-spacing:-.01em;
+  color:var(--muted);background:var(--background);
+  padding:4px 10px;opacity:.94;
 }
 #chart-unit:empty{display:none}
 #race{flex:1 1 auto;min-height:0;width:100%;display:flex;align-items:center;justify-content:center}
@@ -79,53 +75,48 @@ main{
 #timeline{flex:0 0 8px;width:100%;background:var(--grid);overflow:hidden;position:relative;z-index:2}
 #timeline div{background:var(--accent);height:100%;width:100%;transform-origin:left;transform:scaleX(0)}
 
-/* PHẦN 3: FOOTER MÀU — TITLE DƯỚI CÙNG + NGUỒN/NHẠC (KHÓA CỨNG CHIỀU CAO, TẮT ĐƯỢC NGUỒN & NHẠC) */
+/* PHẦN 3: FOOTER MÀU — CHỈ TITLE + NGUỒN (BẬT/TẮT), TẮT VĨNH VIỄN DÒNG NHẠC · VÙNG AN TOÀN TIKTOK 260PX PHÍA DƯỚI */
 footer{
   flex:0 0 auto;overflow:hidden;position:relative;z-index:2;
   background:var(--footer_bg);color:var(--footer_text);
-  padding:30px 64px 48px;
-  display:flex;flex-direction:column;gap:14px;
+  padding:24px 64px 260px;
+  display:flex;flex-direction:column;gap:12px;
 }
 h1{
   margin:0;
   font-family:VietnamBlack,Vietnam,sans-serif;
-  font-size:66px;line-height:1.12;letter-spacing:-.04em;
-  color:var(--footer_text);max-height:152px;text-wrap:balance;
+  font-size:60px;line-height:1.12;letter-spacing:-.04em;
+  color:var(--footer_text);max-height:138px;text-wrap:balance;
 }
 .footer-meta{
   display:flex;flex-direction:column;gap:6px;
-  border-top:1px solid #0000001F;padding-top:12px;
+  border-top:1px solid #0000001F;padding-top:10px;
 }
 .footer-meta.dark-rule{border-top-color:#FFFFFF22}
 .footer-meta.hidden{display:none}
-#source{color:var(--footer_muted);font-size:25px;white-space:nowrap;overflow:hidden}
+#source{color:var(--footer_muted);font-size:24px;white-space:nowrap;overflow:hidden}
 #source:empty{display:none}
-#music{color:var(--footer_muted);opacity:.82;font-size:20px;white-space:nowrap;overflow:hidden}
-#music:empty{display:none}
 
-.dense header{padding:54px 60px 20px;gap:10px}
+.dense header{padding:150px 60px 18px;gap:18px}
 .dense #note{font-size:28px}
-.dense #subtitle{font-size:26px}
-.dense #year{font-size:54px}
-.dense main{padding:12px 46px 10px}
-.dense footer{padding:24px 60px 40px;gap:10px}
-.dense h1{font-size:54px;max-height:122px}
+.dense #year{font-size:58px}
+.dense main{padding:10px 46px 10px}
+.dense #chart-unit{right:46px;bottom:10px;font-size:22px}
+.dense footer{padding:20px 60px 260px;gap:10px}
+.dense h1{font-size:52px;max-height:118px}
 </style>
 
 <header>
-  <div id="note"></div>
-  <div class="header-row">
-    <div class="header-left">
-      <div class="header-bar"></div>
-      <div id="subtitle"></div>
-    </div>
-    <div id="year"></div>
+  <div class="header-left">
+    <div class="header-bar"></div>
+    <div id="note"></div>
   </div>
+  <div id="year"></div>
 </header>
 
 <main>
-  <div id="chart-unit"></div>
   <div id="race"></div>
+  <div id="chart-unit"></div>
 </main>
 
 <div id="timeline"><div></div></div>
@@ -134,7 +125,6 @@ h1{
   <h1></h1>
   <div class="footer-meta">
     <div id="source"></div>
-    <div id="music"></div>
   </div>
 </footer>
 
@@ -219,44 +209,42 @@ async function mount(story, tickDuration, music) {
   // Tính chiều cao cực đại cho #note & #year trên toàn bộ ván rồi KHÓA CỨNG Header + Footer để không bao giờ nhảy!
   const allNotes = Object.values(story.notes || {}).filter(Boolean);
   const noteEl = get('#note');
-  const noteMaxH = dense ? 74 : 88;
+  const headerLeft = get('.header-left');
+  const allLabels = story.periods.map((d) => story.date_labels[d] || d);
+  const longestYear = allLabels.reduce((a, b) => (b.length > a.length ? b : a), allLabels[0]);
+  fit('#year', longestYear, 340, 82);
+  const yearRect = get('#year').getBoundingClientRect();
+  const yearMinW = Math.ceil(yearRect.width);
+  get('#year').style.minWidth = yearMinW + 'px';
+  fit('#year', allLabels[0], 340, 82);
+
+  const noteMaxW = Math.max(460, 952 - yearMinW - 48);
+  const noteMaxH = dense ? 80 : 94;
   if (allNotes.length) {
     let worstNoteH = 0;
     for (const txt of allNotes) {
-      fit('#note', txt, 952, noteMaxH);
+      fit('#note', txt, noteMaxW, noteMaxH);
       worstNoteH = Math.max(worstNoteH, noteEl.getBoundingClientRect().height);
     }
     noteEl.style.height = Math.ceil(worstNoteH) + 'px';
     const firstNoteKey = story.periods.find((d) => Object.hasOwn(story.notes, d));
-    fit('#note', firstNoteKey ? story.notes[firstNoteKey] : '', 952, noteMaxH);
+    fit('#note', firstNoteKey ? story.notes[firstNoteKey] : '', noteMaxW, noteMaxH);
   } else {
+    headerLeft.classList.add('empty');
     noteEl.style.display = 'none';
   }
 
-  const allLabels = story.periods.map((d) => story.date_labels[d] || d);
-  const longestYear = allLabels.reduce((a, b) => (b.length > a.length ? b : a), allLabels[0]);
-  fit('#year', longestYear, 340, 80);
-  const yearRect = get('#year').getBoundingClientRect();
-  get('#year').style.minWidth = Math.ceil(yearRect.width) + 'px';
-  fit('#year', allLabels[0], 340, 80);
-
-  const sub = story.subtitle || story.scope || '';
-  fit('#subtitle', sub, 600, dense ? 68 : 78);
-
-  // Đơn vị nằm ngay trong lãnh thổ của chart
+  // Đơn vị đặt nổi ở góc dưới phải ngay trong lãnh thổ của chart
   get('#chart-unit').textContent = story.unit ? 'Đơn vị: ' + story.unit : '';
 
-  // Footer: Title dưới cùng + Nguồn/Nhạc (ẩn sạch nếu show_source/show_music = false)
-  fit('h1', story.title, 952, dense ? 122 : 152);
+  // Footer: CHỈ Title + Nguồn (tắt vĩnh viễn dòng credit nhạc trên video)
+  fit('h1', story.title, 952, dense ? 118 : 138);
   const showSource = story.show_source !== false && Boolean(story.source_label);
-  const showMusic = story.show_music !== false && Boolean(music);
   const metaEl = get('.footer-meta');
   metaEl.classList.toggle('dark-rule', isDarkHex(story.theme.footer_bg));
-  if (showSource) fit('#source', 'Nguồn: ' + story.source_label, 952, 40);
+  if (showSource) fit('#source', 'Nguồn: ' + story.source_label, 952, 38);
   else get('#source').textContent = '';
-  if (showMusic) fit('#music', 'Nhạc: ' + music + ' · Kevin MacLeod (incompetech.com) · CC BY 4.0', 952, 32);
-  else get('#music').textContent = '';
-  metaEl.classList.toggle('hidden', !showSource && !showMusic);
+  metaEl.classList.toggle('hidden', !showSource);
 
   // KHÓA CỨNG chiều cao tuyệt đối cho cả Header & Footer sau khi đã tính toán cục bộ xong!
   const headerEl = get('header');
@@ -454,7 +442,7 @@ async function mount(story, tickDuration, music) {
         .slice(0, displayPeriod + 1)
         .reverse()
         .find((d) => Object.hasOwn(story.notes, d));
-      fit('#note', noteKey ? story.notes[noteKey] : '', 952, noteMaxH);
+      fit('#note', noteKey ? story.notes[noteKey] : '', noteMaxW, noteMaxH);
       previousNotePeriod = displayPeriod;
     }
 

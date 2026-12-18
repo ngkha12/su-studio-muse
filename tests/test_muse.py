@@ -33,11 +33,12 @@ class RaceTest(unittest.TestCase):
         self.assertEqual((countries.subtitle, countries.scope), ("Tổng số đầu đạn & kho dự trữ ước tính",) * 2)
         self.assertEqual((countries.style_preset, countries.time_step), ("classy", 1))
         self.assertEqual(countries.series[0].icon, "flag:ru")
-        # Hỗ trợ tắt nguồn & tắt nhạc, simple-icons, @iconify-json/logos và Google S2 favicon theo tên miền
+        # Hỗ trợ bỏ subtitle, tắt nguồn, simple-icons, @iconify-json/logos và Google S2 favicon theo tên miền
         mixed = DataStory(**(example("race_countries") | {
+            "subtitle": "",
+            "scope": "",
             "source_label": "",
             "show_source": False,
-            "show_music": False,
             "time_step": 5,
             "series": [
                 {"name": "YouTube", "icon": "si:youtube", "color": "#DC2626", "values": [100, 145]},
@@ -48,10 +49,10 @@ class RaceTest(unittest.TestCase):
             "periods": ["2015", "2025"],
             "notes": {},
         }))
-        self.assertEqual((mixed.show_source, mixed.show_music, mixed.time_step), (False, False, 5))
+        self.assertEqual((mixed.subtitle, mixed.show_source, mixed.show_music, mixed.time_step), ("", False, False, 5))
         self.assertEqual(_resolve_icon_kind("shopee.vn"), "domain:shopee.vn")
         self.assertEqual(set(RACE_STYLE_PRESETS), {"modern", "classy", "playful"})
-        self.assertEqual(set(BGM_GROUPS), {"cinematic", "chess", "trivia"})
+        self.assertEqual(set(BGM_GROUPS), {"cinematic", "chess", "chess_pop", "chess_8bit", "chess_avant", "trivia"})
         for track in SCORES:
             self.assertTrue((BASE_DIR / "assets/bgm" / SCORE_DIR[track] / f"{track}.mp3").is_file())
 

@@ -10,6 +10,23 @@
       font-family: Heavy;
       src: url(../assets/fonts/BeVietnamPro-Black.ttf);
     }
+    @font-face {
+      font-family: PopDisplay;
+      src: url(../assets/fonts/PaytoneOne-Regular.ttf);
+    }
+    @font-face {
+      font-family: PixelDisplay;
+      src: url(../assets/fonts/VT323-Regular.ttf);
+    }
+    @font-face {
+      font-family: PixelTech;
+      src: url(../assets/fonts/ChakraPetch-Bold.ttf);
+    }
+    @font-face {
+      font-family: GallerySerif;
+      src: url(../assets/fonts/PlayfairDisplay.ttf);
+      font-weight: 700 900;
+    }
     body {
       margin: 0;
     }
@@ -35,8 +52,11 @@
       g.arc(x, y, r, 0, Math.PI * 2);
       g.fill();
     }
+    function fontSpec(size, face) {
+      return (face === 'GallerySerif' ? '900 ' : '') + size + 'px ' + face;
+    }
     function text(value, x, y, size, color, align = 'left', face = 'Viet') {
-      g.font = size + 'px ' + face;
+      g.font = fontSpec(size, face);
       g.textAlign = align;
       g.textBaseline = 'middle';
       g.fillStyle = color;
@@ -46,7 +66,7 @@
     function fit(value, x, y, width, height, size, color, align = 'left', face = 'Viet') {
       if (!value) return;
       for (let n = size; n >= 23; n -= 2) {
-        g.font = n + 'px ' + face;
+        g.font = fontSpec(n, face);
         const lines = [];
         let line = '';
         for (const word of value.split(/\s+/)) {
@@ -65,11 +85,39 @@
       }
       throw Error('Nội dung quá dài để hiển thị: ' + value.slice(0, 50));
     }
+    const pieceSprites = {};
+    async function loadPieceSet(setName, uris) {
+      if (!setName || setName === 'classic') return;
+      const codes = ['wK', 'wQ', 'wR', 'wB', 'wN', 'wP', 'bK', 'bQ', 'bR', 'bB', 'bN', 'bP'];
+      await Promise.all(
+        codes.map(
+          (code) =>
+            new Promise((resolve, reject) => {
+              const img = new Image();
+              img.onload = () => {
+                pieceSprites[code] = img;
+                resolve();
+              };
+              img.onerror = () => reject(new Error('Không tải được quân cờ: ' + setName + '/' + code));
+              img.src = (uris && uris[code]) || `../assets/chess/pieces/${setName}/${code}.svg`;
+            }),
+        ),
+      );
+    }
     async function setup(config, timeline, rate) {
       story = config;
       cues = timeline;
       fps = rate;
-      await Promise.all(['Viet', 'Heavy'].map((face) => document.fonts.load('60px ' + face)));
+      const fonts = ['Viet', 'Heavy'];
+      if (story.style) {
+        for (const f of [story.style.font_body, story.style.font_display, story.style.font_coord]) {
+          if (f && !fonts.includes(f)) fonts.push(f);
+        }
+      }
+      await Promise.all(
+        fonts.map((face) => document.fonts.load((face === 'GallerySerif' ? '900 ' : '') + '60px ' + face)),
+      );
+      if (story.style?.piece_set) await loadPieceSet(story.style.piece_set, story.piece_uris);
     }
     function drawFrame(f) {
       const idx = cues.findIndex((c) => f < c.end);

@@ -7,12 +7,12 @@
   "move_seconds": 2.2,
   "hold_end": 1,
   "stockfish_depth": 14,
+  "style_preset": "classic",
   "dramatic_brilliant": true,
   "show_move_notation": false,
   "pauses": {
     "1": {
       "seconds": 4,
-      "cta": "DỪNG VIDEO · SUY NGHĨ",
       "prompt": "Dừng video lại và tìm nước thí hậu thiên tài cho Trắng!",
       "show_countdown": true
     }
