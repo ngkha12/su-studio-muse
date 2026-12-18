@@ -1,0 +1,114 @@
+{
+  "mode": "data_story",
+  "title": "Cuộc đua trình duyệt",
+  "source_label": "W3Schools · Browser Statistics",
+  "source_url": "https://www.w3schools.com/browsers/default.asp",
+  "scope": "Lượt truy cập W3Schools",
+  "unit": "%",
+  "bgm_track": "five_armies",
+  "bgm_volume": 0.37,
+  "bgm_start_sec": 40,
+  "bgm_fade_out_sec": 1.4,
+  "send_telegram": false,
+  "periods": [
+    "2009",
+    "2010",
+    "2011",
+    "2012",
+    "2013",
+    "2014",
+    "2015"
+  ],
+  "series": [
+    {
+      "name": "Chrome",
+      "color": "#32C88E",
+      "values": [
+        6.5,
+        16.7,
+        29.4,
+        42.9,
+        52.8,
+        59.8,
+        63.3
+      ],
+      "icon": "chrome"
+    },
+    {
+      "name": "Firefox",
+      "color": "#FF7634",
+      "values": [
+        47.9,
+        46.4,
+        42,
+        33.7,
+        28.9,
+        24.9,
+        21.6
+      ],
+      "icon": "firefox"
+    },
+    {
+      "name": "IE",
+      "color": "#4193FF",
+      "values": [
+        39.4,
+        30.4,
+        22,
+        16.3,
+        11.8,
+        8.5,
+        6.5
+      ],
+      "icon": "internet-explorer_9-11"
+    },
+    {
+      "name": "Safari",
+      "color": "#9D88FA",
+      "values": [
+        3.3,
+        3.4,
+        3.6,
+        3.9,
+        3.6,
+        3.5,
+        4.9
+      ],
+      "icon": "safari"
+    },
+    {
+      "name": "Opera",
+      "color": "#F34E68",
+      "values": [
+        2.1,
+        2.3,
+        2.4,
+        2.1,
+        1.6,
+        1.7,
+        2.5
+      ],
+      "icon": "opera"
+    }
+  ],
+  "duration": 16,
+  "notes": {
+    "2009": "Firefox dẫn đầu. Chrome mới chiếm 6,5%.",
+    "2011": "Chrome vượt Internet Explorer, vươn lên thứ hai.",
+    "2012": "Chrome vượt Firefox với 42,9% lượt truy cập.",
+    "2013": "Hơn một nửa lượt truy cập đến từ Chrome.",
+    "2015": "Trong 6 năm, Chrome tăng 56,8 điểm phần trăm.",
+    "2010": "Firefox vẫn dẫn đầu với 46,4%.",
+    "2014": "Tỷ lệ của Chrome đã gần chạm 60%."
+  },
+  "data_mode": "percent",
+  "scale_mode": "auto",
+  "top_n": 5,
+  "show_rank": true,
+  "decimals": 1,
+  "theme": {
+    "background": "#FAFAF7",
+    "accent": "#2055CF",
+    "radius": 10
+  }
+}

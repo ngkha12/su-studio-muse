@@ -1,0 +1,152 @@
+import { useEffect, useState } from 'react';
+import { ChartBar, Clapperboard, Download, FileJson, Loader2, LogIn, MessagesSquare, RotateCcw } from 'lucide-react';
+import { api } from '../api';
+
+const formats = [
+  ['browser_story', 'Bar chart race', 'race', 'Đặt các mốc trong periods. Thứ tự số liệu trong values phải trùng với thứ tự các mốc.'],
+  ['race_absolute', 'Top 20', 'race_absolute', 'Mẫu số tuyệt đối giả lập. Đặt top_n để đổi số hàng và scale_mode để chọn trục tự co giãn hoặc cố định.'],
+  ['reddit_live', 'Reddit từ link', 'reddit_live', 'Dùng permalink từ bản quét. Muse viết bản dịch trong translation và lời đọc trong tts_text.'],
+  ['reddit', 'Ảnh chụp Reddit', 'reddit', 'Đặt vùng crop trên ảnh gốc và text_box trên phần đã cắt. Các tọa độ tính bằng pixel.'],
+  ['reddit_scrape', 'Quét Reddit', null, 'Đổi reddit_url để lấy bài và bình luận cấp một. Tải JSON kết quả cho Muse chọn bình luận và dịch.'],
+  ['reddit_login', 'Phiên Reddit', null, 'Muse dùng mode login để kiểm tra phiên. Đặt renew thành true để đăng nhập lại trên máy.'],
+];
+
+const tracks = {
+  five_armies: 'Five Armies · Hùng tráng',
+  impact_prelude: 'Impact Prelude · Khám phá',
+  interloper: 'Interloper · Hồi hộp',
+};
+
+export default function MuseTab({ health, onDone, onRefreshHealth }) {
+  const [examples, setExamples] = useState({});
+  const [drafts, setDrafts] = useState({});
+  const [selected, setSelected] = useState(0);
+  const [job, setJob] = useState(null);
+  const [error, setError] = useState('');
+  const [key, label, poster, hint] = formats[selected];
+  const busy = job?.status === 'running';
+  const draft = drafts[key] ?? examples[key] ?? '';
+
+  let config;
+  try { config = JSON.parse(draft); } catch { /* Cho phép chỉnh JSON chưa hoàn tất. */ }
+  const base = config?.client_payload?.payload ?? config?.payload ?? config;
+  const track = base?.bgm_track;
+  const login = base?.mode === 'login';
+  const action = login ? 'Kiểm tra phiên' : base?.mode === 'scrape' ? 'Quét bài viết' : 'Xuất video';
+
+  useEffect(() => {
+    api.museExamples().then(setExamples).catch(e => setError(e.message));
+  }, []);
+
+  useEffect(() => {
+    if (!busy || !job.job_id) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const next = await api.renderStatus(job.job_id);
+        if (!active) return;
+        setJob(next);
+        if (next.status === 'failed') setError(next.message);
+        if (next.status === 'done') { onDone(); onRefreshHealth(); }
+      } catch (e) {
+        if (active) { setError(e.message); setJob(null); }
+      }
+    }, 900);
+    return () => { active = false; clearTimeout(timer); };
+  }, [job, busy, onDone, onRefreshHealth]);
+
+  function resetResult() {
+    setJob(null);
+    setError('');
+  }
+
+  function update(text) {
+    setDrafts({ ...drafts, [key]: text });
+    resetResult();
+  }
+
+  async function run() {
+    setError('');
+    try {
+      const payload = JSON.parse(draft);
+      setJob({ status: 'running', message: 'Đang đọc JSON…', progress: 0 });
+      setJob(await api.museRender(payload));
+    } catch (e) {
+      setJob(null);
+      setError(e instanceof SyntaxError ? 'Kiểm tra cú pháp JSON. ' + e.message : e.message);
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-6xl">
+      <div className="flex flex-wrap justify-between items-end mb-5 gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-bold tracking-tight">Kịch bản Muse AI</h1>
+          <p className="text-zinc-400 text-sm mt-1">Chạy thử JSON trên máy. Video và bản quét chỉ lưu cục bộ.</p>
+        </div>
+        <span className="text-xs text-zinc-400">Reddit · {health?.reddit_logged_in ? 'Đã lưu phiên' : 'Chế độ khách'}</span>
+      </div>
+      <div className="grid lg:grid-cols-[1fr_350px] gap-6 items-start">
+        <section className="min-w-0">
+          <div className="flex flex-wrap gap-1.5 mb-4">
+            {formats.map(([id, title], i) => {
+              const Icon = i < 2 ? ChartBar : id === 'reddit_login' ? LogIn : MessagesSquare;
+              return <button type="button" key={id} disabled={busy} aria-pressed={selected === i}
+                onClick={() => { setSelected(i); resetResult(); }}
+                className="flex items-center gap-2 py-2 px-3 text-xs font-semibold text-zinc-400 hover:text-white aria-pressed:bg-white/10 aria-pressed:text-white rounded-lg">
+                <Icon size={16} className={i < 2 ? 'text-blue-400' : 'text-orange-400'}/>{title}
+              </button>;
+            })}
+          </div>
+          <div className="overflow-hidden rounded-2xl bg-[#101014] border border-white/10">
+            <div className="px-4 py-3 bg-white/[.035] flex justify-between text-xs text-zinc-400">
+              <span className="font-mono flex gap-2 items-center"><FileJson size={16}/>{key}.json</span>
+              <button type="button" disabled={busy} className="inline-flex gap-2 items-center hover:text-white"
+                onClick={() => update(examples[key])}><RotateCcw size={14}/>Khôi phục mẫu</button>
+            </div>
+            <textarea aria-label="JSON Muse AI" className="block w-full resize-y h-[48vh] min-h-72 p-5 text-[13px] font-mono leading-6 text-blue-100 outline-none focus:ring-1 focus:ring-inset focus:ring-blue-400/70"
+              readOnly={busy} value={draft} onChange={e => update(e.target.value)} spellCheck={false}/>
+          </div>
+          {base?.mode === 'data_story' && <div className="mt-4 flex flex-wrap gap-3 items-center text-sm">
+            <label htmlFor="score" className="text-zinc-400">Nhạc phim</label>
+            <select id="score" value={track || "cinematic"} disabled={busy}
+              className="bg-zinc-900 rounded-lg px-3 py-2" onChange={e => {
+                base.bgm_track = e.target.value;
+                update(JSON.stringify(config, null, 2));
+              }}>
+              <option value="cinematic">Ngẫu nhiên</option>
+              {Object.entries(tracks).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              {track && ![...Object.keys(tracks),'none','cinematic'].includes(track) && <option>{track}</option>}
+              <option value="none">Tắt nhạc</option>
+            </select>
+            {Object.hasOwn(tracks,track) && <audio className="h-9 w-60" aria-label="Nghe thử nhạc phim" controls
+              preload="none" src={'/media/assets/bgm/cinematic/'+track+'.mp3'} />}
+          </div>}
+          {error && <p role="alert" className="whitespace-pre-wrap break-words mt-3 text-rose-300 text-sm">{error}</p>}
+          <div className="mt-5 flex flex-wrap gap-5 items-center justify-between">
+            <p className="text-zinc-400 text-xs leading-5 max-w-sm">{hint}</p>
+            <button type="button" disabled={busy || !draft} onClick={run}
+              className="inline-flex gap-2 items-center bg-[#C4F82A] text-zinc-950 rounded-xl py-3 px-6 font-bold text-sm disabled:opacity-60">
+              {busy ? <Loader2 size={18} className="animate-spin"/> : <Clapperboard size={18}/>}
+              {busy ? job.progress+'%' : action}
+            </button>
+          </div>
+        </section>
+        <section className="mx-auto w-full max-w-[350px]">
+          <div className="flex justify-between mb-3 text-xs text-zinc-400"><span>{job?.message && !error ? job.message : label}</span><span>{job?.video_url ? 'MP4' : poster ? 'Khung hình mẫu' : 'JSON'}</span></div>
+          {job?.video_url ? <video className="w-full rounded-2xl" src={job.video_url} controls playsInline /> :
+            poster ? <img className="w-full rounded-2xl" src={'/muse/'+poster+'.jpg'} alt={'Khung hình mẫu '+label}/> :
+              <div className="rounded-2xl p-6 border border-white/10 text-sm text-zinc-300 leading-7">
+                <FileJson className="mb-4 text-orange-400" size={32}/>
+                {login ? 'Reddit xác nhận phiên trong trình duyệt. Tệp kết quả chỉ báo trạng thái đăng nhập.' : 'Tệp kết quả chứa bài gốc, bình luận, liên kết và danh sách giọng đọc, âm thanh.'}
+              </div>}
+          {busy && <progress aria-label="Tiến độ" className="w-full accent-lime-400 h-1.5" value={job.progress} max="100"/>}
+          {job?.manifest_url && <div className="flex gap-5 mt-4 text-sm">
+            {job.filename && <a className="text-lime-300 flex items-center gap-1" href={'/api/outputs/download/'+job.filename}><Download size={16}/>Tải MP4</a>}
+            <a href={job.manifest_url} download="manifest.json" className="flex items-center gap-1"><Download size={16}/>Tải JSON</a>
+          </div>}
+        </section>
+      </div>
+    </div>
+  );
+}

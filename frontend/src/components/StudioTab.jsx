@@ -1381,7 +1381,7 @@ export default function StudioTab({ voices, inventory, outputs, onRefreshOutputs
                     />
                   )
                 ) : (
-                  <div className="absolute inset-0 z-0 w-full h-full bg-gradient-to-b from-zinc-900 to-black" />
+                  <div className="absolute inset-0 z-0 w-full h-full bg-zinc-950" />
                 )}
 
                 {/* LAYER 2: Lớp phủ tối nằm TRÊN background và DƯỚI bài viết chính */}

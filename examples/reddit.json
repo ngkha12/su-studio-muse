@@ -1,0 +1,62 @@
+{
+  "source": "reddit",
+  "mode": "storyboard",
+  "subreddit": "AskReddit",
+  "source_url": "https://www.buzzfeed.com/daves4/funny-internet-responses-jan-2023",
+  "screenshot": "https://img.buzzfeed.com/buzzfeed-static/static/2023-01/25/18/asset/53b4798917eb/sub-buzz-4743-1674669963-4.png",
+  "text_mode": "replace",
+  "voice_mode": "no_tts",
+  "subtitle_enabled": true,
+  "bg_file": "saigon_landmark81_sunset",
+  "bg_dim": 0.28,
+  "card_y_offset": 630,
+  "bgm_track": "sneaky_snitch",
+  "bgm_volume": 0.32,
+  "send_telegram": false,
+  "custom_caption": "Bạn sẽ nói gì với Thần Chết? Bản dịch từ r/AskReddit.",
+  "cards": [
+    {
+      "type": "op",
+      "username": "Substantial_Judge_50",
+      "crop": [
+        0,
+        0,
+        724,
+        398
+      ],
+      "text_box": [
+        36,
+        208,
+        690,
+        366
+      ],
+      "text": "The Grim Reaper comes to your house to take your life. What do you say?",
+      "translation": "Thần Chết đến tận nhà đòi mạng bạn. Bạn sẽ nói gì?",
+      "tts_text": "Thần Chết đến tận nhà đòi mạng bạn. Bạn sẽ nói gì?",
+      "min_duration": 4.2
+    },
+    {
+      "type": "comment",
+      "username": "maybe_spoopy",
+      "crop": [
+        0,
+        507,
+        724,
+        813
+      ],
+      "text_box": [
+        35,
+        169,
+        687,
+        217
+      ],
+      "text": "You’ll never catch me alive",
+      "translation": "Đừng hòng bắt sống tôi!",
+      "sfx": "bruh",
+      "min_duration": 3.4
+    }
+  ],
+  "subtitle_y": 1410,
+  "subtitle_max_words": 4,
+  "subtitle_font_size": 76
+}

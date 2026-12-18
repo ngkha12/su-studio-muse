@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       payload:
-        description: "JSON cấu hình Su Studio (mode: scrape|storyboard, threads_url, cards, skip_author_chain, bg_category, bgm_track, voice_speed, transition, max_comments)"
+        description: "JSON Muse AI (Threads / Reddit login, scrape, storyboard hoặc data_story)"
         required: false
         default: '{"mode":"scrape"}'
         type: string
@@ -23,6 +23,7 @@ jobs:
     env:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      REDDIT_STATE_JSON: ${{ secrets.REDDIT_STATE_JSON }}
       THREADS_STATE_JSON: ${{ secrets.THREADS_STATE_JSON }}
 
     steps:
@@ -77,9 +78,13 @@ jobs:
               eff_action = "notify_published"
           elif action == "send_telegram_manifest":
               eff_action = "send_telegram_manifest"
+          elif mode == "login":
+              eff_action = "scrape_preview"
           elif mode in {"scrape", "scrape_preview", "pool"} or action == "scrape_preview":
               eff_action = "scrape_preview"
               cfg["mode"] = "scrape"
+          elif mode == "data_story":
+              eff_action = "auto_produce"
           elif mode in {"storyboard", "render", "cards"} or (isinstance(cfg.get("cards"), list) and len(cfg["cards"]) > 0):
               eff_action = "auto_produce"
               cfg["mode"] = "storyboard"
@@ -138,6 +143,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+
+      - name: Cài RacingBars cho video dữ liệu
+        if: steps.params.outputs.mode == 'data_story'
+        run: npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
 
       - name: Cache trình duyệt Playwright Chromium
         if: steps.params.outputs.action != 'notify_published'

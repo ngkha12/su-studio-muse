@@ -1,4 +1,78 @@
-# Hướng Dẫn Dùng Muse AI Điều Khiển Su Studio v3 (Headless Flow A — 100% Ảnh Chụp DOM Thật Từ Threads)
+# Su Studio cho Muse AI
+
+Muse AI là biên tập viên. Muse chọn nội dung, viết bản dịch, lời đọc và nhận xét về số liệu, rồi truyền một JSON. Su Studio xuất MP4 dọc 1080 × 1920 ở 30 fps và manifest. Không tự dịch hay tự chọn bình luận thay Muse.
+
+## Chạy thử
+
+Mở tab **Muse AI** để sửa JSON, nghe thử nhạc phim, xuất video và tải manifest. Tab này luôn tắt gửi Telegram. Tab **Phòng Dựng Video** giữ quy trình Threads. Với máy mới, cài thư viện Python, FFmpeg, Playwright Chromium, sau đó chạy `npm ci --prefix frontend` và `npm run build --prefix frontend`. Trình kết xuất dữ liệu dùng gói npm đã cài nên cần giữ `frontend/node_modules`.
+
+Mỗi tệp mẫu là một payload hoàn chỉnh. Chạy CLI từ thư mục gốc hoặc đặt nội dung tệp vào `client_payload.payload` của sự kiện `muse_produce`. Với GitHub Actions thủ công, dán trực tiếp vào ô `payload`. Luôn dùng thư mục kết quả riêng cho từng tác vụ.
+
+```sh
+.venv/bin/python -m backend.cli_pipeline --config-file examples/reddit_login.json --out-dir ci_output/login
+.venv/bin/python -m backend.cli_pipeline --config-file examples/reddit_scrape.json --out-dir ci_output/pool
+.venv/bin/python -m backend.cli_pipeline --config-file examples/reddit_live.json --out-dir ci_output/reddit
+.venv/bin/python -m backend.cli_pipeline --config-file examples/browser_story.json --out-dir ci_output/race
+.venv/bin/python -m backend.cli_pipeline --config-file examples/race_absolute.json --out-dir ci_output/top20
+```
+
+## Reddit
+
+### 1. Đăng nhập và kiểm tra phiên
+
+```json
+{
+  "event_type": "muse_produce",
+  "client_payload": {
+    "payload": {"mode":"login","source":"reddit","send_telegram":false}
+  }
+}
+```
+
+- **Máy cá nhân** dùng cửa sổ đăng nhập Reddit. Chọn **Cài Đặt & Kết Nối → Đăng nhập Reddit** hoặc chạy [mẫu login](examples/reddit_login.json). Khi đã có phiên, Muse kiểm tra lại trên Reddit. Đặt `renew: true` để mở lại cửa sổ. Sau khi xác thực, Su Studio chỉ lưu cookie Reddit trong `storage/auth/reddit_state.json`. Nút xoá phiên chỉ xoá bản trên máy.
+- **GitHub Actions** dùng GitHub Secret `REDDIT_STATE_JSON` dạng Playwright storage state đã đăng nhập. Chế độ login trên runner chỉ kiểm tra phiên. Khi hết hạn cần làm mới trên máy. Không đưa mật khẩu, cookie hay mã xác minh vào payload, git, manifest hoặc release. Không gửi trạng thái xác thực qua chat.
+- Manifest thành công chỉ có `{"source":"reddit","mode":"login","logged_in":true}`. Reddit có thể chặn truy cập trên một số mạng hoặc runner ngay cả khi có phiên hợp lệ.
+
+### 2. Chọn bài và dịch ngay trong giao diện Reddit
+
+1. Chạy [reddit_scrape.json](examples/reddit_scrape.json) với `reddit_url` dạng `https://www.reddit.com/r/.../comments/id/.../`. Lấy `op_post` và `comments_pool` từ manifest. Bộ quét chỉ lấy cấp một. `max_comments` và `scroll_rounds` giới hạn kết quả và số lần cuộn.
+2. Muse chọn thẻ theo đúng thứ tự video như [reddit_live.json](examples/reddit_live.json). Dùng `permalink` từ manifest cho comment. Có thể dùng `username` và `match_text` nếu khớp duy nhất. Không khớp thì dừng để tránh gán bản dịch cho nhầm tài khoản.
+3. Chọn `text_mode` toàn video hoặc từng thẻ. `original` giữ nguyên, `replace` bắt buộc có `translation`, `auto` chỉ thay khi có bản dịch. `display_text` cũng được chấp nhận. Su Studio chỉnh chữ cục bộ trong DOM thật trước khi chụp. Trên bài có cả tiêu đề và nội dung, dòng đầu là tiêu đề, phần sau dấu xuống dòng là thân bài. Không tạo giao diện Reddit bằng HTML và không đăng hay sửa bài trên Reddit.
+4. `tts_text` là lời đọc, mặc định theo chữ hiển thị. `subtitle_text` là câu phụ đề, mặc định theo lời đọc. Phụ đề động mặc định bật. Toàn bộ `subtitle_*`, `show_subtitle`, giọng đọc từng thẻ, SFX, ảnh đính kèm, chuyển cảnh, nền và nhạc dùng cùng tham số với Threads bên dưới. Nếu bài quá dài, chia thành nhiều thẻ có cùng permalink và bản dịch ngắn theo đoạn.
+
+**Dùng ảnh chụp thật** khi không truy cập được trang. Xem [reddit.json](examples/reddit.json), dùng [ảnh r/AskReddit do BuzzFeed đăng](https://www.buzzfeed.com/daves4/funny-internet-responses-jan-2023). Đặt `screenshot` ở cấp video hoặc thẻ, dùng tên ảnh trong `assets/reddit/` hoặc URL HTTPS trên i.redd.it, preview.redd.it hay img.buzzfeed.com. Cần `username` và `text` gốc. `crop` cắt một thẻ theo pixel ảnh gốc. `text_box` tính từ góc trên trái sau cắt, dạng `[trái, trên, phải, dưới]`, chỉ bao phần chữ trên nền sáng đồng màu. Su Studio lấy màu từ góc trên trái vùng chữ và co cỡ chữ từ `font_size` để vừa chỗ. Nếu không vừa, Su Studio báo lỗi. Manifest từng thẻ ghi `reddit_dom` hoặc `reddit_screenshot`, câu gốc, chữ đã hiển thị và thời gian.
+
+## Data story · Bar chart race
+
+- [Mẫu phần trăm](examples/browser_story.json) dùng số liệu lượt truy cập [W3Schools](https://www.w3schools.com/browsers/default.asp) giai đoạn 2009–2015. Phạm vi chỉ bao gồm website này. Các biểu tượng từ [browser-logos](https://github.com/alrra/browser-logos).
+- [Mẫu số tuyệt đối](examples/race_absolute.json) có 24 ứng viên cạnh tranh 20 vị trí. Dữ liệu tìm kiếm là giả lập để thử co giãn trục. Thay bằng số đã kiểm chứng và sửa nguồn trước khi đăng.
+- `mode: "data_story"` chạy [RacingBars 0.5.1](https://github.com/hatemhosny/racing-bars) với đồng hồ điều khiển theo từng khung hình. Các mốc hiển thị đúng số gốc đã làm tròn, chuyển động giữa hai mốc là nội suy. Manifest ghi mốc thời gian, cấu hình, nhạc thực dùng và credit.
+
+| Nhóm | Tham số Muse điều khiển |
+|---|---|
+| Nội dung | `title`, `scope`, `source_label`, `source_url`, `custom_caption`. Nên ghi rõ tập dữ liệu, khu vực, mẫu và đơn vị. |
+| Số liệu | `data_mode` là `percent` (0–100, nhập 63.3 cho 63,3%) hoặc `absolute` (số không âm). `unit` là đơn vị, `decimals` từ 0 đến 4, `compact` rút gọn số lớn. |
+| Mốc | `periods` gồm 2–200 ngày, tháng hoặc năm tăng dần dạng YYYY-MM-DD, YYYY-MM hoặc YYYY. `date_labels` đổi nhãn. `notes` gắn nhận xét theo mốc, giữ tới nhận xét tiếp theo. Đặt chuỗi rỗng để xoá. |
+| Ứng viên | `series` gồm 2–100 phần tử. Mỗi phần tử có `name` duy nhất, `color` dạng #RRGGBB, `values` đủ một số cho mỗi mốc. `icon` tuỳ chọn, là tên tệp PNG bỏ đuôi trong `assets/browser-logos/`. |
+| Xếp hạng | `top_n` từ 1 đến 24, mặc định 20, tự giới hạn theo số ứng viên. Từ 10 hàng trở lên tự thu gọn tiêu đề và đổi cỡ nhãn. `scale_mode: "auto"` phóng to, thu nhỏ trục theo từng mốc. `fixed` giữ cùng thang đo toàn video. |
+| Biên tập | `show_values`, `show_grid`, `show_rank`, `show_icons`, `highlight` là danh sách tên cần nổi bật. |
+| Nhịp | `duration` từ 4 đến 180 giây, gồm `hold_end` (0–15 giây). `period_seconds` ghi đè duration với số giây riêng từng mốc (0,2–60), cộng hold_end. `transition_fraction` từ 0,15 đến 1 cho phần thời gian chuyển động trong một mốc. |
+| Giao diện | `theme` nhận màu phẳng `background`, `text`, `accent`, `muted`, `grid`, cỡ chữ `label_size` 22–55, độ dày `bar_ratio` 0,35–1 và bán kính `radius` 0–32. |
+| Âm thanh | `bgm_track` mặc định `cinematic` chọn ngẫu nhiên trong ba bài bên dưới. Cũng có thể chỉ định một bài, tên nhạc khác trong kho, hoặc `none`. Dùng `bgm_start_sec`, `bgm_volume`, `bgm_fade_out_sec` như Threads. |
+
+### Nhạc phim
+
+Ba bản thu của Kevin MacLeod tại [incompetech.com](https://incompetech.com/) theo [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Các tệp gốc đặt trong `assets/bgm/cinematic/`. Video dùng trích đoạn, chỉnh âm lượng và fade. Khi xuất bản, giữ dòng `music_credit` đã ghép vào caption.
+
+| bgm_track | Bản nhạc | Sắc thái |
+|---|---|---|
+| `five_armies` | [Five Armies](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100875) | Dàn nhạc, cao trào |
+| `impact_prelude` | [Impact Prelude](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100617) | Khám phá, tiết tấu đều |
+| `interloper` | [Interloper](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100401) | Hồi hộp, tăng tốc |
+
+---
+
+# Quy trình Threads hiện có
 
 **Kiến trúc Su Studio v3 (Flow A):**
 - **Muse AI là Biên Tập Chính**: nhận pool comment raw từ bước `scrape`, chọn 6 comment hay nhất, biên tập `tts_text`, chọn giọng đọc, biểu cảm, SFX, thời lượng từng ảnh trong bài, tốc độ đọc, nhạc nền và khung cảnh Việt Nam.

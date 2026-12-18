@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "lucide-react": "^0.475.0",
+    "racing-bars": "0.5.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Clapperboard, FolderKanban, Settings, Sparkles, X } from 'lucide-react';
 import { api } from './api';
+import MuseTab from './components/MuseTab';
 import AssetsTab from './components/AssetsTab';
 import SettingsTab from './components/SettingsTab';
 import StudioTab from './components/StudioTab';
 
 const TABS = [
   { id: 'studio', label: 'Phòng Dựng Video', icon: Clapperboard },
+  { id: 'muse', label: 'Muse AI', icon: Sparkles },
   { id: 'assets', label: 'Kho Tài Nguyên', icon: FolderKanban },
   { id: 'settings', label: 'Cài Đặt & Kết Nối', icon: Settings },
 ];
@@ -78,12 +80,12 @@ export default function App() {
             <div>
               <div className="font-display font-bold text-base tracking-tight text-white flex items-center gap-2">
                 Su Studio
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-white/[0.06] text-zinc-300 border border-white/[0.08]">
-                  THREADS REUSED
+                <span className="hidden sm:inline text-[10px] font-mono px-2 py-0.5 rounded-md bg-white/[0.06] text-zinc-300 border border-white/[0.08]">
+                  9:16
                 </span>
               </div>
               <p className="text-[11px] text-zinc-500 hidden sm:block">
-                Máy Render Thuần Túy cho Muse AI · Card Stack · Nền & Nhạc Việt
+                Threads · Reddit · Bar chart race
               </p>
             </div>
           </div>
@@ -96,6 +98,7 @@ export default function App() {
                 <button
                   key={tab.id}
                   type="button"
+                  aria-label={tab.label}
                   onClick={() => setActiveTab(tab.id)}
                   className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                     isActive
@@ -110,7 +113,7 @@ export default function App() {
             })}
           </nav>
 
-          <div className="hidden lg:flex items-center gap-2 text-xs font-mono">
+          <div className="hidden xl:flex items-center gap-2 text-xs font-mono">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border bg-emerald-500/10 text-emerald-300 border-emerald-500/25">
               <Sparkles className="w-3 h-3" />
               Muse AI Render Engine v3
@@ -139,6 +142,9 @@ export default function App() {
             onToast={showToast}
           />
         )}
+        <div hidden={activeTab !== 'muse'}>
+          <MuseTab health={health} onDone={refreshOutputs} onRefreshHealth={refreshHealth} />
+        </div>
         {activeTab === 'assets' && (
           <AssetsTab
             inventory={inventory}

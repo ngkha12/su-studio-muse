@@ -185,6 +185,11 @@ export const api = {
       method: 'DELETE',
     }),
 
+  redditSession: (logout) => request('/api/settings/reddit-login', { method: logout ? 'DELETE' : 'POST' }),
+  museExamples: () => request('/api/muse/examples'),
+  museRender: (payload) => request('/api/muse/render', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  }),
   threadsLogin: () => request('/api/settings/threads-login', { method: 'POST' }),
   threadsLogout: () => request('/api/settings/threads-login', { method: 'DELETE' }),
 

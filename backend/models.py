@@ -63,7 +63,7 @@ class AttachedImage(BaseModel):
 
 
 class StoryCard(BaseModel):
-    """Một thẻ bài viết hoặc comment chụp DOM thật từ Threads trong timeline dựng video."""
+    """Một thẻ bài viết hoặc comment trong timeline dựng video."""
 
     card_id: str
     role: Literal["main_post", "author_chain", "comment"]
@@ -77,11 +77,14 @@ class StoryCard(BaseModel):
     likes_str: str = ""
     likes_count: int = 0
     permalink: str = ""
-    image_path: str = ""                      # Đường dẫn ảnh PNG chụp thật từ DOM Threads
+    image_path: str = ""                      # Đường dẫn PNG của thẻ
     image_url: str = ""                       # URL ảnh (/media/...)
     image_width: int = 940
     image_height: int = 360
-    screenshot_source: Literal["threads_dom"] = "threads_dom"
+    screenshot_source: Literal["threads_dom", "reddit_dom", "reddit_screenshot"] = "threads_dom"
+    display_text: str = ""
+    text_mode: str = ""
+    subreddit: str = ""
     attached_images: list[AttachedImage] = Field(default_factory=list)
     show_images: bool = True
     image_screentime: Literal["normal", "long"] = "normal"
@@ -147,7 +150,7 @@ class RenderConfig(BaseModel):
 
 
 class StoryboardProject(BaseModel):
-    """Toàn bộ dự án dựng video cho 1 bài viết Threads."""
+    """Dự án dựng video từ bài đăng."""
 
     job_id: str
     source_url: str

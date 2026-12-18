@@ -1,4 +1,4 @@
-"""CLI Headless điều phối Su Studio (Máy render thuần túy Flow A cho Muse AI — 100% ảnh chụp DOM thật từ Threads)."""
+"""CLI Headless điều phối Su Studio (Máy render thuần túy Flow A cho Muse AI — Threads, Reddit và data story)."""
 
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ from .config import (
     ensure_directories,
 )
 from .models import AttachedImage, MemeChoice, RenderConfig, StoryCard, StoryboardProject
+from .reddit import muse_login, prepare_reddit_cards, render_reddit_cards, scrape_reddit
 from .renderer import render_storyboard_video
 from .subtitle_engine import SUBTITLE_PALETTES
 from .scraper import (
@@ -78,7 +79,7 @@ def _unwrap_payload_dict(data: Any) -> dict[str, Any]:
         return {}
 
     merged = dict(data)
-    for wrapper_key in ("payload", "config", "config_json", "data"):
+    for wrapper_key in ("client_payload", "payload", "config", "config_json", "data"):
         inner = merged.get(wrapper_key)
         if inner is not None:
             inner_dict = _unwrap_payload_dict(inner)
@@ -506,6 +507,8 @@ def _serialize_cards_for_manifest(
             ],
             "overrides_applied": list(c.overrides_applied or []),
         }
+        if c.screenshot_source.startswith("reddit_"):
+            entry.update(display_text=c.display_text, text_mode=c.text_mode, subreddit=c.subreddit)
         if post_render:
             entry["card_time_range"] = (
                 [c.start_sec, c.end_sec]
@@ -604,19 +607,16 @@ def build_render_config_from_payload(
 
 
 async def _build_storyboard_cards_from_payload(
-    threads_url: str,
+    source_url: str,
     raw_cards_spec: list[dict[str, Any]],
     job_dir: Path,
     skip_author_chain: bool = False,
     scroll_rounds: int = 28,
     exclude_sfx: Optional[set[str]] = None,
+    reddit_config: Optional[RenderConfig] = None,
 ) -> tuple[str, list[StoryCard], dict[str, str], list[str]]:
-    """
-    Flow A — Chụp màn hình DOM THẬT 100% từ bài Threads gốc cho đúng các thẻ Muse AI đã biên tập
-    (không tự dựng giao diện giả), đồng thời áp toàn bộ cấu hình can thiệp sâu từng thẻ
-    (tts_text, voice, voice_speed, emotion, sfx, image_url, image_duration/image_durations, image_screentime, pause_after...).
-    """
-    if not threads_url or not threads_url.startswith("http"):
+    """Shared Muse overrides and attachments for Threads captures and Reddit cards."""
+    if reddit_config is None and (not source_url or not source_url.startswith("http")):
         raise ValueError(
             "mode='storyboard' (Flow A) bắt buộc phải có 'threads_url' hợp lệ để chụp màn hình DOM thật từ Threads."
         )
@@ -646,6 +646,9 @@ async def _build_storyboard_cards_from_payload(
         show_subtitle = _opt_bool(item.get("show_subtitle"), True)
         subtitle_active_color = str(item.get("subtitle_active_color") or "").strip() or None
         match_text = str(item.get("match_text") or item.get("text") or item.get("raw_text") or item.get("display_text") or "").strip()
+
+        if reddit_config:
+            match_text = str(item.get("match_text") or item.get("text") or "").strip()
 
         emo_raw = str(item.get("emotion") or "laugh").strip().lower()
         emo = emo_raw if emo_raw in EMOTIONS else "laugh"
@@ -743,6 +746,7 @@ async def _build_storyboard_cards_from_payload(
                 "display_name": display_name,
                 "permalink": permalink,
                 "match_text": match_text,
+                "reddit": item if reddit_config else {},
                 "tts_text": tts_text,
                 "subtitle_text": subtitle_text,
                 "show_subtitle": show_subtitle,
@@ -781,13 +785,13 @@ async def _build_storyboard_cards_from_payload(
     if not cleaned_specs:
         raise ValueError("Danh sách 'cards' trong storyboard bị trống hoặc không hợp lệ.")
 
-    # Chụp màn hình DOM THẬT từ bài Threads cho đúng các thẻ Muse đã chọn (1 phiên Playwright duy nhất)
-    dom_captured = await capture_threads_storyboard_screenshots(
-        threads_url,
-        targets=cleaned_specs,
-        job_dir=job_dir,
-        scroll_rounds=scroll_rounds,
-    )
+    if reddit_config:
+        max_height = min(1000, reddit_config.subtitle_y - 515) if reddit_config.subtitle_enabled else 1000
+        dom_captured = await render_reddit_cards(cleaned_specs, job_dir, max_height, source_url, scroll_rounds)
+    else:
+        dom_captured = await capture_threads_storyboard_screenshots(
+            source_url, targets=cleaned_specs, job_dir=job_dir, scroll_rounds=scroll_rounds,
+        )
 
     cards: list[StoryCard] = []
     pinned_voices: dict[str, str] = {}
@@ -847,7 +851,7 @@ async def _build_storyboard_cards_from_payload(
         if norm_v and norm_v != "mix_rule":
             pinned_voices[sp["card_id"]] = norm_v
 
-        raw_dom_text = snap.get("raw_text") or sp["match_text"] or sp["tts_text"]
+        raw_dom_text = snap["raw_text"] if reddit_config else snap.get("raw_text") or sp["match_text"] or sp["tts_text"]
         final_tts = sp["tts_text"] or clean_vietnamese_tts(raw_dom_text)
 
         card = StoryCard(
@@ -867,7 +871,13 @@ async def _build_storyboard_cards_from_payload(
             image_url=to_media_url(snap["image_path"]),
             image_width=snap["image_width"],
             image_height=snap["image_height"],
-            screenshot_source="threads_dom",
+            screenshot_source=(
+                "reddit_screenshot" if sp["reddit"].get("screenshot")
+                else "reddit_dom" if reddit_config else "threads_dom"
+            ),
+            display_text=sp["reddit"].get("display_text", ""),
+            text_mode=sp["reddit"].get("text_mode", ""),
+            subreddit=sp["reddit"].get("subreddit", ""),
             attached_images=att_models,
             show_images=sp["show_images"],
             image_screentime=sp["image_screentime"],
@@ -889,7 +899,7 @@ async def _build_storyboard_cards_from_payload(
 
     if not cards:
         raise RuntimeError(
-            f"Không chụp được thẻ DOM thật nào từ {threads_url} cho danh sách cards (thiếu: {missing_dom_cards})."
+            f"Không chụp được thẻ DOM thật nào từ {source_url} cho danh sách cards (thiếu: {missing_dom_cards})."
         )
 
     op_username = next((c.username for c in cards if c.role == "main_post"), cards[0].username)
@@ -914,6 +924,12 @@ def _build_telegram_messages(
         v_spd = voice_cfg.get("voice_speed_label") or ""
         voice_summary = f"\n🎙 <b>Tốc độ đọc:</b> <b>{html.escape(str(v_spd))}</b> · <b>Chế độ:</b> <code>{html.escape(str(mode))}</code>"
 
+    source = manifest.get("source", "threads")
+    if source == "data_story":
+        caption = f"📊 <b>{html.escape(manifest['title'])}</b> · {dur}s\n{html.escape(caption_txt[:550])}"
+        if publish_note:
+            caption += f"\nMuse AI · {html.escape(publish_note[:160])}"
+        return caption, f"Nguồn · {html.escape(src_url)}\nMP4 · {html.escape(release_url)}"
     caption_html = (
         f"🎬 <b>SU STUDIO ĐÃ XUẤT XONG VIDEO MỚI!</b>\n"
         f"👤 Chủ tus: <code>@{html.escape(op_user)}</code> · ⏱ {dur}s · 💬 {len(kept)} bình luận"
@@ -925,12 +941,12 @@ def _build_telegram_messages(
 
     detail_lines = ["📋 <b>CHI TIẾT XUẤT VIDEO & LINK TẢI (MUSE AI)</b>"]
     if src_url:
-        detail_lines.append(f"• <b>Bài Threads gốc:</b> {html.escape(src_url)}")
+        detail_lines.append(f"• <b>Bài {source.title()} gốc:</b> {html.escape(src_url)}")
     if release_url:
         detail_lines.append(f"• <b>Link tải MP4:</b> {html.escape(release_url)}")
 
     if kept:
-        detail_lines.append(f"\n✅ <b>Danh sách thẻ bình luận chụp DOM thật ({len(kept)}):</b>")
+        detail_lines.append(f"\n✅ <b>Danh sách bình luận ({len(kept)}):</b>")
         for idx, item in enumerate(kept, 1):
             sfx_tag = f" · SFX:{item['sfx']}" if item.get("sfx") else ""
             detail_lines.append(
@@ -942,6 +958,8 @@ def _build_telegram_messages(
 
 def _resolve_execution_mode(args: argparse.Namespace, payload_cfg: dict[str, Any]) -> str:
     raw_mode = str(payload_cfg.get("mode") or getattr(args, "mode", "") or "").strip().lower()
+    if raw_mode in {"data_story", "login"}:
+        return raw_mode
     if raw_mode in {"scrape", "scrape_preview", "pool"}:
         return "scrape"
     if raw_mode in {"storyboard", "render", "cards"}:
@@ -953,7 +971,14 @@ def _resolve_execution_mode(args: argparse.Namespace, payload_cfg: dict[str, Any
     return "auto_produce"
 
 
-async def _run_produce(args: argparse.Namespace) -> int:
+def _print_progress(pct, msg):
+    print(f"[{pct}%] {msg}", flush=True)
+
+
+async def _run_produce(args: argparse.Namespace, progress_cb=None) -> int:
+    if progress_cb is None:
+        progress_cb = _print_progress
+
     ensure_directories()
     ensure_starter_assets()
 
@@ -969,6 +994,14 @@ async def _run_produce(args: argparse.Namespace) -> int:
         )
 
     exec_mode = _resolve_execution_mode(args, payload_cfg)
+    if exec_mode == "login":
+        if payload_cfg.get("source") != "reddit":
+            raise ValueError("mode login yêu cầu source reddit.")
+        manifest = await muse_login(_str2bool(payload_cfg.get("renew", False)))
+        (out_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        print("REDDIT_LOGIN=ok")
+        return 0
+
     skip_author_chain = _opt_bool(
         payload_cfg.get("skip_author_chain"),
         bool(getattr(args, "skip_author_chain", False)),
@@ -1005,12 +1038,25 @@ async def _run_produce(args: argparse.Namespace) -> int:
         fallback_args=args,
     )
 
+    if exec_mode == "data_story":
+        from .data_story import render_data_story
+        video, manifest = await render_data_story(payload_cfg, render_cfg, job_id, progress_cb)
+        return _finish_render(args, out_dir, video, manifest)
+
+    source = str(payload_cfg.get("source") or ("reddit" if payload_cfg.get("reddit_url") else "threads")).lower()
+    if source not in {"threads", "reddit"}:
+        raise ValueError("source phải là threads hoặc reddit.")
+    reddit = source == "reddit"
     source_url = (args.threads_url or str(payload_cfg.get("threads_url") or "")).strip()
+    if reddit:
+        source_url = str(payload_cfg.get("reddit_url") or payload_cfg.get("source_url") or "").strip()
+    if reddit and exec_mode not in {"scrape", "storyboard"}:
+        raise ValueError("Reddit cần mode scrape hoặc storyboard với cards do Muse chọn.")
 
     # ---------------- NHÁNH 1: MODE SCRAPE (FLOW A — CÀO CHỮ & METADATA SÂU, KHÔNG CHỤP THỪA) ----------------
     if exec_mode == "scrape":
         if not source_url:
-            raise ValueError("mode='scrape' yêu cầu truyền 'threads_url'.")
+            raise ValueError(f"mode='scrape' yêu cầu truyền '{source}_url'.")
         max_c = _clamp_int(
             payload_cfg.get("max_comments") if payload_cfg.get("max_comments") not in (None, "") else args.max_comments,
             0,
@@ -1019,15 +1065,19 @@ async def _run_produce(args: argparse.Namespace) -> int:
         )
         scroll_rounds = _clamp_int(payload_cfg.get("scroll_rounds"), 6, 40, 24)
 
-        op_username, raw_cards = await scrape_threads_post(
-            source_url,
-            job_dir=job_dir,
-            max_comments=max_c,
-            reserve_extra=0,
-            scroll_rounds=scroll_rounds,
-            skip_author_chain=skip_author_chain,
-            capture_screenshots=False,
-        )
+        if reddit:
+            subreddit, raw_cards = await scrape_reddit(source_url, max_c, scroll_rounds)
+            op_username = raw_cards[0].username
+        else:
+            op_username, raw_cards = await scrape_threads_post(
+                source_url,
+                job_dir=job_dir,
+                max_comments=max_c,
+                reserve_extra=0,
+                scroll_rounds=scroll_rounds,
+                skip_author_chain=skip_author_chain,
+                capture_screenshots=False,
+            )
 
         op_post_raw = next((rc for rc in raw_cards if rc.role == "main_post"), None)
         author_chain_raw = [rc for rc in raw_cards if rc.role == "author_chain"]
@@ -1051,6 +1101,8 @@ async def _run_produce(args: argparse.Namespace) -> int:
             "job_id": job_id,
             "mode": "scrape",
             "action": "scrape_preview",
+            "source": source,
+            **({"subreddit": subreddit} if reddit else {}),
             "source_url": source_url,
             "op_username": op_username,
             "skip_author_chain": skip_author_chain,
@@ -1087,8 +1139,9 @@ async def _run_produce(args: argparse.Namespace) -> int:
             raise ValueError("mode='storyboard' yêu cầu truyền mảng 'cards' (thẻ OP + các thẻ comment).")
         scroll_rounds = _clamp_int(payload_cfg.get("scroll_rounds"), 8, 45, 28)
         op_username, active_cards, pinned_card_voices, missing_usernames = await _build_storyboard_cards_from_payload(
-            threads_url=source_url,
-            raw_cards_spec=cards_payload,
+            source_url=source_url,
+            raw_cards_spec=prepare_reddit_cards(payload_cfg, cards_payload) if reddit else cards_payload,
+            reddit_config=render_cfg if reddit else None,
             job_dir=job_dir,
             skip_author_chain=skip_author_chain,
             scroll_rounds=scroll_rounds,
@@ -1198,24 +1251,20 @@ async def _run_produce(args: argparse.Namespace) -> int:
 
     out_mp4 = await render_storyboard_video(
         project,
-        progress_cb=lambda pct, msg: print(f"[{pct}%] {msg}", flush=True),
+        progress_cb=progress_cb,
         exclude_sfx=exclude_sfx_set,
     )
-    info = probe_media_info(out_mp4)
-    duration_sec = round(float(info.get("duration") or 0.0), 1)
-    size_mb = round(out_mp4.stat().st_size / (1024 * 1024), 2)
-
-    final_mp4 = out_dir / "su_studio_output.mp4"
-    shutil.copy2(str(out_mp4), str(final_mp4))
-
     custom_cap = str(payload_cfg.get("custom_caption") or "").strip()
-    caption_final = custom_cap or build_default_caption(project)
+    caption_final = custom_cap or (
+        f"{project.cards[0].display_text[:180]} #reddit" if reddit else build_default_caption(project)
+    )
 
     manifest = {
         "job_id": job_id,
         "mode": exec_mode,
         "action": args.action,
-        "screenshot_source": "threads_dom",
+        "source": source,
+        "screenshot_source": project.cards[0].screenshot_source,
         "source_url": source_url,
         "op_username": op_username,
         "skip_author_chain": skip_author_chain,
@@ -1235,11 +1284,25 @@ async def _run_produce(args: argparse.Namespace) -> int:
         "caption": caption_final,
         "op_cards": _serialize_cards_for_manifest(project.cards, {"main_post", "author_chain"}, post_render=True),
         "kept_comments": _serialize_cards_for_manifest(project.cards, {"comment"}, post_render=True),
+    }
+    return _finish_render(args, out_dir, out_mp4, manifest)
+
+
+def _finish_render(args, out_dir: Path, out_mp4: Path, manifest: dict) -> int:
+    info = probe_media_info(out_mp4)
+    duration_sec = round(float(info.get("duration") or 0.0), 1)
+    size_mb = round(out_mp4.stat().st_size / (1024 * 1024), 2)
+
+    final_mp4 = out_dir / "su_studio_output.mp4"
+    shutil.copy2(str(out_mp4), str(final_mp4))
+
+    manifest.update({
         "video_file": str(final_mp4),
+        "output_name": out_mp4.name,
         "duration": duration_sec,
         "size_mb": size_mb,
         "release_url": args.release_url or "",
-    }
+    })
 
     manifest_path = out_dir / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -1330,14 +1393,14 @@ def _apply_payload_to_args(args: argparse.Namespace, payload: dict[str, Any], ra
     return args
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Su Studio Headless Render CLI cho GitHub Actions & Muse AI")
     parser.add_argument(
         "--action",
         default="auto_produce",
         choices=["auto_produce", "scrape_preview", "notify_published", "send_telegram_manifest"],
     )
-    parser.add_argument("--mode", default="", choices=["", "scrape", "storyboard"])
+    parser.add_argument("--mode", default="", choices=["", "scrape", "storyboard", "data_story", "login"])
     parser.add_argument("--config-file", default="")
     parser.add_argument("--config-json", default="")
     parser.add_argument("--threads-url", default="")
@@ -1360,6 +1423,11 @@ def main() -> int:
     parser.add_argument("--publish-note", default="")
     parser.add_argument("--video-title", default="")
 
+    return parser
+
+
+def main() -> int:
+    parser = build_parser()
     raw_argv = sys.argv[1:]
     args = parser.parse_args(raw_argv)
     payload_cfg = load_json_payload(args.config_file, args.config_json)

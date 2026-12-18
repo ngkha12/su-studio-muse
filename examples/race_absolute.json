@@ -1,0 +1,321 @@
+{
+  "mode": "data_story",
+  "title": "Đi đâu mùa hè này?",
+  "scope": "Lượt tìm kiếm theo tháng",
+  "source_label": "Số liệu giả lập để thử bố cục",
+  "data_mode": "absolute",
+  "unit": "lượt",
+  "top_n": 20,
+  "scale_mode": "auto",
+  "decimals": 0,
+  "compact": false,
+  "show_rank": true,
+  "show_icons": false,
+  "show_grid": true,
+  "bgm_track": "impact_prelude",
+  "bgm_volume": 0.42,
+  "bgm_start_sec": 30,
+  "send_telegram": false,
+  "period_seconds": [
+    1.8,
+    2.2,
+    2,
+    2,
+    2.25
+  ],
+  "hold_end": 1.75,
+  "theme": {
+    "background": "#101A2B",
+    "accent": "#76E6D6",
+    "text": "#FFFFFF",
+    "muted": "#B9C9E1",
+    "grid": "#32405A",
+    "radius": 5,
+    "bar_ratio": 0.84
+  },
+  "periods": [
+    "2025-04",
+    "2025-05",
+    "2025-06",
+    "2025-07",
+    "2025-08"
+  ],
+  "date_labels": {
+    "2025-04": "Tháng 4",
+    "2025-05": "Tháng 5",
+    "2025-06": "Tháng 6",
+    "2025-07": "Tháng 7",
+    "2025-08": "Tháng 8"
+  },
+  "notes": {
+    "2025-04": "20 điểm đến được tìm nhiều nhất",
+    "2025-06": "Lượt tìm kiếm tăng mạnh vào đầu hè.",
+    "2025-08": "Cuối hè, lượt tìm kiếm giảm."
+  },
+  "series": [
+    {
+      "name": "Hà Nội",
+      "color": "#4887FF",
+      "values": [
+        2640,
+        5670,
+        22310,
+        19040,
+        4320
+      ]
+    },
+    {
+      "name": "Sài Gòn",
+      "color": "#2DB68A",
+      "values": [
+        3360,
+        5040,
+        28130,
+        17000,
+        3780
+      ]
+    },
+    {
+      "name": "Đà Nẵng",
+      "color": "#F79648",
+      "values": [
+        3000,
+        4410,
+        25220,
+        14960,
+        4860
+      ]
+    },
+    {
+      "name": "Đà Lạt",
+      "color": "#EE5F6D",
+      "values": [
+        2640,
+        5670,
+        22310,
+        12920,
+        4320
+      ]
+    },
+    {
+      "name": "Nha Trang",
+      "color": "#9888EF",
+      "values": [
+        2280,
+        5040,
+        19400,
+        17000,
+        3780
+      ]
+    },
+    {
+      "name": "Hội An",
+      "color": "#E5B52C",
+      "values": [
+        3000,
+        4410,
+        16490,
+        14960,
+        3240
+      ]
+    },
+    {
+      "name": "Huế",
+      "color": "#4887FF",
+      "values": [
+        2640,
+        3780,
+        22310,
+        12920,
+        4320
+      ]
+    },
+    {
+      "name": "Sa Pa",
+      "color": "#2DB68A",
+      "values": [
+        2280,
+        3150,
+        19400,
+        10880,
+        3780
+      ]
+    },
+    {
+      "name": "Hạ Long",
+      "color": "#F79648",
+      "values": [
+        1920,
+        4410,
+        16490,
+        14960,
+        3240
+      ]
+    },
+    {
+      "name": "Cần Thơ",
+      "color": "#EE5F6D",
+      "values": [
+        1560,
+        3780,
+        13580,
+        12920,
+        2700
+      ]
+    },
+    {
+      "name": "Vũng Tàu",
+      "color": "#9888EF",
+      "values": [
+        2280,
+        3150,
+        19400,
+        10880,
+        2160
+      ]
+    },
+    {
+      "name": "Hải Phòng",
+      "color": "#E5B52C",
+      "values": [
+        1920,
+        2520,
+        16490,
+        8840,
+        3240
+      ]
+    },
+    {
+      "name": "Phú Quốc",
+      "color": "#4887FF",
+      "values": [
+        1560,
+        3780,
+        13580,
+        6800,
+        2700
+      ]
+    },
+    {
+      "name": "Quy Nhơn",
+      "color": "#2DB68A",
+      "values": [
+        1200,
+        3150,
+        10670,
+        10880,
+        2160
+      ]
+    },
+    {
+      "name": "Ninh Bình",
+      "color": "#F79648",
+      "values": [
+        1920,
+        2520,
+        7760,
+        8840,
+        1620
+      ]
+    },
+    {
+      "name": "Mộc Châu",
+      "color": "#EE5F6D",
+      "values": [
+        1560,
+        1890,
+        13580,
+        6800,
+        2700
+      ]
+    },
+    {
+      "name": "Cát Bà",
+      "color": "#9888EF",
+      "values": [
+        1200,
+        1260,
+        10670,
+        4760,
+        2160
+      ]
+    },
+    {
+      "name": "Phan Thiết",
+      "color": "#E5B52C",
+      "values": [
+        840,
+        2520,
+        7760,
+        8840,
+        1620
+      ]
+    },
+    {
+      "name": "Đồng Hới",
+      "color": "#4887FF",
+      "values": [
+        480,
+        1890,
+        4850,
+        6800,
+        1080
+      ]
+    },
+    {
+      "name": "Côn Đảo",
+      "color": "#2DB68A",
+      "values": [
+        1200,
+        1260,
+        10670,
+        4760,
+        540
+      ]
+    },
+    {
+      "name": "Pleiku",
+      "color": "#F79648",
+      "values": [
+        840,
+        630,
+        7760,
+        2720,
+        1620
+      ]
+    },
+    {
+      "name": "Cà Mau",
+      "color": "#EE5F6D",
+      "values": [
+        480,
+        1890,
+        4850,
+        680,
+        1080
+      ]
+    },
+    {
+      "name": "Tuy Hòa",
+      "color": "#9888EF",
+      "values": [
+        120,
+        1260,
+        1940,
+        4760,
+        540
+      ]
+    },
+    {
+      "name": "Bến Tre",
+      "color": "#E5B52C",
+      "values": [
+        840,
+        630,
+        970,
+        2720,
+        180
+      ]
+    }
+  ]
+}

@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<style>
+@font-face{font-family:Vietnam;src:url(../assets/fonts/BeVietnamPro-ExtraBold.ttf)}
+*{box-sizing:border-box}
+body{margin:0;width:1080px;height:1920px;overflow:hidden;font-family:Vietnam,sans-serif;
+  background:var(--background);color:var(--text)}
+main{position:absolute;inset:135px 90px 252px 68px}
+header{display:flex;align-items:center;gap:18px;font-size:32px;color:var(--muted);white-space:nowrap}
+header svg{flex-shrink:0;fill:var(--accent)}
+h1{font-size:99px;letter-spacing:-.05em;line-height:1.1;margin:37px 0 0;max-height:230px;text-wrap:balance}
+#race{position:absolute;top:345px;left:-4px}
+#race .domain,#race .controls,#race .overlays,#race .dateCounterText{display:none}
+#race .tick line{stroke:var(--grid);stroke-width:2;stroke-dasharray:7 12}
+#race .tick text{fill:var(--muted);font:25px Vietnam;transform:translateY(-15px)}
+#race .bar{rx:var(--radius);ry:var(--radius);transform-box:fill-box;transform-origin:center;transform:scaleY(var(--ratio))}
+#race .label,#race .valueLabel,#race .rank{font:var(--size) Vietnam;letter-spacing:-1px;fill:var(--text);dominant-baseline:middle}
+#race .valueLabel{transform:translate(10px,var(--dy));paint-order:stroke;stroke:var(--background);stroke-width:5}
+#race .label{transform:translate(-10px,var(--dy))}
+#race .rank{fill:var(--muted);font-size:calc(var(--size) * .82)}
+footer{position:absolute;bottom:0;width:100%}
+#year{font-size:142px;letter-spacing:-.06em;line-height:1;color:var(--accent)}
+#timeline{height:9px;background:var(--grid);margin:36px 0 35px;border-radius:10px;overflow:hidden}
+#timeline div{background:var(--accent);height:100%;transform-origin:left}
+#note{font-size:46px;line-height:1.27;height:132px;letter-spacing:-1px;text-wrap:balance}
+#source,#music{color:var(--muted);font-size:27px;white-space:nowrap;margin-top:28px}
+#music{position:absolute;top:100%;font-size:23px;margin-top:9px}
+.dense h1{font-size:75px;white-space:nowrap;margin-top:25px}
+.dense #race{top:199px}
+.dense #year{font-size:92px}
+.dense #note{font-size:34px;height:90px}
+.dense #timeline{margin:18px 0}
+.dense #source{margin-top:12px}
+</style>
+<main>
+  <header>
+    <svg width="51" height="49" viewBox="0 0 51 49"><rect y="27" width="13" height="22" rx="4"/><rect x="19" y="13" width="13" height="36" rx="4"/><rect x="38" width="13" height="49" rx="4"/></svg>
+    <span id="scope"></span>
+  </header>
+  <h1></h1>
+  <div id="race"></div>
+  <footer><div id="year"></div><div id="timeline"><div></div></div><div id="note"></div><div id="source"></div><div id="music"></div></footer>
+</main>
+<script src="../frontend/node_modules/racing-bars/racing-bars.umd.js"></script>
+<script>
+const get = selector => document.querySelector(selector);
+function fit(selector, text, width, height) {
+  const el = get(selector);
+  el.textContent = text;
+  el.style.fontSize = '';
+  let px = parseFloat(getComputedStyle(el).fontSize);
+  while ((el.scrollWidth > width || el.scrollHeight > height) && px > 23)
+    el.style.fontSize = (--px) + 'px';
+  if (el.scrollWidth > width || el.scrollHeight > height) throw Error('Nhãn quá dài: '+text);
+}
+function squeeze(label,width) {
+  label.removeAttribute('textLength');
+  if (label.getComputedTextLength() > width) {
+    label.setAttribute('textLength',width);
+    label.setAttribute('lengthAdjust','spacingAndGlyphs');
+  }
+}
+async function mount(story, tickDuration, music) {
+  await document.fonts.load('40px Vietnam');
+  const topN = Math.min(story.top_n, story.series.length);
+  const dense = topN > 9;
+  const height = dense ? 1030 : 746;
+  const step = (height-62)/topN;
+  const dy = -step*.10;
+  const size = Math.min(story.theme.label_size, step*.69);
+  const iconSize = Math.min(68,step*.78);
+  const withIcons = story.show_icons && story.series.some(s=>s.icon);
+  const left = (story.show_rank ? 54 : 0) + (withIcons ? iconSize+12 : 0);
+  const format = (value,axis=false) => Number(value).toLocaleString('vi-VN',{
+    maximumFractionDigits:axis ? 2 : story.decimals,
+    notation: (story.compact || axis) && Math.abs(value)>=10000 ? 'compact' : 'standard'
+  });
+  document.body.classList.toggle('dense',dense);
+  for (const [key,value] of Object.entries({...story.theme,size:size+'px',dy:dy+'px',
+    radius:story.theme.radius+'px',ratio:story.theme.bar_ratio}))
+    document.body.style.setProperty('--'+key,value);
+  fit('#scope', story.scope + (story.unit ? '  (' + story.unit + ')' : ''), 840, 60);
+  fit('h1', story.title, 923, dense ? 96 : 230);
+  fit('#source', 'Nguồn  /  '+story.source_label, 925, 55);
+  if (music) fit('#music',music+'  /  Kevin MacLeod · incompetech.com · CC BY 4.0',925,40);
+  const data = story.periods.flatMap((date,i) => story.series.map(s=>({
+    name:s.name, value:s.values[i], date, color:s.color
+  })));
+  const labelsWidth = Math.min(272,Math.max(148,Math.max(...story.series.map(s=>s.name.length))*size*.61+22));
+  const racer = await racingBars.race(data, '#race', {
+    height,width:948,marginLeft:left,labelsWidth,marginRight:story.data_mode==='percent'?136:176,marginTop:32,
+    labelsPosition:'outside',injectStyles:false,showIcons:false,controlButtons:'none',overlays:'none',
+    mouseControls:false,keyboardControls:false,highlightBars:false,selectBars:false,
+    valueLocale:'vi-VN',valueDecimals:story.decimals,topN,autorun:true,loop:false,
+    fixedScale:story.scale_mode==='fixed',tickDuration
+  });
+  const dates = racer.getAllDates();
+  if (dates.length !== story.periods.length) throw Error('Mốc thời gian bị trùng.');
+  const svg = get('#race svg');
+  if (!story.show_grid) svg.querySelector('.axis').style.display='none';
+  const icons = new Map();
+  for (const s of story.series) {
+    if (!s.icon || !withIcons) continue;
+    const icon = document.createElementNS(svg.namespaceURI,'image');
+    icon.setAttribute('href','../assets/browser-logos/'+s.icon+'.png');
+    icon.setAttribute('width',iconSize);
+    icon.setAttribute('height',iconSize);
+    icon.setAttribute('x',story.show_rank ? 52 : 0);
+    svg.appendChild(icon);
+    icons.set(s.name,icon);
+  }
+  if (story.show_rank) {
+    for(let i=0;i<topN;i++) {
+      const rank = document.createElementNS(svg.namespaceURI,'text');
+      rank.classList.add('rank');
+      rank.setAttribute('y',62+step*(i+.4));
+      rank.textContent = String(i+1).padStart(2,'0');
+      svg.appendChild(rank);
+    }
+  }
+  // Bind decorations to RacingBars' SVG positions, including entries and exits.
+  let previous = -1;
+  window.frame = (elapsed,total) => {
+    const rows = [...svg.querySelectorAll('.label')].sort((a,b)=>a.__data__.rank-b.__data__.rank);
+    const opacity = new Map();
+    const positions = [];
+    for (const icon of icons.values()) icon.style.opacity=0;
+    for (const label of rows) {
+      const y = Number(label.getAttribute('y'));
+      const gap = Math.min(...positions.map(v=>Math.abs(v-y)));
+      const clearance = Math.min(step*.85,size*1.9);
+      const alpha = Math.max(0,Math.min(1,(gap/clearance-.52)*2.1));
+      if(alpha>.5) positions.push(y);
+      opacity.set(label.textContent,alpha);
+      label.style.opacity=alpha;
+      const icon = icons.get(label.textContent);
+      if (icon) {icon.setAttribute('y', y+dy-iconSize/2); icon.style.opacity=alpha;}
+      squeeze(label,labelsWidth-14);
+    }
+    for (const bar of svg.querySelectorAll('.bar')) {
+      const name = bar.__data__.name;
+      const focus = !story.highlight.length || story.highlight.includes(name);
+      bar.style.opacity = (opacity.get(name) ?? 0) * (focus ? 1 : .45);
+    }
+    for (const label of svg.querySelectorAll('.valueLabel')) {
+      label.style.opacity = story.show_values ? opacity.get(label.__data__.name) ?? 0 : 0;
+      label.textContent = format(label.__data__.value)+(story.data_mode==='percent'?'%':'');
+      squeeze(label,story.data_mode==='percent'?148:198);
+    }
+    // Avoid overlapping text for long axis values during rescaling.
+    const ticks = [...svg.querySelectorAll('.tick text')].sort((a,b)=>a.__data__-b.__data__);
+    let right = -Infinity;
+    for(const tick of ticks) {
+      tick.textContent = format(tick.__data__,true);
+      const visible = parseFloat(getComputedStyle(tick.parentNode).opacity) >= .55;
+      const rect = tick.getBoundingClientRect();
+      const show = visible && rect.left > right+18;
+      tick.style.visibility = show ? 'visible' : 'hidden';
+      if (show) right = rect.right;
+    }
+    const period = Math.max(0,dates.indexOf(racer.getDate()));
+    if (period !== previous) {
+      const date = story.periods[period];
+      fit('#year',story.date_labels[date] || date,922,dense ? 100 : 155);
+      const note = story.periods.slice(0,period+1).reverse().find(d => Object.hasOwn(story.notes,d));
+      fit('#note',story.notes[note] || '',922,dense ? 90 : 132);
+      previous = period;
+    }
+    get('#timeline div').style.transform = 'scaleX('+elapsed/total+')';
+    return period;
+  };
+}
+</script>
+</html>

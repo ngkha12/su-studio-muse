@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import json
 import shutil
 import uuid
 from pathlib import Path
@@ -59,6 +60,8 @@ from .models import (
     TelegramConfigRequest,
     YoutubeBgmRequest,
 )
+from .reddit import REDDIT_STATE_FILE, launch_reddit_login
+from .cli_pipeline import _run_produce, _unwrap_payload_dict, build_parser
 from .renderer import render_storyboard_video
 from .scraper import (
     comment_identity_key,
@@ -125,6 +128,7 @@ async def health_check() -> dict[str, Any]:
         "version": "3.0.0",
         "editor_mode": "muse_ai",
         "threads_logged_in": THREADS_STATE_FILE.exists(),
+        "reddit_logged_in": REDDIT_STATE_FILE.exists(),
         "telegram_configured": bool(app_config.TELEGRAM_BOT_TOKEN and app_config.TELEGRAM_CHAT_ID),
         "telegram_chat_id": app_config.TELEGRAM_CHAT_ID,
     }
@@ -509,6 +513,51 @@ async def api_render_project(job_id: str, project: Optional[StoryboardProject] =
     return RENDER_TASKS[job_id]
 
 
+@app.get("/api/muse/examples")
+def api_muse_examples():
+    names = ("browser_story", "race_absolute", "reddit_live", "reddit", "reddit_scrape", "reddit_login")
+    return {name: (BASE_DIR / "examples" / f"{name}.json").read_text(encoding="utf-8") for name in names}
+
+
+@app.post("/api/muse/render")
+async def api_muse_render(payload: dict[str, Any]):
+    # Local previews only run the production pipeline. Never dispatch notifications.
+    cfg = _unwrap_payload_dict(payload.get("client_payload", payload))
+    if cfg.get("mode") != "data_story" and not (
+        cfg.get("mode") in ("login", "scrape", "storyboard") and cfg.get("source") == "reddit"
+    ):
+        raise HTTPException(400, "Chọn data_story hoặc Reddit (login, scrape, storyboard).")
+    job_id = "muse_" + uuid.uuid4().hex[:12]
+    output = JOBS_DIR / job_id
+    args = build_parser().parse_args(["--send-telegram", "false", "--out-dir", str(output)])
+    args.payload_cfg = cfg
+
+    def update(pct, msg):
+        RENDER_TASKS[job_id] = dict(job_id=job_id, status="running", progress=pct, message=msg)
+
+    def run():
+        try:
+            asyncio.run(_run_produce(args, progress_cb=update))
+            manifest_file = output / "manifest.json"
+            manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+            filename = manifest.get("output_name")
+            result = dict(job_id=job_id, status="done", progress=100, manifest_url=to_media_url(manifest_file))
+            if filename:
+                result.update(video_url=to_media_url(OUTPUTS_DIR / filename), filename=filename,
+                              message=f"Đã xuất video {manifest['duration']} giây")
+            elif manifest.get("logged_in"):
+                result.update(message="Reddit đã xác nhận đăng nhập")
+            else:
+                result.update(message=f"Đã quét {manifest['total_comments_scraped']} bình luận")
+            RENDER_TASKS[job_id] = result
+        except Exception as exc:
+            RENDER_TASKS[job_id] = dict(job_id=job_id, status="failed", progress=0, message=str(exc))
+
+    update(1, "Đang chuẩn bị dữ liệu…")
+    asyncio.create_task(asyncio.to_thread(run))
+    return RENDER_TASKS[job_id]
+
+
 @app.get("/api/render-status/{job_id}")
 async def api_render_status(job_id: str) -> dict[str, Any]:
     if job_id not in RENDER_TASKS:
@@ -658,6 +707,20 @@ async def api_delete_asset(rel_path: str) -> dict[str, str]:
 
 # -------------------- CÀI ĐẶT & KẾT NỐI --------------------
 
+@app.post("/api/settings/reddit-login")
+async def api_reddit_login() -> dict[str, str]:
+    try:
+        return await launch_reddit_login()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/settings/reddit-login")
+async def api_reddit_logout() -> dict[str, str]:
+    REDDIT_STATE_FILE.unlink(missing_ok=True)
+    return {"status": "cleared", "message": "Đã xoá phiên Reddit trên máy."}
+
+
 @app.post("/api/settings/threads-login")
 async def api_threads_login() -> dict[str, str]:
     try:
@@ -751,7 +814,9 @@ async def serve_media(file_path: str) -> FileResponse:
     target = (BASE_DIR / file_path).resolve()
     allowed = [
         (BASE_DIR / "assets").resolve(),
-        (BASE_DIR / "storage").resolve(),
+        JOBS_DIR.resolve(),
+        OUTPUTS_DIR.resolve(),
+        (BASE_DIR / "storage/temp_crops").resolve(),
     ]
     if not any(root in target.parents for root in allowed) or not target.exists() or not target.is_file():
         raise HTTPException(status_code=404, detail="Không tìm thấy tài nguyên.")

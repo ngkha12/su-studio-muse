@@ -1,0 +1,44 @@
+{
+  "source": "reddit",
+  "mode": "storyboard",
+  "reddit_url": "https://www.reddit.com/r/AskReddit/comments/1n25w61/how_do_you_manage_the_chaos_of_multiple_reddit/",
+  "text_mode": "replace",
+  "voice_mode": "mix_rule",
+  "subtitle_enabled": true,
+  "bg_file": "saigon_river_golden_sunset",
+  "bg_dim": 0.28,
+  "card_y_offset": 650,
+  "bgm_track": "sneaky_snitch",
+  "bgm_volume": 0.11,
+  "send_telegram": false,
+  "custom_caption": "Bạn mở mấy tab một lúc? Bản dịch từ r/AskReddit.",
+  "cards": [
+    {
+      "type": "op",
+      "username": "icelandnode",
+      "translation": "Mở cả đống tab Reddit cùng lúc, mọi người xoay xở kiểu gì?",
+      "min_duration": 3.8,
+      "voice": "nu_ke_chuyen"
+    },
+    {
+      "type": "comment",
+      "permalink": "/r/AskReddit/comments/1n25w61/comment/nb3e5u5/",
+      "translation": "Mình đang mở 5 tab! AskReddit, meme, chuyện mới học hôm nay và hai bài về mèo. Vì… mèo mà. Muốn đóng bớt lắm, mà chịu.",
+      "min_duration": 6.2,
+      "voice": "nam_hong_bien",
+      "tts_text": "Mình đang mở năm tab! Ask Reddit, meme, chuyện mới học hôm nay và hai bài về mèo. Vì… mèo mà. Muốn đóng bớt lắm, mà chịu.",
+      "subtitle_text": "Mình đang mở 5 tab! AskReddit, meme, chuyện mới học hôm nay và hai bài về mèo. Vì… mèo mà. Muốn đóng bớt lắm, mà chịu."
+    },
+    {
+      "type": "comment",
+      "permalink": "/r/AskReddit/comments/1n25w61/comment/nb3ds8f/",
+      "translation": "Tôi thường ngồi khóc trong phòng làm việc cho đến khi tòa chuẩn bị xong để mở phiên xử.",
+      "min_duration": 5,
+      "voice": "ong_chu_tram_cam"
+    }
+  ],
+  "subtitle_y": 1410,
+  "subtitle_max_words": 4,
+  "subtitle_font_size": 76,
+  "subtitle_palette": "neon_yellow_dark"
+}

@@ -3,6 +3,19 @@ import { Bot, CheckCircle2, Cloud, Loader2, LogIn, LogOut, Send } from 'lucide-r
 import { api } from '../api';
 
 export default function SettingsTab({ health, onRefreshHealth, onToast }) {
+  const [loggingReddit, setLoggingReddit] = useState(false);
+  const handleReddit = async (logout) => {
+    setLoggingReddit(true);
+    try {
+      const result = await api.redditSession(logout);
+      await onRefreshHealth();
+      onToast(result.message);
+    } catch (err) {
+      onToast(err.message, 'error');
+    } finally {
+      setLoggingReddit(false);
+    }
+  };
   const [loggingThreads, setLoggingThreads] = useState(false);
 
   const [tgToken, setTgToken] = useState('');
@@ -87,6 +100,25 @@ export default function SettingsTab({ health, onRefreshHealth, onToast }) {
             <CheckCircle2 className="w-3.5 h-3.5" />
             Sẵn Sàng
           </span>
+        </div>
+      </section>
+
+      <section className="rounded-2xl bg-[#121217] border border-white/10 p-5 space-y-4">
+        <div className="flex justify-between items-center">
+          <h2 className="font-display text-base font-bold">Tài khoản Reddit</h2>
+          <span className="text-sm text-orange-300">{health?.reddit_logged_in ? 'Đã lưu phiên' : 'Khách'}</span>
+        </div>
+        <p className="text-xs text-zinc-400 leading-relaxed">
+          Đăng nhập trực tiếp trên Reddit trong cửa sổ mới. Su Studio chỉ lưu cookie Reddit trên máy để quét và chụp bài.
+        </p>
+        <div className="flex flex-wrap gap-3 text-sm">
+          <button type="button" onClick={() => handleReddit(false)} disabled={loggingReddit}
+            className="px-4 py-2 bg-white/10 rounded-xl flex gap-2 items-center hover:bg-white/15">
+            {loggingReddit ? <Loader2 className="size-4 animate-spin"/> : <LogIn className="size-4 text-orange-300"/>}
+            {loggingReddit ? 'Đang chờ đăng nhập…' : 'Đăng nhập Reddit'}
+          </button>
+          {health?.reddit_logged_in && <button type="button" onClick={() => handleReddit(true)}
+            disabled={loggingReddit} className="px-3 text-rose-300">Xoá phiên Reddit</button>}
         </div>
       </section>
 
