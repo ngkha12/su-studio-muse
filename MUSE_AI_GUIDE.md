@@ -19,7 +19,8 @@
 | **Reddit · Quét pool (Nhịp 1)** | `"scrape"` | `source: "reddit"` hoặc có `reddit_url` | `manifest.json` (không MP4) | [reddit_scrape.json](examples/reddit_scrape.json) |
 | **Reddit · Dựng từ link thật (Nhịp 2)** | `"storyboard"` | `source: "reddit"` + `reddit_url` | `MP4` + `manifest.json` | [reddit_live.json](examples/reddit_live.json) |
 | **Reddit · Dựng từ ảnh chụp (Nhịp 2)** | `"storyboard"` | `source: "reddit"` + `screenshot` | `MP4` + `manifest.json` | [reddit.json](examples/reddit.json) |
-| **Data Story · Bar Chart Race** | `"data_story"` | — | `MP4` + `manifest.json` | [browser_story.json](examples/browser_story.json), [race_countries.json](examples/race_countries.json), [race_absolute.json](examples/race_absolute.json) |
+| **Data Fetch · Kéo số liệu thật (Nhịp 1)** | `"data_fetch"` (`macro_fetch`, `market_fetch`) | `provider`: `ssi` \| `fred` \| `imf` \| `worldbank` \| `vnstock` | `manifest.json` + `draft_data_story` (không MP4, ~18s trên CI) | [data_fetch_ssi.json](examples/data_fetch_ssi.json), [data_fetch_fred.json](examples/data_fetch_fred.json) |
+| **Data Story · Bar Chart Race (Nhịp 2)** | `"data_story"` | — | `MP4` + `manifest.json` | [browser_story.json](examples/browser_story.json), [race_countries.json](examples/race_countries.json), [race_absolute.json](examples/race_absolute.json) |
 | **Chess · Phân tích Stockfish (Nhịp 1)** | `"chess_analyze"` (`chess_review`, hoặc `mode: "chess_replay"` + `action: "analyze"`) | — | `manifest.json` (không MP4) | [chess_analyze.json](examples/chess_analyze.json) |
 | **Chess · Dựng video + đồng hồ (Nhịp 2)** | `"chess_replay"` | — | `MP4` + `manifest.json` | [chess_replay.json](examples/chess_replay.json), [chess_brilliant.json](examples/chess_brilliant.json) |
 | **Quiz / Trivia** | `"quiz"` (alias: `"trivia"`) | — | `MP4` + `manifest.json` | [quiz.json](examples/quiz.json) |
@@ -58,10 +59,13 @@
     `https://github.com/ngkha12/su-studio-muse/releases/download/muse-renders/su_studio_<RUN_ID>.mp4`
   - **Artifact dự phòng (lưu 7 ngày):** `su-studio-output-<RUN_ID>` chứa `ci_output/manifest.json` và `ci_output/su_studio_output.mp4`.
 - **Telegram trên CI:** chỉ gửi khi là chế độ xuất video (`auto_produce`) **và** `send_telegram` là `true` (mặc định `true` nếu không truyền). Các chế độ chỉ trả JSON (`scrape`, `login`, `chess_analyze`) **không** gửi Telegram.
-- **GitHub Secrets bắt buộc trên repo `ngkha12/su-studio-muse`:**
+- **GitHub Secrets trên repo `ngkha12/su-studio-muse`:**
   - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`: gửi báo cáo/video qua Telegram.
   - `THREADS_STATE_JSON`: Playwright storage state phiên đăng nhập Meta Threads.
   - `REDDIT_STATE_JSON`: Playwright storage state phiên đăng nhập Reddit (chạy kèm `xvfb-run` + Chrome).
+  - `FRED_API_KEY`: API key chính thức của FRED (Federal Reserve Economic Data) cho `mode: "data_fetch"`.
+  - `SSI_CONSUMER_ID`, `SSI_CONSUMER_SECRET`: khóa SSI FastConnect Data API v2 cho chứng khoán Việt Nam (giá lịch sử, chỉ số VNINDEX/VN30).
+  - `VNSTOCK_API_KEY`: khóa Vnstock (lưu an toàn trong `.env` & Secrets; trên CI runner mặc định `provider: "vnstock"` tự động fallback sang SSI để không tốn giới hạn thiết bị Vnstock).
 
 ### 2.2. GitHub Actions qua `workflow_dispatch` (Thủ công / CLI `gh`)
 
@@ -80,6 +84,8 @@ gh workflow run su_studio_muse.yml --ref main -f payload="$(cat examples/chess_a
 .venv/bin/python -m backend.cli_pipeline --config-file examples/reddit_login.json --out-dir ci_output/login
 .venv/bin/python -m backend.cli_pipeline --config-file examples/reddit_scrape.json --out-dir ci_output/pool
 .venv/bin/python -m backend.cli_pipeline --config-file examples/reddit_live.json --out-dir ci_output/reddit
+.venv/bin/python -m backend.cli_pipeline --config-file examples/data_fetch_ssi.json --out-dir ci_output/fetch_ssi
+.venv/bin/python -m backend.cli_pipeline --config-file examples/data_fetch_fred.json --out-dir ci_output/fetch_fred
 .venv/bin/python -m backend.cli_pipeline --config-file examples/browser_story.json --out-dir ci_output/race
 .venv/bin/python -m backend.cli_pipeline --config-file examples/race_countries.json --out-dir ci_output/countries
 .venv/bin/python -m backend.cli_pipeline --config-file examples/race_absolute.json --out-dir ci_output/top20
@@ -94,7 +100,7 @@ gh workflow run su_studio_muse.yml --ref main -f payload="$(cat examples/chess_a
 | Cờ CLI | Giá trị / Kiểu | Mặc định | Ghi chú |
 |---|---|---|---|
 | `--action` | `auto_produce` \| `scrape_preview` \| `notify_published` \| `send_telegram_manifest` | `auto_produce` | `send_telegram_manifest` gửi lại Telegram từ `out-dir/manifest.json` đã có |
-| `--mode` | `""` \| `scrape` \| `storyboard` \| `data_story` \| `login` \| `chess_replay` \| `chess_analyze` \| `chess_review` \| `quiz` \| `trivia` | `""` | Ghi đè `mode` trong JSON |
+| `--mode` | `""` \| `scrape` \| `storyboard` \| `data_story` \| `data_fetch` \| `macro_fetch` \| `market_fetch` \| `login` \| `chess_replay` \| `chess_analyze` \| `chess_review` \| `quiz` \| `trivia` | `""` | Ghi đè `mode` trong JSON |
 | `--config-file` | đường dẫn file `.json` | `""` | Nạp JSON payload từ file |
 | `--config-json` | chuỗi JSON | `""` | Nạp JSON trực tiếp (ghi đè `--config-file` nếu truyền cả hai) |
 | `--out-dir` | thư mục xuất | `ci_output` | Lưu `manifest.json` và `su_studio_output.mp4` |
@@ -121,8 +127,8 @@ gh workflow run su_studio_muse.yml --ref main -f payload="$(cat examples/chess_a
 
 Mở giao diện web Su Studio → tab **Muse AI** để sửa JSON, nghe thử nhạc phim, phân tích/dựng thử và tải MP4/JSON cục bộ (luôn đặt `send_telegram: false`).
 
-- `GET /api/muse/examples`: trả về toàn bộ 10 file JSON mẫu trong `examples/`.
-- `POST /api/muse/render`: nhận JSON payload (chấp nhận bọc `client_payload.payload` hoặc phẳng) cho `data_story`, `chess_analyze`, `chess_review`, `chess_replay`, `quiz`, `trivia`, hoặc Reddit (`login`, `scrape`, `storyboard`). Trả về `{job_id, status, progress, message}`.
+- `GET /api/muse/examples`: trả về toàn bộ 13 file JSON mẫu trong `examples/`.
+- `POST /api/muse/render`: nhận JSON payload (chấp nhận bọc `client_payload.payload` hoặc phẳng) cho `data_story`, `data_fetch` (`macro_fetch`, `market_fetch`), `chess_analyze`, `chess_review`, `chess_replay`, `quiz`, `trivia`, hoặc Reddit (`login`, `scrape`, `storyboard`). Trả về `{job_id, status, progress, message}`.
 - `GET /api/render-status/{job_id}`: poll trạng thái job; khi `status == "done"` có thêm `manifest_url`, và `video_url`, `filename` nếu có MP4.
 - `GET /api/outputs/download/{filename}`: tải trực tiếp MP4.
 - `GET /api/assets`: lấy danh sách đầy đủ tài nguyên hiện có trên máy (backgrounds, SFX, BGM).
@@ -351,7 +357,93 @@ Xem [examples/quiz.json](examples/quiz.json). Video dọc 1080 × 1920, 30 FPS, 
 
 ---
 
-## 6. Data Story · Bar Chart Race (`mode: "data_story"`)
+## 6. Data Story · Quy Trình 2 Nhịp (Kéo Dữ Liệu Thật `data_fetch` → Dựng Bar Chart Race `data_story`)
+
+### 6.1. Nhịp 1 — `mode: "data_fetch"` (Kéo số liệu vĩ mô & cổ phiếu thật, không xuất MP4)
+
+Chế độ siêu nhanh (~3–8s cục bộ / ~18s trên CI — bỏ qua FFmpeg, Playwright, Stockfish), kéo dữ liệu thật từ **5 nguồn chính thức** rồi chuẩn hóa sẵn thành mảng `periods` + `series` và **`draft_data_story`** (đã khớp 100% luật validate của `DataStory`) trong `manifest.json` để Muse AI chỉ cần đọc, viết `title` + `notes` rồi gửi thẳng vào Nhịp 2 `mode: "data_story"`.
+
+- **5 `provider` hỗ trợ:**
+  1. **`"ssi"` (SSI FastConnect Data API v2 — Chứng khoán Việt Nam):** dùng `SSI_CONSUMER_ID` & `SSI_CONSUMER_SECRET` từ Secrets/`.env`. Kéo giá cổ phiếu nhiều năm (`DailyOhlc`, tự chia lô & phân trang) hoặc chỉ số (`DailyIndex`: `VNINDEX`, `VN30`, `HNXIndex`, `HNXUpcomIndex`). Hỗ trợ cực hay cho Data Race cổ phiếu: `metric: "invest_100m"` (*đầu tư 100 triệu VNĐ từ mốc đầu thành bao nhiêu triệu*), `"close_k"` (nghìn VNĐ), `"close"` (VNĐ), `"value_bn"` (giá trị giao dịch tỷ VNĐ), `"volume"`. Xem [examples/data_fetch_ssi.json](examples/data_fetch_ssi.json).
+  2. **`"fred"` (Federal Reserve Economic Data — Vĩ mô Mỹ & toàn cầu):** dùng `FRED_API_KEY` từ Secrets/`.env`. Kéo mọi mã FRED (`FEDFUNDS`, `GS10`, `CPIAUCSL`, `UNRATE`, `GDP`, `GFDEBTN`, `DCOILWTICO`, `DEXUSVN`...). Hỗ trợ thêm `query_type: "search"` + `search_text` để Muse AI tự tra mã series mới không cần đoán. Xem [examples/data_fetch_fred.json](examples/data_fetch_fred.json).
+  3. **`"imf"` (IMF DataMapper API — Vĩ mô quốc gia 1980–2030, miễn phí không cần key):** tự ánh xạ mã ISO-2/ISO-3 (`US`, `CN`, `JP`, `DE`, `IN`, `GB`, `FR`, `VN`...) sang **tên tiếng Việt chuẩn + icon cờ vector `flag:xx`**. Các mã phổ biến: `NGDPD` (GDP danh nghĩa tỷ USD), `NGDPDPC` (GDP/người USD), `NGDP_RPCH` (tăng trưởng GDP thực %), `PCPIPCH` (lạm phát CPI %), `GGXWDG_NGDP` (nợ công % GDP), `LUR` (thất nghiệp %).
+  4. **`"worldbank"` (World Bank API v2 — miễn phí không cần key):** tự ánh xạ cờ quốc gia + tên tiếng Việt. Mã phổ biến: `NY.GDP.MKTP.CD` (GDP tỷ USD), `NY.GDP.PCAP.CD` (GDP/người), `SP.POP.TOTL` (dân số triệu người), `BX.KLT.DINV.CD.WD` (FDI ròng tỷ USD).
+  5. **`"vnstock"` (Vnstock Gen 6):** nếu chạy trên máy có cài `vnstock` gen 6 thì gọi trực tiếp `Market(vnstock_source).equity(...).ohlcv(...)`; nếu chạy trên GitHub Actions runner chưa đăng ký thiết bị Vnstock sẽ **tự động chuyển sang SSI FastConnect (`fallback_to_ssi: true`)** để không tốn giới hạn thiết bị tài khoản Vnstock.
+
+**Ví dụ gọi kéo cổ phiếu VN qua SSI FastConnect:**
+```json
+{
+  "mode": "data_fetch",
+  "provider": "ssi",
+  "kind": "stock",
+  "metric": "invest_100m",
+  "title": "Đầu tư 100 triệu vào cổ phiếu VN từ 2020",
+  "symbols": [
+    {"symbol": "FPT", "name": "FPT", "icon": "domain:fpt.com.vn", "color": "#EA580C"},
+    {"symbol": "VCB", "name": "Vietcombank", "icon": "domain:vietcombank.com.vn", "color": "#15803D"},
+    {"symbol": "HPG", "name": "Hòa Phát", "icon": "domain:hoaphat.com.vn", "color": "#1D4ED8"},
+    {"symbol": "MWG", "name": "Thế Giới Di Động", "icon": "domain:thegioididong.com", "color": "#CA8A04"},
+    {"symbol": "TCB", "name": "Techcombank", "icon": "domain:techcombank.com", "color": "#DC2626"},
+    {"symbol": "VNM", "name": "Vinamilk", "icon": "domain:vinamilk.com.vn", "color": "#0369A1"}
+  ],
+  "start": "2020-01-01",
+  "end": "2026-12-01",
+  "frequency": "quarterly",
+  "style_preset": "classy",
+  "send_telegram": false
+}
+```
+
+**Ví dụ kéo GDP quốc gia từ IMF (tự gắn cờ vector):**
+```json
+{
+  "mode": "data_fetch",
+  "provider": "imf",
+  "indicator": "NGDPD",
+  "countries": ["US", "CN", "JP", "DE", "IN", "GB", "FR", "VN"],
+  "start_year": 2005,
+  "end_year": 2026,
+  "title": "Cuộc đua GDP các nền kinh tế lớn",
+  "style_preset": "classy",
+  "send_telegram": false
+}
+```
+
+**Ví dụ tìm mã series trên FRED (không cần đoán mã):**
+```json
+{
+  "mode": "data_fetch",
+  "provider": "fred",
+  "query_type": "search",
+  "search_text": "consumer price index vietnam",
+  "limit": 10,
+  "send_telegram": false
+}
+```
+
+**Đầy đủ 100% tham số `DataFetchRequest` (`mode: "data_fetch"` / `"macro_fetch"` / `"market_fetch"`):**
+
+| Trường | Kiểu | Mặc định | Áp dụng & Ghi chú |
+|---|---|---|---|
+| `provider` | enum | bắt buộc | `"ssi"` \| `"fred"` \| `"imf"` \| `"worldbank"` \| `"vnstock"` |
+| `query_type` | enum | `"fetch"` | `"fetch"` (kéo số liệu) \| `"search"` (tìm mã series trên FRED) |
+| `search_text`, `limit` | string, int | `""`, `15` (`1..50`) | Dùng khi `provider: "fred"` và `query_type: "search"` |
+| `symbols` / `series` | `list[str \| SeriesItem]` | `[]` | Danh sách mã cổ phiếu/chỉ số (`ssi`/`vnstock`) hoặc mã series (`fred`). Mỗi phần tử có thể là chuỗi (vd `"FPT"`) hoặc object `{id/symbol, name, color, icon, scale}` |
+| `kind` | enum | `"stock"` | Chỉ dùng cho `ssi`: `"stock"` (`DailyOhlc`) \| `"index"` (`DailyIndex` như `VNINDEX`, `VN30`, `HNXIndex`) |
+| `metric` | enum | `"close_k"` | Dùng cho `ssi`/`vnstock`: `"close"` (VNĐ), `"close_k"` (nghìn VNĐ), `"invest_100m"` (giá trị khoản đầu tư 100 triệu VNĐ từ kỳ đầu), `"index_100"` (chỉ số gốc 100), `"volume"`, `"value_bn"` (tỷ VNĐ) |
+| `start`, `end` | `YYYY-MM-DD` | `"2015-01-01"` (`fred`) / `"2020-01-01"` (`ssi`), hôm nay | Khoảng thời gian lấy dữ liệu (`ssi`/`fred`/`vnstock`) |
+| `frequency` | enum | `"monthly"` | `"yearly"` (`YYYY`) \| `"quarterly"` (`YYYY-MM` cuối quý) \| `"monthly"` (`YYYY-MM`) \| `"daily"` (`YYYY-MM-DD`, tự lấy mẫu tối đa 200 mốc) |
+| `aggregation` | enum | `"last"` | `"last"` \| `"avg"` \| `"sum"` \| `"max"` (khi gộp vào từng kỳ; `volume`/`value_bn` mặc định `sum`) |
+| `transform` | enum | `"raw"` | Dùng cho `fred`: `"raw"` \| `"yoy_pct"` (% tăng trưởng cùng kỳ) \| `"index_100"` (quy về mốc 100) |
+| `indicator` | string | `"NGDPD"` (`imf`) / `"NY.GDP.MKTP.CD"` (`worldbank`) | Mã chỉ tiêu vĩ mô cho `imf` / `worldbank` |
+| `countries` | `list[str]` | 8 nền kinh tế lớn + `VN` | Mã ISO-2 hoặc ISO-3 cho `imf` / `worldbank` |
+| `start_year`, `end_year` | int | `2010`, `2026` (`1960..2035`) | Khoảng năm cho `imf` / `worldbank` |
+| `scale`, `decimals`, `unit`, `title`, `style_preset` | — | tự động theo nguồn | Tùy chỉnh hệ số nhân, chữ số thập phân, đơn vị, tiêu đề & preset cho `draft_data_story` |
+| `vnstock_source`, `fallback_to_ssi` | string, bool | `"ssi"`, `true` | Nguồn dữ liệu của `vnstock` gen 6 & bật tự fallback SSI nếu runner chưa cài `vnstock` |
+
+- **Manifest trả về của `data_fetch`:** gồm `provider`, `actual_provider`, `source_label`, `source_url`, `periods[]`, `series[]`, `summary` (`periods_count`, `series_count`, `first_period`, `last_period`, `leader_start`, `leader_end`), và **`draft_data_story`** (object JSON hoàn chỉnh dùng thẳng cho Nhịp 2 `mode: "data_story"`). Tuyệt đối không ghi bất kỳ API key hay token nào vào manifest.
+
+### 6.2. Nhịp 2 — `mode: "data_story"` (Biên tập & xuất Bar Chart Race MP4 9:16)
 
 Chạy thư viện **RacingBars 0.5.1** theo đồng hồ Playwright **chạy liên tục từng khung hình (`30 FPS`)** — thanh biểu đồ và trục X co dãn mượt liên tục không đứng hình snapshot, số liệu nội suy tăng/giảm từng hàng đơn vị theo mỗi frame (`tabular-nums`). Bố cục **3 phần tinh gọn có khóa cứng vùng an toàn TikTok** (`150px` lề trên + `260px` lề dưới không bao giờ đặt chữ, chiều cao Header & Footer khóa cứng sau khi tính toán cục bộ nên không bao giờ nhảy khung):
 - **Header màu riêng (lề trên cố định `150px`):** **CHỈ chứa Comment (`notes`, nếu có) + Năm / Mốc thời gian** (hỗ trợ bước nhảy `time_step`). **Bỏ hoàn toàn dòng subtitle** trên khung hình.
@@ -640,7 +732,9 @@ Xem [examples/reddit_scrape.json](examples/reddit_scrape.json):
 ### 9.7. 5 Biểu Tượng Trình Duyệt Cho `data_story` (`assets/browser-logos/`)
 `chrome`, `firefox`, `internet-explorer_9-11`, `opera`, `safari`
 
-### 9.8. Toàn Bộ 11 Tệp Mẫu Trong `examples/`
+### 9.8. Toàn Bộ 13 Tệp Mẫu Trong `examples/`
+- [examples/data_fetch_ssi.json](examples/data_fetch_ssi.json) — Data Fetch Nhịp 1 (kéo giá cổ phiếu VN thật từ SSI FastConnect API + quy đổi đầu tư 100 triệu)
+- [examples/data_fetch_fred.json](examples/data_fetch_fred.json) — Data Fetch Nhịp 1 (kéo lãi suất Fed & trái phiếu Mỹ từ FRED API)
 - [examples/chess_analyze.json](examples/chess_analyze.json) — Chess Nhịp 1 (phân tích Stockfish trả JSON)
 - [examples/chess_replay.json](examples/chess_replay.json) — Chess Nhịp 2 (khai cuộc + chiếu hết 4 nước, không pause)
 - [examples/chess_brilliant.json](examples/chess_brilliant.json) — Chess Nhịp 2 (thí hậu `!! Brilliant` + đồng hồ đếm ngược `pauses`)

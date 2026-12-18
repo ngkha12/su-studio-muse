@@ -79,6 +79,9 @@ jobs:
               eff_action = "send_telegram_manifest"
           elif mode == "login":
               eff_action = "scrape_preview"
+          elif mode in {"data_fetch", "macro_fetch", "market_fetch"}:
+              eff_action = "scrape_preview"
+              cfg["mode"] = "data_fetch"
           elif mode in {"chess_analyze", "chess_review"} or (mode == "chess_replay" and action.lower() in {"analyze", "chess_analyze", "review"}):
               eff_action = "scrape_preview"
               cfg["mode"] = "chess_analyze"
@@ -137,7 +140,7 @@ jobs:
 
       # Nhánh đầy đủ: Cào sâu raw / Render Storyboard card_stack + Nhạc Việt + Nền VN
       - name: Cài FFmpeg & Font Tiếng Việt (Linux Ubuntu)
-        if: steps.params.outputs.action != 'notify_published'
+        if: steps.params.outputs.action != 'notify_published' && steps.params.outputs.mode != 'data_fetch'
         run: |
           sudo apt-get update -y
           sudo apt-get install -y ffmpeg fonts-noto-core fonts-noto-color-emoji fonts-dejavu-core
@@ -160,7 +163,7 @@ jobs:
         run: npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
 
       - name: Cache trình duyệt Playwright Chromium
-        if: steps.params.outputs.action != 'notify_published'
+        if: steps.params.outputs.action != 'notify_published' && steps.params.outputs.mode != 'data_fetch'
         id: pw-cache
         uses: actions/cache@v4
         with:
@@ -168,15 +171,19 @@ jobs:
           key: ${{ runner.os }}-playwright-${{ hashFiles('requirements.txt') }}
 
       - name: Cài đặt Playwright Chromium
-        if: steps.params.outputs.action != 'notify_published'
+        if: steps.params.outputs.action != 'notify_published' && steps.params.outputs.mode != 'data_fetch'
         run: |
           playwright install chromium
           playwright install-deps chromium
 
-      - name: Chạy Su Studio Headless (Scrape Pool hoặc Render Storyboard MP4 9:16)
+      - name: Chạy Su Studio Headless (Scrape Pool, Data Fetch hoặc Render MP4 9:16)
         if: steps.params.outputs.action != 'notify_published'
         env:
           REDDIT_STATE_JSON: ${{ steps.params.outputs.reddit == 'true' && secrets.REDDIT_STATE_JSON || '' }}
+          FRED_API_KEY: ${{ steps.params.outputs.mode == 'data_fetch' && secrets.FRED_API_KEY || '' }}
+          SSI_CONSUMER_ID: ${{ steps.params.outputs.mode == 'data_fetch' && secrets.SSI_CONSUMER_ID || '' }}
+          SSI_CONSUMER_SECRET: ${{ steps.params.outputs.mode == 'data_fetch' && secrets.SSI_CONSUMER_SECRET || '' }}
+          VNSTOCK_API_KEY: ${{ steps.params.outputs.mode == 'data_fetch' && secrets.VNSTOCK_API_KEY || '' }}
         run: |
           mkdir -p ci_output
           browser_display=()

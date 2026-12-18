@@ -81,6 +81,9 @@ class RaceTest(unittest.TestCase):
             ({"cards": [{}]}, "storyboard"),
             (example("reddit_login"), "login"),
             (example("browser_story"), "data_story"),
+            (example("data_fetch_ssi"), "data_fetch"),
+            (example("data_fetch_fred"), "data_fetch"),
+            ({"mode": "macro_fetch", "provider": "imf"}, "data_fetch"),
             (example("reddit_scrape"), "scrape"),
         ]:
             cfg = cli._unwrap_payload_dict({"client_payload": {"payload": payload}})

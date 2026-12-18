@@ -1,0 +1,20 @@
+{
+  "mode": "data_fetch",
+  "provider": "ssi",
+  "kind": "stock",
+  "metric": "invest_100m",
+  "title": "Đầu tư 100 triệu vào cổ phiếu VN từ 2020",
+  "symbols": [
+    {"symbol": "FPT", "name": "FPT", "icon": "domain:fpt.com.vn", "color": "#EA580C"},
+    {"symbol": "VCB", "name": "Vietcombank", "icon": "domain:vietcombank.com.vn", "color": "#15803D"},
+    {"symbol": "HPG", "name": "Hòa Phát", "icon": "domain:hoaphat.com.vn", "color": "#1D4ED8"},
+    {"symbol": "MWG", "name": "Thế Giới Di Động", "icon": "domain:thegioididong.com", "color": "#CA8A04"},
+    {"symbol": "TCB", "name": "Techcombank", "icon": "domain:techcombank.com", "color": "#DC2626"},
+    {"symbol": "VNM", "name": "Vinamilk", "icon": "domain:vinamilk.com.vn", "color": "#0369A1"}
+  ],
+  "start": "2020-01-01",
+  "end": "2026-12-01",
+  "frequency": "quarterly",
+  "style_preset": "classy",
+  "send_telegram": false
+}

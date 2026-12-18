@@ -6,6 +6,8 @@ const formats = [
   ['browser_story', 'Bar chart race', 'race', 'Bố cục 3 phần có vùng an toàn TikTok (150px trên / 260px dưới): Header chỉ chứa Comment + Năm, Chart có đơn vị nổi góc dưới phải, Footer chỉ Title + Nguồn.'],
   ['race_countries', 'Cờ quốc gia', 'race_countries', 'Mẫu cờ + tên quốc gia chạy liên tục từng hàng đơn vị. Muse chọn style_preset (modern, classy, playful) hoặc chỉnh màu riêng qua theme.'],
   ['race_absolute', 'Top 20', 'race_absolute', 'Mẫu số tuyệt đối 20 ứng viên. Đặt top_n để đổi số hàng và scale_mode để chọn trục tự co giãn hoặc cố định.'],
+  ['data_fetch_ssi', 'Kéo SSI Cổ phiếu', null, 'Nhịp 1 kéo dữ liệu giá cổ phiếu VN thật từ SSI FastConnect API (trả về manifest + draft_data_story sẵn để biên tập).'],
+  ['data_fetch_fred', 'Kéo FRED Vĩ mô', null, 'Nhịp 1 kéo dữ liệu kinh tế vĩ mô thật từ FRED API (hoặc đổi provider sang imf / worldbank / vnstock).'],
   ['chess_replay', 'Chess Replay', 'chess_replay', 'Nhịp 1 dùng chess_analyze lấy đánh giá Stockfish. Nhịp 2 chọn style_preset (classic, modern_pop, 8bit, avant), pauses, notes rồi xuất video.'],
   ['quiz', 'Quiz / Trivia', 'quiz', 'Mỗi câu có 2–5 lựa chọn. Điền chữ A–E vào answer và lời giải vào explanation. Có thể đặt thời gian riêng cho từng câu.'],
   ['reddit_live', 'Reddit từ link', 'reddit_live', 'Dùng permalink từ bản quét. Muse viết bản dịch trong translation và lời đọc trong tts_text.'],
@@ -64,9 +66,10 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
   const track = base?.bgm_track;
   const login = base?.mode === 'login';
   const chessAnalyze = base?.mode === 'chess_analyze' || base?.mode === 'chess_review';
+  const dataFetch = ['data_fetch', 'macro_fetch', 'market_fetch'].includes(base?.mode);
   const chess = base?.mode === 'chess_replay';
   const quiz = ['quiz', 'trivia'].includes(base?.mode);
-  const action = login ? 'Kiểm tra phiên' : chessAnalyze ? 'Phân tích ván cờ' : base?.mode === 'scrape' ? 'Quét bài viết' : 'Xuất video';
+  const action = login ? 'Kiểm tra phiên' : dataFetch ? 'Kéo dữ liệu thật' : chessAnalyze ? 'Phân tích ván cờ' : base?.mode === 'scrape' ? 'Quét bài viết' : 'Xuất video';
 
   useEffect(() => {
     api.museExamples().then(setExamples).catch(e => setError(e.message));
@@ -250,7 +253,9 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
                 <FileJson className="mb-4 text-orange-400" size={32}/>
                 {login
                   ? 'Reddit xác nhận phiên trong trình duyệt. Tệp kết quả chỉ báo trạng thái đăng nhập.'
-                  : chessAnalyze
+                  : dataFetch
+                    ? 'Kéo dữ liệu thật từ FRED, SSI FastConnect, IMF, World Bank hoặc Vnstock và trả về manifest.json kèm bản nháp draft_data_story để Muse biên tập.'
+                    : chessAnalyze
                     ? 'Chạy Stockfish và sách khai cuộc, trả về JSON từng nước đi và gợi ý dừng để biên tập viên tự chọn pauses trước khi xuất MP4.'
                     : 'Tệp kết quả chứa bài gốc, bình luận, liên kết và danh sách giọng đọc, âm thanh.'}
               </div>}

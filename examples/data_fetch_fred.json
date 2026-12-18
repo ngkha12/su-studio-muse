@@ -1,0 +1,16 @@
+{
+  "mode": "data_fetch",
+  "provider": "fred",
+  "title": "Lãi suất Fed và lợi suất trái phiếu Mỹ",
+  "series": [
+    {"id": "FEDFUNDS", "name": "Lãi suất Fed", "color": "#DC2626"},
+    {"id": "GS10", "name": "Trái phiếu Mỹ 10Y", "color": "#1D4ED8"},
+    {"id": "UNRATE", "name": "Thất nghiệp Mỹ", "color": "#CA8A04"}
+  ],
+  "start": "2018-01-01",
+  "end": "2026-12-01",
+  "frequency": "quarterly",
+  "unit": "%",
+  "style_preset": "modern",
+  "send_telegram": false
+}
