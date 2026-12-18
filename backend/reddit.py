@@ -77,6 +77,15 @@ def session_state():
     return json.loads(os.getenv("REDDIT_STATE_JSON") or "{}")
 
 
+def _check_reddit_response(response):
+    if response is None:
+        raise ValueError("Reddit không trả về phản hồi.")
+    if response.status == 403:
+        raise ValueError("Reddit từ chối truy cập (HTTP 403). Có thể dùng ảnh chụp thật để render.")
+    if response.status >= 400:
+        raise ValueError(f"Không mở được trang Reddit (HTTP {response.status}).")
+
+
 async def muse_login(renew=False):
     """Reuse a valid session on CI. Never put credentials in a Muse payload or manifest."""
     existing = session_state()
@@ -90,7 +99,8 @@ async def muse_login(renew=False):
         browser = await _browser(pw, True)
         try:
             page = await browser.new_page(storage_state=session_state(), locale="en-US")
-            await page.goto("https://www.reddit.com/", wait_until="domcontentloaded")
+            response = await page.goto("https://www.reddit.com/", wait_until="domcontentloaded")
+            _check_reddit_response(response)
             try:
                 await page.locator(
                     'shreddit-app[logged-in], #expand-user-drawer-button, [aria-label="Expand user menu"]'
@@ -103,7 +113,7 @@ async def muse_login(renew=False):
 
 
 async def _browser(pw, authenticated):
-    if authenticated and not os.getenv("CI"):
+    if authenticated and (not os.getenv("CI") or os.getenv("DISPLAY")):
         try:
             return await pw.chromium.launch(channel="chrome", headless=False)
         except PlaywrightError:
@@ -137,11 +147,10 @@ async def reddit_page(url):
                 viewport={"width": 460, "height": 1100},
             )
             res = await page.goto(url, wait_until="domcontentloaded", timeout=35000)
+            _check_reddit_response(res)
             error = (
                 "Không đọc được giao diện Reddit. Kiểm tra URL, phiên Reddit hoặc cung cấp screenshot thật."
             )
-            if not res or res.status >= 400:
-                raise ValueError(error)
             try:
                 await page.locator("shreddit-post").first.wait_for(state="visible", timeout=12000)
             except PlaywrightTimeout as exc:

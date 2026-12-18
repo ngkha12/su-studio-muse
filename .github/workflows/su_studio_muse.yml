@@ -23,7 +23,6 @@ jobs:
     env:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-      REDDIT_STATE_JSON: ${{ secrets.REDDIT_STATE_JSON }}
       THREADS_STATE_JSON: ${{ secrets.THREADS_STATE_JSON }}
 
     steps:
@@ -106,6 +105,8 @@ jobs:
 
           publish_note = str(cfg.get("publish_note") or "").replace("\r", " ").replace("\n", " ").strip()
           with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as fh:
+              reddit = str(cfg.get("source") or "").lower() == "reddit" or bool(cfg.get("reddit_url"))
+              fh.write(f"reddit={str(reddit).lower()}\n")
               fh.write(f"action={eff_action}\n")
               fh.write(f"mode={cfg.get('mode', '')}\n")
               fh.write(f"config_file={config_file}\n")
@@ -137,6 +138,9 @@ jobs:
         run: |
           sudo apt-get update -y
           sudo apt-get install -y ffmpeg fonts-noto-core fonts-noto-color-emoji fonts-dejavu-core
+          if [[ "${{ steps.params.outputs.reddit }}" == "true" ]]; then
+            sudo apt-get install -y xvfb xauth
+          fi
 
       - name: Cài thư viện Python Su Studio
         if: steps.params.outputs.action != 'notify_published'
@@ -164,9 +168,15 @@ jobs:
 
       - name: Chạy Su Studio Headless (Scrape Pool hoặc Render Storyboard MP4 9:16)
         if: steps.params.outputs.action != 'notify_published'
+        env:
+          REDDIT_STATE_JSON: ${{ steps.params.outputs.reddit == 'true' && secrets.REDDIT_STATE_JSON || '' }}
         run: |
           mkdir -p ci_output
-          python -m backend.cli_pipeline \
+          browser_display=()
+          if [[ -n "$REDDIT_STATE_JSON" ]]; then
+            browser_display=(xvfb-run -a)
+          fi
+          "${browser_display[@]}" python -m backend.cli_pipeline \
             --config-file "${{ steps.params.outputs.config_file }}" \
             --send-telegram false \
             --out-dir ci_output

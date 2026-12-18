@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi import HTTPException
 from PIL import Image
@@ -60,6 +60,21 @@ class RaceTest(unittest.TestCase):
 
 
 class RedditTest(unittest.TestCase):
+    def test_reddit_http_errors(self):
+        reddit._check_reddit_response(Mock(status=200))
+        for status in (403, 404, 429):
+            with self.assertRaisesRegex(ValueError, f"HTTP {status}"):
+                reddit._check_reddit_response(Mock(status=status))
+
+    def test_ci_browser_uses_virtual_display_for_session(self):
+        pw = AsyncMock()
+        with patch.dict("os.environ", {"CI": "true", "DISPLAY": ":99"}):
+            asyncio.run(reddit._browser(pw, True))
+            pw.chromium.launch.assert_awaited_once_with(channel="chrome", headless=False)
+            pw.chromium.launch.reset_mock()
+            asyncio.run(reddit._browser(pw, False))
+            pw.chromium.launch.assert_awaited_once_with()
+
     def test_source_and_translation_are_distinct(self):
         cfg = example("reddit_live")
         c = reddit.prepare_reddit_cards(cfg, cfg["cards"])[1]
