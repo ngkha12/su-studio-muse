@@ -1,14 +1,82 @@
-# Su Studio cho Muse AI
+# Hướng Dẫn Toàn Tập Su Studio cho Muse AI (100% Tham Số & Lệnh)
 
-Muse AI là biên tập viên. Muse chọn nội dung, viết bản dịch, lời đọc và nhận xét về số liệu, rồi truyền một JSON. Su Studio xuất MP4 dọc 1080 × 1920 ở 30 fps và manifest. Không tự dịch hay tự chọn bình luận thay Muse.
+**Vai trò rõ ràng:**
+- **Muse AI là Biên Tập Chính**: quyết định kịch bản, chọn bài/comment, tự dịch, viết `tts_text`, chọn giọng đọc, biểu cảm, SFX, chọn điểm dừng đồng hồ đếm ngược (`pauses`) cho cờ vua, chọn số liệu & lời bình, rồi truyền **duy nhất 1 JSON `payload`**.
+- **Su Studio là Máy Render Headless Thuần Túy**: không gọi AI trung gian, không tự dịch, không tự chọn comment thay Muse, không tự bật đồng hồ đếm ngược cờ vua. Su Studio xuất **MP4 dọc `1080 × 1920`, `30 FPS`, H.264/AAC** và/hoặc **`manifest.json`**.
 
-## Chạy thử
+> **Lưu ý công khai & bảo mật:** Kho GitHub Release `muse-renders` là công khai (ai có link đều tải được MP4 và `manifest.json`). **Tuyệt đối không** đưa mật khẩu, cookie phiên, token hay mã xác minh vào `payload`, git, manifest hoặc chat.
 
-Mở tab **Muse AI** để sửa JSON, nghe thử nhạc phim, xuất video và tải manifest. Tab này luôn tắt gửi Telegram. Tab **Phòng Dựng Video** giữ quy trình Threads. Với máy mới, cài thư viện Python, FFmpeg, Playwright Chromium, sau đó chạy `npm ci --prefix frontend` và `npm run build --prefix frontend`. Bar chart race và Chess Replay dùng gói npm đã cài nên cần giữ `frontend/node_modules`.
+---
 
-Mỗi tệp mẫu là một payload hoàn chỉnh. Chạy CLI từ thư mục gốc hoặc đặt nội dung tệp vào `client_payload.payload` của sự kiện `muse_produce`. Với GitHub Actions thủ công, dán trực tiếp vào ô `payload`. Luôn dùng thư mục kết quả riêng cho từng tác vụ.
+## 1. Bảng Định Tuyến Tất Cả Chế Độ (`mode` / `action`)
+
+| Định dạng | `mode` (và alias hợp lệ) | `source` / `action` | Đầu ra | Tệp mẫu sẵn |
+|---|---|---|---|---|
+| **Threads · Quét pool (Nhịp 1)** | `"scrape"` (`scrape_preview`, `pool`) | `source: "threads"` (mặc định) | `manifest.json` (không MP4) | — |
+| **Threads · Dựng từ thẻ (Nhịp 2)** | `"storyboard"` (`render`, `cards`, hoặc có mảng `cards[]`) | `source: "threads"` | `MP4` + `manifest.json` | — |
+| **Threads · Tự quét & dựng thẳng** | để trống (mặc định `auto_produce`) | `source: "threads"` | `MP4` + `manifest.json` | — |
+| **Reddit · Kiểm tra / đăng nhập phiên** | `"login"` | `source: "reddit"` (bắt buộc) | `manifest.json` (`logged_in: true`) | [reddit_login.json](examples/reddit_login.json) |
+| **Reddit · Quét pool (Nhịp 1)** | `"scrape"` | `source: "reddit"` hoặc có `reddit_url` | `manifest.json` (không MP4) | [reddit_scrape.json](examples/reddit_scrape.json) |
+| **Reddit · Dựng từ link thật (Nhịp 2)** | `"storyboard"` | `source: "reddit"` + `reddit_url` | `MP4` + `manifest.json` | [reddit_live.json](examples/reddit_live.json) |
+| **Reddit · Dựng từ ảnh chụp (Nhịp 2)** | `"storyboard"` | `source: "reddit"` + `screenshot` | `MP4` + `manifest.json` | [reddit.json](examples/reddit.json) |
+| **Data Story · Bar Chart Race** | `"data_story"` | — | `MP4` + `manifest.json` | [browser_story.json](examples/browser_story.json), [race_absolute.json](examples/race_absolute.json) |
+| **Chess · Phân tích Stockfish (Nhịp 1)** | `"chess_analyze"` (`chess_review`, hoặc `mode: "chess_replay"` + `action: "analyze"`) | — | `manifest.json` (không MP4) | [chess_analyze.json](examples/chess_analyze.json) |
+| **Chess · Dựng video + đồng hồ (Nhịp 2)** | `"chess_replay"` | — | `MP4` + `manifest.json` | [chess_replay.json](examples/chess_replay.json), [chess_brilliant.json](examples/chess_brilliant.json) |
+| **Quiz / Trivia** | `"quiz"` (alias: `"trivia"`) | — | `MP4` + `manifest.json` | [quiz.json](examples/quiz.json) |
+| **Báo đã đăng bài lên Telegram** | — | `event_type: "muse_notify_published"` hoặc `action: "notify_published"` | Tin nhắn Telegram (~8s) | — |
+
+---
+
+## 2. Ba Kênh Gọi Su Studio
+
+### 2.1. GitHub Actions qua `repository_dispatch` (Muse AI dùng chính)
+
+- **Endpoint:** `POST https://api.github.com/repos/ngkha12/su-studio-muse/dispatches`
+- **`event_type` hợp lệ (3 loại):**
+  - `"muse_produce"`: chạy mọi chế độ quét, phân tích, dựng video.
+  - `"muse_notify_published"`: nhánh nhanh (~8s) báo đã đăng video lên Telegram (tự gán `action: "notify_published"`).
+  - `"muse_run"`: alias tương đương `"muse_produce"`.
+- **Cấu trúc body chuẩn:** đặt toàn bộ JSON cấu hình vào `client_payload.payload` (Su Studio cũng tự giải nén nếu bọc trong `config`, `config_json` hoặc `data`).
+
+```json
+{
+  "event_type": "muse_produce",
+  "client_payload": {
+    "payload": {
+      "mode": "chess_analyze",
+      "pgn": "1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0",
+      "send_telegram": false
+    }
+  }
+}
+```
+
+- **Lấy kết quả sau khi chạy xong (thay `<RUN_ID>` bằng ID của workflow run):**
+  - **Manifest JSON (mọi chế độ trừ `notify_published`):**
+    `https://github.com/ngkha12/su-studio-muse/releases/download/muse-renders/manifest_<RUN_ID>.json`
+  - **Video MP4 (các chế độ có dựng video):**
+    `https://github.com/ngkha12/su-studio-muse/releases/download/muse-renders/su_studio_<RUN_ID>.mp4`
+  - **Artifact dự phòng (lưu 7 ngày):** `su-studio-output-<RUN_ID>` chứa `ci_output/manifest.json` và `ci_output/su_studio_output.mp4`.
+- **Telegram trên CI:** chỉ gửi khi là chế độ xuất video (`auto_produce`) **và** `send_telegram` là `true` (mặc định `true` nếu không truyền). Các chế độ chỉ trả JSON (`scrape`, `login`, `chess_analyze`) **không** gửi Telegram.
+- **GitHub Secrets bắt buộc trên repo `ngkha12/su-studio-muse`:**
+  - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`: gửi báo cáo/video qua Telegram.
+  - `THREADS_STATE_JSON`: Playwright storage state phiên đăng nhập Meta Threads.
+  - `REDDIT_STATE_JSON`: Playwright storage state phiên đăng nhập Reddit (chạy kèm `xvfb-run` + Chrome).
+
+### 2.2. GitHub Actions qua `workflow_dispatch` (Thủ công / CLI `gh`)
+
+Dán nguyên JSON payload vào ô `payload` trên giao diện Actions hoặc gọi qua `gh`:
 
 ```sh
+gh workflow run su_studio_muse.yml --ref main -f payload="$(cat examples/chess_analyze.json)"
+```
+
+### 2.3. CLI cục bộ (`python -m backend.cli_pipeline`)
+
+**Chuẩn bị máy mới:** cài thư viện Python (`pip install -r requirements.txt`), `ffmpeg`, `stockfish` (`brew install stockfish` trên macOS hoặc `sudo apt install stockfish` trên Ubuntu; có thể đặt biến môi trường `STOCKFISH_BIN`), Playwright Chromium (`playwright install chromium`), sau đó chạy `npm ci --prefix frontend && npm run build --prefix frontend` (bắt buộc giữ `frontend/node_modules` vì Bar Chart Race cần `racing-bars` và Chess cần `chess.js`).
+
+```sh
+# Chạy từng mẫu — luôn dùng --out-dir riêng cho mỗi tác vụ
 .venv/bin/python -m backend.cli_pipeline --config-file examples/reddit_login.json --out-dir ci_output/login
 .venv/bin/python -m backend.cli_pipeline --config-file examples/reddit_scrape.json --out-dir ci_output/pool
 .venv/bin/python -m backend.cli_pipeline --config-file examples/reddit_live.json --out-dir ci_output/reddit
@@ -20,132 +88,370 @@ Mỗi tệp mẫu là một payload hoàn chỉnh. Chạy CLI từ thư mục g�
 .venv/bin/python -m backend.cli_pipeline --config-file examples/quiz.json --out-dir ci_output/quiz
 ```
 
-## Chess Replay và Quiz / Trivia
+**Đầy đủ 100% cờ CLI** (cờ truyền trực tiếp trên dòng lệnh được ưu tiên hơn trường trùng tên trong JSON):
 
-Hai chế độ xuất video dọc tối đa 180 giây. Muse viết `title`, chọn `bgm_track` (ví dụ `interloper`, `impact_prelude`, `five_armies`, `cinematic` ngẫu nhiên hoặc `none`), `bgm_volume` và `sfx_volume` từ 0 đến 1. Đặt cả hai âm lượng về 0 để xuất bản không tiếng. Hai chế độ này dùng nhạc và hiệu ứng, lời bình hiển thị bằng chữ. Tùy chọn `custom_caption`, `source_url` và `send_telegram` giống các mẫu khác. Kết quả trên GitHub Release của kho công khai ai cũng có thể tải, kể cả manifest chứa kịch bản.
+| Cờ CLI | Giá trị / Kiểu | Mặc định | Ghi chú |
+|---|---|---|---|
+| `--action` | `auto_produce` \| `scrape_preview` \| `notify_published` \| `send_telegram_manifest` | `auto_produce` | `send_telegram_manifest` gửi lại Telegram từ `out-dir/manifest.json` đã có |
+| `--mode` | `""` \| `scrape` \| `storyboard` \| `data_story` \| `login` \| `chess_replay` \| `chess_analyze` \| `chess_review` \| `quiz` \| `trivia` | `""` | Ghi đè `mode` trong JSON |
+| `--config-file` | đường dẫn file `.json` | `""` | Nạp JSON payload từ file |
+| `--config-json` | chuỗi JSON | `""` | Nạp JSON trực tiếp (ghi đè `--config-file` nếu truyền cả hai) |
+| `--out-dir` | thư mục xuất | `ci_output` | Lưu `manifest.json` và `su_studio_output.mp4` |
+| `--send-telegram` | `"true"` \| `"false"` | `"true"` | Tắt/bật gửi Telegram sau khi dựng |
+| `--release-url` | URL chuỗi | `""` | Gắn link tải MP4 vào manifest & báo cáo Telegram |
+| `--threads-url` | URL chuỗi | `""` | Link bài Threads (hoặc link gốc khi `notify_published`) |
+| `--max-comments` | số nguyên | `40` | Số bình luận tối đa |
+| `--skip-author-chain` | cờ boolean | `false` | Bỏ chuỗi bài nối của chủ tus Threads |
+| `--comment-usernames` | chuỗi phân tách `,` | `""` | Chỉ lấy các username này (hỗ trợ `user:keyword`) |
+| `--include-usernames` | chuỗi phân tách `,` | `""` | Ghim ưu tiên các username này |
+| `--bg-category` | `random` \| `saigon_street` \| `hanoi_street` \| `vn_nature` | `random` | Danh mục nền video |
+| `--voice-mode` | `mix_rule` \| `<voice_id>` \| `no_tts` | `mix_rule` | Chế độ giọng đọc |
+| `--voices` | chuỗi phân tách `,` | `""` | Danh sách giọng được phép khi `mix_rule` |
+| `--op-voice` | `<voice_id>` | `""` | Ghim giọng riêng cho bài gốc (OP) |
+| `--voice-speed` | vd `"1.2x"`, `"natural"` | `"1.2x"` | Tốc độ đọc giọng |
+| `--speech-sps` | số chữ/giây (`2.7`–`11.0`, `0` = tự nhiên) | `""` | Ghi đè trực tiếp tốc độ SPS |
+| `--bgm-volume` | `0.0`–`0.45` | `0.11` | Âm lượng nhạc nền |
+| `--platform` | chuỗi (vd `"TikTok"`, `"Reels"`) | `"TikTok / Reels"` | Dùng cho `--action notify_published` |
+| `--published-url` | URL bài đã đăng | `""` | Dùng cho `--action notify_published` |
+| `--publish-note` | ghi chú ngắn | `""` | Gắn vào báo cáo Telegram |
+| `--video-title` | tiêu đề video đã đăng | `""` | Dùng cho `--action notify_published` |
 
-### Chess Replay (Quy trình 2 nhịp cho biên tập viên)
+### 2.4. HTTP API cục bộ (Tab **Muse AI** trên giao diện web)
 
-Giống Threads và Reddit, Chess Replay hỗ trợ **2 nhịp** để Muse AI đọc kết quả phân tích Stockfish trước rồi mới tự quyết định nhịp dựng, lời bình và điểm dừng đồng hồ đếm ngược.
+Mở giao diện web Su Studio → tab **Muse AI** để sửa JSON, nghe thử nhạc phim, phân tích/dựng thử và tải MP4/JSON cục bộ (luôn đặt `send_telegram: false`).
 
-#### Nhịp 1 — `mode: "chess_analyze"` (Phân tích Stockfish & khai cuộc, không xuất MP4)
+- `GET /api/muse/examples`: trả về toàn bộ 10 file JSON mẫu trong `examples/`.
+- `POST /api/muse/render`: nhận JSON payload (chấp nhận bọc `client_payload.payload` hoặc phẳng) cho `data_story`, `chess_analyze`, `chess_review`, `chess_replay`, `quiz`, `trivia`, hoặc Reddit (`login`, `scrape`, `storyboard`). Trả về `{job_id, status, progress, message}`.
+- `GET /api/render-status/{job_id}`: poll trạng thái job; khi `status == "done"` có thêm `manifest_url`, và `video_url`, `filename` nếu có MP4.
+- `GET /api/outputs/download/{filename}`: tải trực tiếp MP4.
+- `GET /api/assets`: lấy danh sách đầy đủ tài nguyên hiện có trên máy (backgrounds, SFX, BGM).
+- `GET /api/health`: kiểm tra trạng thái đăng nhập Threads / Reddit và FFmpeg.
 
-Dùng [chess_analyze.json](examples/chess_analyze.json) với `mode: "chess_analyze"` (hoặc `mode: "chess_replay"` kèm `"action": "analyze"`). Su Studio chạy `chess.js`, sách khai cuộc và Stockfish rồi chỉ xuất `manifest.json` (trên GitHub Actions tải từ `manifest_<RUN_ID>.json` trên Release, không gửi Telegram).
+---
 
-- `moves[]`: danh sách từng lượt (`ply` đếm từ 1) kèm `san`, `uci`, `fen`, `before`, `label`, `sacrifice`, `opening`, `best_move`, `best_score`, `played_score`.
-- `suggested_pauses[]`: danh sách gợi ý các nước đáng chú ý (`brilliant`, `great`, thí quân, chiếu hết, sai lầm lớn) để biên tập viên tham khảo. **Su Studio tuyệt đối không tự bật đồng hồ đếm ngược** khi xuất video.
+## 3. Nhánh Báo Đã Đăng Bài (`muse_notify_published`)
 
-#### Nhịp 2 — `mode: "chess_replay"` (Biên tập & xuất MP4 9:16)
-
-Dùng [chess_replay.json](examples/chess_replay.json) hoặc [chess_brilliant.json](examples/chess_brilliant.json) với `mode` là `chess_replay`. Bộ kết xuất dùng chess.js và phát lại biến chính của ván cờ tiêu chuẩn. Chọn một trong hai cách nhập.
-
-- Dán chuỗi `pgn`. Với thế cờ tùy chỉnh, đặt SetUp và FEN trong phần đầu PGN. Tên người chơi lấy từ White và Black hoặc ghi đè bằng `white` và `black`.
-- Dùng `moves` dạng `["e4","e5","Nf3"]` theo ký hiệu SAN. Có thể thêm `fen` để bắt đầu giữa ván. Nước đi sai sẽ làm tác vụ dừng.
-
-Đặt `orientation` bằng `white` hoặc `black`. Các màu `light_square`, `dark_square`, `accent` dùng dạng `#RRGGBB`. Chỉnh giây mở đầu, mỗi lượt và giữ cuối bằng `intro_seconds`, `move_seconds`, `hold_end`. Mỗi bên đi một lần tính là **một lượt (`ply`)**, đếm từ 1, tối đa 300 lượt. Ví dụ `"timings": {"3": 2.5}` giữ lượt thứ ba trong 2,5 giây, `"notes": {"3": "Tượng nhắm vào f7."}` thêm nhận xét.
-
-**Đồng hồ đếm ngược kêu gọi dừng video (`pauses`, 100% do biên tập viên chỉ định)**:
-- Truyền `"pauses"` đánh số theo `ply` (từ 1 đến hết ván cờ) để chèn pha dừng **ngay trước khi nước đi `ply` được thực hiện**. Nếu bỏ trống hoặc không truyền `pauses`, video sẽ không chèn bất kỳ đồng hồ nào kể cả khi có nước `brilliant`.
-- Mỗi mục trong `pauses` nhận object `{ "seconds": 4, "cta": "DỪNG VIDEO · SUY NGHĨ", "prompt": "Dừng video và tìm nước thí hậu thiên tài cho Trắng!", "show_countdown": true, "accent": "#FFB84D" }` (hoặc viết tắt thành một chuỗi `prompt`, mặc định `4` giây).
-- Trong suốt pha dừng, bàn cờ giữ nguyên thế trước nước đi, không lộ ký hiệu nước đi sắp diễn ra, hiện vòng đồng hồ đếm ngược + thanh tiến độ + tiếng tick, rồi ngay khi hết giờ quân cờ mới di chuyển và bật biểu tượng đánh giá (`!! Brilliant`, v.v.).
-
-Manifest ghi SAN, FEN sau mỗi lượt và các khung hình `pause_start`, `start`, `land`, `end` ở 30 fps. Muse viết lời bình trong `notes` và có thể dùng đánh giá tự động dưới đây.
-
-#### Stockfish và khai cuộc
-
-Trên macOS chạy `brew install stockfish`, trên Ubuntu dùng `sudo apt install stockfish`. Có thể đặt biến môi trường `STOCKFISH_BIN` trỏ đến tệp thực thi. GitHub Actions tự cài khi chạy Chess Replay. Stockfish chạy trên máy dựng video, không gửi PGN đến dịch vụ khác.
-
-- `analysis_enabled` mặc định bật. Đặt `false` để bỏ phân tích Stockfish, vẫn tra khai cuộc và dùng nhãn thủ công. `stockfish_depth` mặc định 14, cho phép 8–16. Mỗi thế giới hạn 500.000 nút tìm kiếm, độ sâu thực tế ghi vào manifest.
-- `show_opening` và `show_badges` bật mặc định. Khi quân cờ đến ô đích, video hiện biểu tượng, tên nhãn và cập nhật khai cuộc. Bộ tra cứu ngoại tuyến dùng [dữ liệu CC0 của Lichess](https://github.com/lichess-org/chess-openings), khớp theo thế cờ để nhận ra các thứ tự nước đi khác nhau. Tên và mã ECO gần nhất được giữ lại khi rời sách. Nếu chưa từng khớp thì không hiển thị tên.
-- `move_labels` cho phép biên tập lại theo lượt, ví dụ `{"3":"great","7":"best"}`. Giá trị hợp lệ gồm `book`, `brilliant`, `great`, `best`, `excellent`, `good`, `inaccuracy`, `mistake`, `blunder`, `miss`, `forced`. Nhãn tự động ban đầu vẫn có trong `auto_label` khi Muse ghi đè.
-- Manifest lưu `engine`, `opening` và từng lượt trong `timeline` với `label`, `book_move`, `opening`, `best_move` dạng UCI, `best_score` và `played_score` theo góc nhìn bên vừa đi. `cp` tính bằng 1/100 tốt, `mate` dương là bên vừa đi có đường chiếu hết và âm là đối thủ có đường chiếu hết.
-
-Su Studio tự phân loại dựa trên hai phương án Stockfish ưu tiên và điểm sau nước đi. Nhãn có thể khác [Game Review của Chess.com](https://support.chess.com/en/articles/8572705-how-are-moves-classified-what-is-a-blunder-or-brilliant-etc) và thay đổi theo phiên bản engine hoặc độ sâu. Một nước trong sách có thể bị gắn lỗi nếu đánh mất lợi thế đáng kể. Brilliant tìm nước tốt hoặc gần tốt nhất có thí quân, ước tính mất ít nhất hai tốt sau chuỗi bắt lại trên ô đích, vẫn giữ thế cờ và không có phương án thứ hai thắng rõ. Quy tắc này có thể bỏ sót các đòn thí quân gián tiếp. Thử [mẫu thí hậu](examples/chess_brilliant.json) để xem `Qe8+` và [mẫu khai cuộc](examples/chess_replay.json) để xem `1.e4` cùng mã B00.
-
-### Quiz / Trivia
-
-Dùng [quiz.json](examples/quiz.json) với `mode` là `quiz` hoặc `trivia`. Mỗi phần tử trong `questions` có câu hỏi `question`, 2–5 chuỗi `options` khác nhau và chữ cái in hoa `answer` tương ứng A–E. Khi hết giờ, video tô sáng đáp án, phát âm báo và hiện `explanation` nếu có. Thứ tự do Muse đặt, tối đa 40 câu.
-
-`think_seconds` (1–30 giây) và `reveal_seconds` (0,4–30 giây) đặt chung hoặc ghi đè trên từng câu. `background` và `accent` nhận màu `#RRGGBB`. Manifest ghi khung bắt đầu, hiện đáp án và kết thúc trong `timeline`. Mốc `end` là khung đầu tiên sau phân đoạn.
-
-## Reddit
-
-### 1. Đăng nhập và kiểm tra phiên
+Gọi sau khi Muse AI đã đăng (hoặc lên lịch) video lên TikTok / Reels / Shorts:
 
 ```json
 {
-  "event_type": "muse_produce",
+  "event_type": "muse_notify_published",
   "client_payload": {
-    "payload": {"mode":"login","source":"reddit","send_telegram":false}
+    "payload": {
+      "action": "notify_published",
+      "platform": "TikTok",
+      "video_title": "Bạn có dám thí hậu?",
+      "published_url": "https://www.tiktok.com/@channel/video/123456789",
+      "threads_url": "https://www.threads.com/@user/post/...",
+      "publish_note": "Đã lên lịch 19:30 tối nay"
+    }
   }
 }
 ```
 
-- **Máy cá nhân** dùng cửa sổ đăng nhập Reddit. Chọn **Cài Đặt & Kết Nối → Đăng nhập Reddit** hoặc chạy [mẫu login](examples/reddit_login.json). Khi đã có phiên, Muse kiểm tra lại trên Reddit. Đặt `renew: true` để mở lại cửa sổ. Sau khi xác thực, Su Studio chỉ lưu cookie Reddit trong `storage/auth/reddit_state.json`. Nút xoá phiên chỉ xoá bản trên máy.
-- **GitHub Actions** dùng GitHub Secret `REDDIT_STATE_JSON` dạng Playwright storage state đã đăng nhập. Chế độ login trên runner chỉ kiểm tra phiên. Khi hết hạn cần làm mới trên máy. Không đưa mật khẩu, cookie hay mã xác minh vào payload, git, manifest hoặc release. Không gửi trạng thái xác thực qua chat.
-- Manifest thành công chỉ có `{"source":"reddit","mode":"login","logged_in":true}`. Reddit có thể chặn truy cập trên một số mạng hoặc runner ngay cả khi có phiên hợp lệ.
-
-### 2. Chọn bài và dịch ngay trong giao diện Reddit
-
-1. Chạy [reddit_scrape.json](examples/reddit_scrape.json) với `reddit_url` dạng `https://www.reddit.com/r/.../comments/id/.../`. Lấy `op_post` và `comments_pool` từ manifest. Bộ quét chỉ lấy cấp một. `max_comments` và `scroll_rounds` giới hạn kết quả và số lần cuộn.
-2. Muse chọn thẻ theo đúng thứ tự video như [reddit_live.json](examples/reddit_live.json). Dùng `permalink` từ manifest cho comment. Có thể dùng `username` và `match_text` nếu khớp duy nhất. Không khớp thì dừng để tránh gán bản dịch cho nhầm tài khoản.
-3. Chọn `text_mode` toàn video hoặc từng thẻ. `original` giữ nguyên, `replace` bắt buộc có `translation`, `auto` chỉ thay khi có bản dịch. `display_text` cũng được chấp nhận. Su Studio chỉnh chữ cục bộ trong DOM thật trước khi chụp. Trên bài có cả tiêu đề và nội dung, dòng đầu là tiêu đề, phần sau dấu xuống dòng là thân bài. Không tạo giao diện Reddit bằng HTML và không đăng hay sửa bài trên Reddit.
-4. `tts_text` là lời đọc, mặc định theo chữ hiển thị. `subtitle_text` là câu phụ đề, mặc định theo lời đọc. Phụ đề động mặc định bật. Toàn bộ `subtitle_*`, `show_subtitle`, giọng đọc từng thẻ, SFX, ảnh đính kèm, chuyển cảnh, nền và nhạc dùng cùng tham số với Threads bên dưới. Nếu bài quá dài, chia thành nhiều thẻ có cùng permalink và bản dịch ngắn theo đoạn.
-
-**Dùng ảnh chụp thật** khi không truy cập được trang. Xem [reddit.json](examples/reddit.json), dùng [ảnh r/AskReddit do BuzzFeed đăng](https://www.buzzfeed.com/daves4/funny-internet-responses-jan-2023). Đặt `screenshot` ở cấp video hoặc thẻ, dùng tên ảnh trong `assets/reddit/` hoặc URL HTTPS trên i.redd.it, preview.redd.it hay img.buzzfeed.com. Cần `username` và `text` gốc. `crop` cắt một thẻ theo pixel ảnh gốc. `text_box` tính từ góc trên trái sau cắt, dạng `[trái, trên, phải, dưới]`, chỉ bao phần chữ trên nền sáng đồng màu. Su Studio lấy màu từ góc trên trái vùng chữ và co cỡ chữ từ `font_size` để vừa chỗ. Nếu không vừa, Su Studio báo lỗi. Manifest từng thẻ ghi `reddit_dom` hoặc `reddit_screenshot`, câu gốc, chữ đã hiển thị và thời gian.
-
-## Data story · Bar chart race
-
-- [Mẫu phần trăm](examples/browser_story.json) dùng số liệu lượt truy cập [W3Schools](https://www.w3schools.com/browsers/default.asp) giai đoạn 2009–2015. Phạm vi chỉ bao gồm website này. Các biểu tượng từ [browser-logos](https://github.com/alrra/browser-logos).
-- [Mẫu số tuyệt đối](examples/race_absolute.json) có 24 ứng viên cạnh tranh 20 vị trí. Dữ liệu tìm kiếm là giả lập để thử co giãn trục. Thay bằng số đã kiểm chứng và sửa nguồn trước khi đăng.
-- `mode: "data_story"` chạy [RacingBars 0.5.1](https://github.com/hatemhosny/racing-bars) với đồng hồ điều khiển theo từng khung hình. Các mốc hiển thị đúng số gốc đã làm tròn, chuyển động giữa hai mốc là nội suy. Manifest ghi mốc thời gian, cấu hình, nhạc thực dùng và credit.
-
-| Nhóm | Tham số Muse điều khiển |
-|---|---|
-| Nội dung | `title`, `scope`, `source_label`, `source_url`, `custom_caption`. Nên ghi rõ tập dữ liệu, khu vực, mẫu và đơn vị. |
-| Số liệu | `data_mode` là `percent` (0–100, nhập 63.3 cho 63,3%) hoặc `absolute` (số không âm). `unit` là đơn vị, `decimals` từ 0 đến 4, `compact` rút gọn số lớn. |
-| Mốc | `periods` gồm 2–200 ngày, tháng hoặc năm tăng dần dạng YYYY-MM-DD, YYYY-MM hoặc YYYY. `date_labels` đổi nhãn. `notes` gắn nhận xét theo mốc, giữ tới nhận xét tiếp theo. Đặt chuỗi rỗng để xoá. |
-| Ứng viên | `series` gồm 2–100 phần tử. Mỗi phần tử có `name` duy nhất, `color` dạng #RRGGBB, `values` đủ một số cho mỗi mốc. `icon` tuỳ chọn, là tên tệp PNG bỏ đuôi trong `assets/browser-logos/`. |
-| Xếp hạng | `top_n` từ 1 đến 24, mặc định 20, tự giới hạn theo số ứng viên. Từ 10 hàng trở lên tự thu gọn tiêu đề và đổi cỡ nhãn. `scale_mode: "auto"` phóng to, thu nhỏ trục theo từng mốc. `fixed` giữ cùng thang đo toàn video. |
-| Biên tập | `show_values`, `show_grid`, `show_rank`, `show_icons`, `highlight` là danh sách tên cần nổi bật. |
-| Nhịp | `duration` từ 4 đến 180 giây, gồm `hold_end` (0–15 giây). `period_seconds` ghi đè duration với số giây riêng từng mốc (0,2–60), cộng hold_end. `transition_fraction` từ 0,15 đến 1 cho phần thời gian chuyển động trong một mốc. |
-| Giao diện | `theme` nhận màu phẳng `background`, `text`, `accent`, `muted`, `grid`, cỡ chữ `label_size` 22–55, độ dày `bar_ratio` 0,35–1 và bán kính `radius` 0–32. |
-| Âm thanh | `bgm_track` mặc định `cinematic` chọn ngẫu nhiên trong ba bài bên dưới. Cũng có thể chỉ định một bài, tên nhạc khác trong kho, hoặc `none`. Dùng `bgm_start_sec`, `bgm_volume`, `bgm_fade_out_sec` như Threads. |
-
-### Nhạc phim
-
-Ba bản thu của Kevin MacLeod tại [incompetech.com](https://incompetech.com/) theo [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Các tệp gốc đặt trong `assets/bgm/cinematic/`. Video dùng trích đoạn, chỉnh âm lượng và fade. Khi xuất bản, giữ dòng `music_credit` đã ghép vào caption.
-
-| bgm_track | Bản nhạc | Sắc thái |
-|---|---|---|
-| `five_armies` | [Five Armies](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100875) | Dàn nhạc, cao trào |
-| `impact_prelude` | [Impact Prelude](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100617) | Khám phá, tiết tấu đều |
-| `interloper` | [Interloper](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100401) | Hồi hộp, tăng tốc |
+| Trường | Alias | Bắt buộc | Mặc định | Ghi chú |
+|---|---|---|---|---|
+| `action` | — | Có (hoặc `event_type: "muse_notify_published"`) | `"notify_published"` | Bỏ qua cài FFmpeg/Playwright/Stockfish, chạy ~8s |
+| `platform` | `publish_platform` | Không | `"TikTok / Reels"` | Tên nền tảng đã đăng |
+| `published_url` | — | Không | `""` | Link video đã đăng |
+| `video_title` | — | Không | `""` | Tiêu đề video |
+| `threads_url` | — | Không | `""` | Link bài gốc tham chiếu |
+| `publish_note` | — | Không | `""` | Ghi chú thêm của Muse AI |
 
 ---
 
-# Quy trình Threads hiện có
+## 4. Chess Replay — Quy Trình 2 Nhịp + Stockfish + Đồng Hồ Đếm Ngược
 
-**Kiến trúc Su Studio v3 (Flow A):**
-- **Muse AI là Biên Tập Chính**: nhận pool comment raw từ bước `scrape`, chọn 6 comment hay nhất, biên tập `tts_text`, chọn giọng đọc, biểu cảm, SFX, thời lượng từng ảnh trong bài, tốc độ đọc, nhạc nền và khung cảnh Việt Nam.
-- **Su Studio là Máy Render Headless Thuần Túy**:
-  - **100% ảnh chụp màn hình DOM thật từ Meta Threads Dark Mode** (avatar thật, badge/like thật, bố cục thật — đã loại bỏ hoàn toàn thẻ tự dựng HTML/CSS).
-  - Không gọi bất kỳ API AI trung gian nào, không lọc hay sửa ngược chỉ đạo của Muse AI.
-  - Animation xếp hàng thẻ `card_stack` (spring mượt, thẻ mới sáng ở trước, thẻ cũ thật lùi ra sau phủ tối), chỉ dùng SFX biểu cảm (bỏ ảnh meme), nhạc nền remix Việt chạy từ đầu track đến hết video (fade out cuối), nền Việt Nam 9:16 nét không làm mờ.
+Chess Replay tuân theo **Flow A 2 nhịp** giống Threads/Reddit để biên tập viên xem dữ liệu Stockfish trước rồi mới quyết định nhịp dựng, lời bình và điểm dừng đồng hồ đếm ngược.
+
+### 4.1. Nhịp 1 — `mode: "chess_analyze"` (Phân tích Stockfish & khai cuộc, không xuất MP4)
+
+- **Cách gọi:** `mode: "chess_analyze"` (alias: `"chess_review"`, hoặc `mode: "chess_replay"` kèm `action: "analyze"`). Xem [examples/chess_analyze.json](examples/chess_analyze.json).
+- **Tham số đầu vào:** dùng đúng các trường nhập ván cờ của `ChessReplay` (`pgn` hoặc `moves` + tùy chọn `fen`, `title` nếu bỏ trống tự lấy `"Phân tích ván cờ"`, `white`, `black`, `orientation`, `analysis_enabled`, `stockfish_depth`, `move_labels`, `send_telegram: false`).
+- **Tốc độ:** ~2–4 giây cục bộ / ~50 giây trên CI. Không chạy FFmpeg, không tạo MP4, chỉ xuất `manifest.json`.
+- **Cấu trúc `manifest.json` trả về cho Muse AI:**
+  - `mode`: `"chess_analyze"`, `source`: `"chess_replay"`, `action`: `"chess_analyze"`, `job_id`
+  - `title`, `white`, `black`, `orientation`, `pgn`, `fen`, `analysis_enabled`, `stockfish_depth`
+  - `engine`: tên phiên bản Stockfish thực chạy (vd `"Stockfish 17.1"` trên CI hoặc `"Stockfish 19"` trên macOS; `null` nếu `analysis_enabled: false`)
+  - `opening`: khai cuộc cuối cùng khớp được `{ "eco": "C23", "name": "Bishop's Opening" }` hoặc `null`
+  - `total_plies`: tổng số nước đi (mỗi bên đi 1 nước = 1 `ply`, đếm từ `1`)
+  - `moves[]`: mảng phân tích chi tiết từng nước đi:
+    - `ply` (`1..N`), `number` (số nước đầy đủ `1, 1, 2, 2...`), `color` (`"w"` \| `"b"`), `san` (vd `"Qe8+"`), `uci` (vd `"e5e8"`), `from`, `to`, `before` (FEN trước), `fen` (FEN sau)
+    - `label`: 1 trong 11 nhãn đánh giá (`book`, `brilliant`, `great`, `best`, `excellent`, `good`, `inaccuracy`, `mistake`, `blunder`, `miss`, `forced`), `auto_label` (chỉ có nếu Muse ghi đè bằng `move_labels`)
+    - `book_move` (`bool`), `opening` (`{eco, name}` \| `null`)
+    - `sacrifice` (số tốt ước tính hy sinh sau chuỗi ăn lại trên ô đích), `capture`, `castle`, `check`, `mate`, `draw`
+    - `best_move` (UCI), `depth` (độ sâu thực đạt), `best_score` & `played_score` (theo góc nhìn **bên vừa đi**: `{"cp": int}` tính theo 1/100 tốt, hoặc `{"mate": int}` dương = bên vừa đi chiếu hết, âm = đối thủ chiếu hết)
+  - `suggested_pauses[]`: danh sách gợi ý các `ply` đáng chú ý (`ply`, `number`, `color`, `san`, `label`, `sacrifice`, `reason`). **Chỉ mang tính gợi ý — Su Studio không bao giờ tự bật đồng hồ ở Nhịp 2.**
+  - `pauses_applied`, `editor_note`.
+
+### 4.2. Nhịp 2 — `mode: "chess_replay"` (Biên tập & xuất MP4 9:16)
+
+Xem [examples/chess_replay.json](examples/chess_replay.json) (khai cuộc) và [examples/chess_brilliant.json](examples/chess_brilliant.json) (thí hậu + đồng hồ đếm ngược).
+
+```json
+{
+  "mode": "chess_replay",
+  "title": "Bạn có dám thí hậu?",
+  "fen": "r5k1/5ppp/8/4Q3/8/1q6/5PPP/4R1K1 w - - 0 1",
+  "moves": ["Qe8+", "Rxe8", "Rxe8#"],
+  "orientation": "white",
+  "analysis_enabled": true,
+  "stockfish_depth": 14,
+  "show_opening": true,
+  "show_badges": true,
+  "move_labels": {},
+  "intro_seconds": 0.9,
+  "move_seconds": 2.2,
+  "hold_end": 1,
+  "pauses": {
+    "1": {
+      "seconds": 4,
+      "cta": "DỪNG VIDEO · SUY NGHĨ",
+      "prompt": "Dừng video lại và tìm nước thí hậu thiên tài cho Trắng!",
+      "show_countdown": true,
+      "accent": "#FFB84D"
+    }
+  },
+  "notes": {
+    "1": "Hậu chiếu, buộc xe đen rời a8.",
+    "2": "Xe đen ăn hậu. Đến lượt Trắng.",
+    "3": "Ba tốt chặn đường thoát của vua đen."
+  },
+  "timings": {},
+  "bgm_track": "five_armies",
+  "bgm_volume": 0.23,
+  "sfx_volume": 0.45,
+  "send_telegram": false
+}
+```
+
+**Đầy đủ 100% tham số `ChessReplay`:**
+
+| Trường | Kiểu | Mặc định | Miền giá trị & Quy tắc validate |
+|---|---|---|---|
+| `mode` | string | bắt buộc | `"chess_replay"` |
+| `title` | string | bắt buộc | `1..70` ký tự |
+| `pgn` | string | `""` | Tối đa `30000` ký tự. Chọn **hoặc `pgn` hoặc `moves`** (không truyền cả hai, không bỏ trống cả hai). Nếu dùng `pgn` với thế cờ tùy chỉnh, đặt `[SetUp "1"]` và `[FEN "..."]` trong header PGN, **không** truyền thêm trường `fen`. |
+| `moves` | `list[str]` | `[]` | `1..300` nước đi chuẩn SAN (mỗi nước `1..12` ký tự, vd `["e4","e5","Nf3"]`). Nước đi sai luật sẽ báo lỗi dừng tác vụ. |
+| `fen` | string | `""` | Tối đa `120` ký tự. Chỉ dùng kèm `moves` khi bắt đầu giữa ván. |
+| `orientation` | enum | `"white"` | `"white"` \| `"black"` (góc nhìn phía dưới bàn cờ) |
+| `white` | string | `""` | Tối đa `35` ký tự. Ghi đè tên bên Trắng (mặc định lấy header `White` của PGN hoặc `"Trắng"`). |
+| `black` | string | `""` | Tối đa `35` ký tự. Ghi đè tên bên Đen (mặc định lấy header `Black` của PGN hoặc `"Đen"`). |
+| `analysis_enabled` | bool | `true` | `true` chạy Stockfish; `false` bỏ Stockfish nhưng vẫn tra sách khai cuộc và dùng `move_labels`. |
+| `stockfish_depth` | int | `14` | `8..16` (giới hạn `500.000` nodes/thế; độ sâu thực ghi vào manifest). |
+| `show_opening` | bool | `true` | Hiện mã ECO & tên khai cuộc (dữ liệu Lichess CC0 ngoại tuyến, khớp theo FEN kể cả đổi thứ tự nước đi; giữ tên gần nhất khi rời sách). |
+| `show_badges` | bool | `true` | Hiện icon đánh giá trên ô đích và chú thích bên dưới khi quân cờ đáp xuống. |
+| `move_labels` | `dict[int, Label]` | `{}` | Ghi đè nhãn theo `ply` (`1..len(moves)`). 11 giá trị hợp lệ duy nhất: `"book"`, `"brilliant"`, `"great"`, `"best"`, `"excellent"`, `"good"`, `"inaccuracy"`, `"mistake"`, `"blunder"`, `"miss"`, `"forced"`. Nhãn engine ban đầu được giữ trong `auto_label`. |
+| `pauses` | `dict[int, ChessPause \| str]` | `{}` | **100% do biên tập viên chỉ định**, đánh số theo `ply` (`1..len(moves)`), chèn pha dừng **ngay trước khi nước đi `ply` được thực hiện**. Bỏ trống = không có đồng hồ. Có thể truyền string rút gọn (tự chuyển thành `{"prompt": "<str>", "seconds": 4}`) hoặc object `ChessPause` bên dưới. |
+| `intro_seconds` | float | `1.0` | `0..10` giây giữ bàn cờ ban đầu trước nước 1 (hoặc trước pause của nước 1). |
+| `move_seconds` | float | `1.2` | `0.4..30` giây mặc định cho mỗi nước đi. |
+| `hold_end` | float | `2.0` | `0..15` giây giữ khung hình cuối sau nước cuối cùng. |
+| `timings` | `dict[int, float]` | `{}` | Ghi đè thời lượng (`0.4..30` giây) cho từng `ply` (`1..len(moves)`). |
+| `notes` | `dict[int, str]` | `{}` | Lời bình hiển thị dưới bàn cờ sau khi nước `ply` bắt đầu (mỗi câu tối đa `120` ký tự). |
+| `light_square` | `#RRGGBB` | `"#F1E7D2"` | Màu ô sáng bàn cờ. |
+| `dark_square` | `#RRGGBB` | `"#699488"` | Màu ô tối bàn cờ. |
+| `accent` | `#RRGGBB` | `"#D3F866"` | Màu nhấn (highlight nước đi, thanh tiến độ, nhãn chiếu). |
+| `bgm_track` | string | `"cinematic"` | `"cinematic"` (ngẫu nhiên 3 bản nhạc phim), tên bài cụ thể (`five_armies`, `impact_prelude`, `interloper`, hoặc bài trong `assets/bgm/`), hoặc `"none"` tắt nhạc. |
+| `bgm_volume` | float | `0.11` | `0.0..0.45` (đặt `0` hoặc `bgm_track: "none"` để tắt nhạc). |
+| `bgm_start_sec` | float | `0.0` | `0.0..300.0` giây bắt đầu trích đoạn nhạc. |
+| `bgm_fade_out_sec` | float | `2.0` | `0.2..6.0` giây nhỏ dần cuối video. |
+| `sfx_volume` | float | `0.45` | `0.0..1.0` (tiếng đặt/ăn quân gỗ + tiếng tick đếm ngược & chime mở lời giải; đặt `0` để tắt SFX). |
+| `custom_caption` | string | `""` | Ghi đè tiêu đề trong `caption` (tự nối thêm `music_credit` nếu dùng nhạc CC BY 4.0). |
+| `source_url` | string | `""` | Link nguồn lưu vào manifest / Telegram. |
+| `send_telegram` | bool | `true` (CI) | Đặt `false` để không gửi Telegram. |
+| `publish_note` | string | `""` | Ghi chú hiển thị khi gửi Telegram. |
+
+**Cấu trúc từng mục `ChessPause` trong `pauses` (`extra="forbid"` — không truyền trường lạ):**
+
+| Trường | Kiểu | Mặc định | Miền giá trị & Hành vi |
+|---|---|---|---|
+| `seconds` | float | `4.0` | `1.0..15.0` giây đếm ngược trước nước đi `ply`. |
+| `prompt` | string | `"Dừng video và tìm nước đi tốt nhất!"` | `1..120` ký tự — phụ đề kêu gọi người xem tạm dừng video tìm lời giải. |
+| `cta` | string | `"DỪNG VIDEO · SUY NGHĨ"` | `1..42` ký tự — nhãn in hoa kèm biểu tượng tạm dừng (`⏸`) phía trên phụ đề. |
+| `show_countdown` | bool | `true` | `true` hiện vòng tròn đếm số giây + thanh tiến độ; `false` chỉ hiện thẻ phụ đề + thanh tiến độ. |
+| `accent` | `#RRGGBB` \| `null` | `null` | Màu nhấn của thẻ & viền bàn cờ khi dừng (mặc định `#FFB84D` vàng hổ phách, tự chuyển `#FF7E6B` đỏ san hô ở 1/3 thời gian cuối). |
+
+- **Giới hạn tổng thời lượng video:** tối đa **`180` giây** (tính cả `intro_seconds`, `pauses`, `timings`/`move_seconds`, `hold_end`).
+- **Hành vi khi dừng (`pauses`):** bàn cờ giữ nguyên thế **trước** nước `ply`, giữ highlight nước đối thủ vừa đi (nếu `ply > 1`), chỉ hiện `LƯỢT TRẮNG` / `LƯỢT ĐEN` (tuyệt đối không spoil ký hiệu nước đi), phát tiếng tick mỗi giây ở tối đa 5 giây cuối và chime nhẹ ngay lúc quân cờ di chuyển.
+- **Lưu ý phân loại nhãn Stockfish:** Su Studio phân loại dựa trên 2 biến ưu tiên (`MultiPV=2`) và điểm sau nước đi theo công thức riêng, nên có thể khác nhẹ với Game Review của Chess.com hoặc giữa các phiên bản/độ sâu Stockfish. `brilliant` yêu cầu nước tốt/gần tốt nhất (`loss <= 0.02`), có thí quân (`sacrifice >= 2` sau chuỗi ăn lại trên ô đích), vẫn giữ thế (`value >= -50`), và phương án thứ 2 không thắng sẵn (`second.value < 250`).
+- **Manifest trả về:** gồm toàn bộ cấu hình + `engine`, `opening`, `fps` (`30`), `timeline[]` (mỗi phần tử có thêm `pause_start`, `pause_seconds`, `pause_prompt`, `pause_cta`, `start`, `land`, `end` tính theo frame), `bgm_track`, `bgm_volume`, `music_credit`, `caption`, `video_file`, `output_name`, `duration`, `size_mb`, `release_url`.
 
 ---
 
-## Bước 1: Secrets GitHub Actions (`ngkha12/su-studio-muse`)
-- `TELEGRAM_BOT_TOKEN`
-- `TELEGRAM_CHAT_ID`
-- `THREADS_STATE_JSON` (cookie phiên đăng nhập Threads để cào sâu và chụp DOM thật không bị Login Wall)
+## 5. Quiz / Trivia (`mode: "quiz"` hoặc `"trivia"`)
+
+Xem [examples/quiz.json](examples/quiz.json). Video dọc 1080 × 1920, 30 FPS, tối đa `180` giây, có đồng hồ đếm ngược + tiếng tick 3 giây cuối + đổi màu đáp án đúng + hiện lời giải.
+
+```json
+{
+  "mode": "quiz",
+  "title": "Thử tài phản xạ",
+  "think_seconds": 5,
+  "reveal_seconds": 3,
+  "accent": "#FFD657",
+  "background": "#17153C",
+  "bgm_track": "impact_prelude",
+  "bgm_volume": 0.22,
+  "sfx_volume": 0.6,
+  "send_telegram": false,
+  "questions": [
+    {
+      "question": "Bàn cờ vua có bao nhiêu ô?",
+      "options": ["32 ô", "48 ô", "64 ô", "81 ô"],
+      "answer": "C",
+      "explanation": "Có 8 hàng và 8 cột. Bạn tính được 8 × 8 = 64 ô.",
+      "think_seconds": 5,
+      "reveal_seconds": 3
+    }
+  ]
+}
+```
+
+**Đầy đủ 100% tham số `Quiz`:**
+
+| Trường | Kiểu | Mặc định | Miền giá trị & Quy tắc validate |
+|---|---|---|---|
+| `mode` | string | bắt buộc | `"quiz"` hoặc `"trivia"` |
+| `title` | string | bắt buộc | `1..70` ký tự |
+| `questions` | `list[Question]` | bắt buộc | `1..40` câu hỏi theo đúng thứ tự Muse đặt |
+| `think_seconds` | float | `5.0` | `1..30` giây đếm ngược mặc định mỗi câu |
+| `reveal_seconds` | float | `3.0` | `0.4..30` giây hiện đáp án & lời giải mặc định mỗi câu |
+| `accent` | `#RRGGBB` | `"#FFD657"` | Màu nhấn câu hỏi & thanh đồng hồ |
+| `background` | `#RRGGBB` | `"#17153C"` | Màu nền phẳng |
+| `bgm_track`, `bgm_volume`, `bgm_start_sec`, `bgm_fade_out_sec` | như Chess | `"cinematic"`, `0.11` | Nhạc nền (tắt bằng `"none"` hoặc `0`) |
+| `sfx_volume` | float | `0.45` | `0.0..1.0` (tiếng tick 3 giây cuối + chuông hiện đáp án) |
+| `custom_caption`, `source_url`, `send_telegram`, `publish_note` | như Chess | — | Metadata & Telegram |
+
+**Cấu trúc từng `Question` (`extra="forbid"`):**
+
+| Trường | Kiểu | Bắt buộc | Miền giá trị & Quy tắc validate |
+|---|---|---|---|
+| `question` | string | Có | `1..160` ký tự |
+| `options` | `list[str]` | Có | `2..5` phương án, mỗi phương án `1..85` ký tự, **không trùng nhau** (không phân biệt hoa/thường) |
+| `answer` | string | Có | 1 chữ cái in hoa `^[A-E]$` và **phải nằm trong phạm vi độ dài `options`** (vd 3 options chỉ nhận `A`/`B`/`C`) |
+| `explanation` | string | Không (`""`) | Tối đa `155` ký tự — lời giải hiện sau khi hết giờ |
+| `think_seconds` | float \| `null` | Không (`null`) | `1..30` giây — ghi đè riêng câu này |
+| `reveal_seconds` | float \| `null` | Không (`null`) | `0.4..30` giây — ghi đè riêng câu này |
+
+- **Manifest trả về:** `timeline[]` gồm `{number, start, reveal, end, answer}` (tính theo frame ở 30 FPS; `end` là frame đầu tiên sau phân đoạn) + `bgm_track`, `music_credit`, `caption`, `duration`, `size_mb`.
 
 ---
 
-## Bước 2: Quy Trình 2 Nhịp Flow A (Chỉ 1 Trường JSON `payload` Duy Nhất)
+## 6. Data Story · Bar Chart Race (`mode: "data_story"`)
 
-### Nhịp 1 — `mode: "scrape"` (Cào chữ & metadata sâu ~10s, không chụp ảnh thừa)
-Gọi `POST https://api.github.com/repos/ngkha12/su-studio-muse/dispatches`:
+Chạy thư viện **RacingBars 0.5.1** theo đồng hồ Playwright từng khung hình (`30 FPS`, màu phẳng không gradient). Xem [examples/browser_story.json](examples/browser_story.json) (mẫu `%`) và [examples/race_absolute.json](examples/race_absolute.json) (mẫu số tuyệt đối Top 20 co giãn trục).
+
+**Đầy đủ 100% tham số `DataStory`:**
+
+| Trường | Kiểu | Mặc định | Miền giá trị & Quy tắc validate |
+|---|---|---|---|
+| `mode` | string | bắt buộc | `"data_story"` |
+| `title` | string | bắt buộc | `1..60` ký tự |
+| `scope` | string | bắt buộc | `1..45` ký tự — phạm vi/bối cảnh tập dữ liệu |
+| `source_label` | string | bắt buộc | `1..52` ký tự — tên nguồn dữ liệu hiển thị trên khung hình |
+| `source_url` | string | `""` | Link nguồn lưu vào manifest |
+| `data_mode` | enum | `"percent"` | `"percent"` (giá trị `0..100`, `unit` tự là `"%"`, không chấp nhận `unit` khác) \| `"absolute"` (số không âm `0..1e15`, **không** dùng `unit: "%"`) |
+| `unit` | string | `""` (`"%"` nếu `percent`) | Tối đa `24` ký tự (vd `"lượt"`, `"triệu USD"`) |
+| `periods` | `list[str]` | bắt buộc | `2..200` mốc **tăng dần, không trùng**, định dạng `YYYY`, `YYYY-MM` hoặc `YYYY-MM-DD` |
+| `series` | `list[Series]` | bắt buộc | `2..100` ứng viên, tên `name` duy nhất |
+| `top_n` | int | `20` | `1..24` số hàng hiển thị (tự giới hạn theo số ứng viên; từ 10 hàng trở lên tự thu gọn tiêu đề & cỡ nhãn) |
+| `scale_mode` | enum | `"auto"` | `"auto"` (phóng to/thu nhỏ trục theo từng mốc) \| `"fixed"` (giữ nguyên thang đo toàn video) |
+| `decimals` | int | `1` | `0..4` chữ số thập phân |
+| `compact` | bool | `true` | Rút gọn số lớn (K/M/B) |
+| `show_grid` | bool | `true` | Hiện lưới trục |
+| `show_rank` | bool | `false` | Hiện số thứ hạng |
+| `show_icons` | bool | `true` | Hiện logo ứng viên (nếu có `icon`) |
+| `show_values` | bool | `true` | Hiện số liệu bên cạnh thanh |
+| `highlight` | `list[str]` | `[]` | Danh sách `name` cần nhấn nổi bật — **mọi tên phải khớp chính xác trong `series`** |
+| `date_labels` | `dict[str, str]` | `{}` | Đổi nhãn hiển thị cho mốc — **mọi key phải nằm trong `periods`** |
+| `notes` | `dict[str, str]` | `{}` | Nhận xét gắn theo mốc (giữ đến mốc có nhận xét tiếp theo; đặt `""` để xóa) — **mọi key phải nằm trong `periods`** |
+| `duration` | float | `18.0` | `4..180` giây (gồm cả `hold_end`; phải đủ ít nhất `0.2s` cho mỗi mốc). Bị ghi đè nếu truyền `period_seconds`. |
+| `period_seconds` | `list[float]` \| `null` | `null` | Nếu truyền: độ dài bằng `len(periods)`, mỗi phần tử `0.2..60` giây; tổng `sum(period_seconds) + hold_end` phải trong `4..180` giây. |
+| `transition_fraction` | float | `0.56` | `0.15..1.0` tỷ lệ thời gian chuyển động trong mỗi mốc |
+| `hold_end` | float | `0.75` | `0..15` giây giữ khung hình cuối |
+| `theme` | `Theme` | mặc định bên dưới | Object giao diện phẳng (`extra="forbid"`) |
+| `bgm_track`, `bgm_volume`, `bgm_start_sec`, `bgm_fade_out_sec` | như Chess | `"cinematic"`, `0.11` | Nhạc nền |
+| `custom_caption`, `send_telegram`, `publish_note` | như Chess | — | Metadata & Telegram |
+
+**Cấu trúc `Series` (`extra="forbid"`):**
+- `name`: string `1..20` ký tự, khớp regex `^[\w .+-]+$`, không trùng nhau.
+- `color`: màu `#RRGGBB` (bắt buộc).
+- `values`: mảng số dài **đúng bằng `len(periods)`**, giá trị `0..1e15` (và `<= 100` nếu `data_mode == "percent"`).
+- `icon`: `null` hoặc tên tệp PNG bỏ đuôi (khớp `^[\w-]+$`) có sẵn trong `assets/browser-logos/`. Hiện có 5 icon: `chrome`, `firefox`, `internet-explorer_9-11`, `opera`, `safari`.
+
+**Cấu trúc `Theme` (`extra="forbid"`):**
+- `background` (`#F8F8F5`), `text` (`#121E35`), `accent` (`#214BD3`), `muted` (`#586986`), `grid` (`#D7DDEB`) — tất cả dạng `#RRGGBB`.
+- `label_size`: int `22..55` (mặc định `38`).
+- `bar_ratio`: float `0.35..1.0` (mặc định `0.76`).
+- `radius`: int `0..32` (mặc định `12`).
+
+- **Manifest trả về:** toàn bộ cấu hình + `engine: "racing-bars"`, `timeline[]` (`{period, start}`), `bgm_track`, `bgm_volume`, `bgm_start_sec`, `bgm_fade_out_sec`, `music_credit`, `caption`, `duration`, `size_mb`.
+
+---
+
+## 7. Reddit (Đăng nhập → Quét → Dựng DOM Thật hoặc Ảnh Chụp Thật)
+
+### 7.1. Nhịp 0 — `mode: "login"` (Kiểm tra / đăng nhập phiên Reddit)
+
+Xem [examples/reddit_login.json](examples/reddit_login.json):
+```json
+{
+  "source": "reddit",
+  "mode": "login",
+  "renew": false,
+  "send_telegram": false
+}
+```
+- **Trên máy cá nhân:** mở cửa sổ đăng nhập Reddit nếu chưa có phiên hoặc đặt `"renew": true`; lưu cookie Reddit vào `storage/auth/reddit_state.json`.
+- **Trên GitHub Actions:** chỉ kiểm tra phiên từ Secret `REDDIT_STATE_JSON` (không thể mở form đăng nhập trên runner).
+- **Manifest thành công:** `{"source": "reddit", "mode": "login", "logged_in": true}`.
+
+### 7.2. Nhịp 1 — `mode: "scrape"` (Quét bài gốc & bình luận cấp 1)
+
+Xem [examples/reddit_scrape.json](examples/reddit_scrape.json):
+```json
+{
+  "source": "reddit",
+  "mode": "scrape",
+  "reddit_url": "https://www.reddit.com/r/AskReddit/comments/1n25w61/how_do_you_manage_the_chaos_of_multiple_reddit/",
+  "max_comments": 20,
+  "scroll_rounds": 16,
+  "send_telegram": false
+}
+```
+- `reddit_url` (bắt buộc): phải thuộc `reddit.com`, `www.reddit.com`, `old.reddit.com` hoặc `m.reddit.com` và khớp đường dẫn `/(r/<sub/>)?comments/<id>/...`.
+- `max_comments`: `0..150` (mặc định `40`; `0` = lấy tới 150).
+- `scroll_rounds`: `6..40` (mặc định `24`).
+- **Manifest trả về:** `op_post`, `comments_pool[]` (mỗi phần tử có `index`, `type`, `username`, `display_name`, `text`, `likes_str`, `likes_count`, `image_urls`, `permalink`), `subreddit`, `total_comments_scraped`, `catalog` (toàn bộ giọng, SFX, BGM, nền, biểu cảm, bảng màu phụ đề).
+
+### 7.3. Nhịp 2 — `mode: "storyboard"` (Dựng video từ DOM thật hoặc Ảnh chụp thật)
+
+- **Chế độ A — Chụp DOM Reddit thật** (xem [examples/reddit_live.json](examples/reddit_live.json)):
+  - Truyền `source: "reddit"`, `mode: "storyboard"`, `reddit_url`, `scroll_rounds` (`8..45`, mặc định `28`) và mảng `cards[]`.
+  - Định danh mỗi thẻ trong `cards[]`: ưu tiên `permalink` từ manifest bước `scrape`; có thể dùng `username` + `match_text` (hoặc `text`) nhưng **phải khớp duy nhất 1 bình luận** (không khớp hoặc trùng nhiều hơn 1 sẽ dừng báo lỗi).
+  - Chế độ chữ `text_mode` (đặt chung toàn video hoặc ghi đè trên từng thẻ, mặc định `"auto"`):
+    - `"original"`: giữ nguyên chữ gốc trên Reddit.
+    - `"replace"`: **bắt buộc** có `translation` (hoặc `display_text`) để thay chữ ngay trong DOM thật nền trắng trước khi chụp (không đăng/sửa bài thật trên Reddit). Với bài gốc (`type: "op"`) có cả tiêu đề và thân bài, dòng đầu trước `\n` là tiêu đề, phần sau `\n` là thân bài.
+    - `"auto"`: chỉ thay chữ nếu thẻ có `translation`/`display_text`, không có thì giữ nguyên.
+  - Nếu `tts_text` bỏ trống khi `text_mode` thay chữ, Su Studio tự lấy `translation` làm lời đọc; `subtitle_text` mặc định lấy `tts_text`.
+- **Chế độ B — Dùng ảnh chụp Reddit thật** (khi bị chặn mạng hoặc dùng ảnh có sẵn, xem [examples/reddit.json](examples/reddit.json)):
+  - Đặt `screenshot` ở cấp video hoặc từng thẻ: nhận tên tệp trong `assets/reddit/` (`.png`, `.jpg`, `.jpeg`, `.webp`) **hoặc** URL HTTPS từ đúng 3 host được phép: `i.redd.it`, `preview.redd.it`, `img.buzzfeed.com` (ảnh tối đa 20 triệu pixel).
+  - **Bắt buộc** trên mỗi thẻ: `username` (tự bỏ tiền tố `u/` nếu có) và `text` gốc.
+  - `crop` (tùy chọn): `[left, top, right, bottom]` theo pixel trên ảnh gốc để cắt 1 thẻ.
+  - `text_box` (bắt buộc khi `text_mode` là `replace` hoặc `auto` có `translation`): `[left, top, right, bottom]` theo pixel **sau khi `crop`**, phải nằm trên nền sáng đồng màu (RGB tối thiểu `210` tại góc trên trái `(left, top)`).
+  - `font_size` (tùy chọn, tối đa `160`): cỡ chữ khởi điểm khi vẽ đè bản dịch; Su Studio tự thu nhỏ để vừa khung, nếu không vừa sẽ dừng báo lỗi để Muse rút ngắn hoặc tách thẻ.
+  - Tùy chọn thêm trên thẻ ảnh chụp: `subreddit`, `likes_count`, `likes_str`.
+- **Toàn bộ tham số dựng video chung** (`bg_*`, `bgm_*`, `voice_*`, `transition*`, `subtitle_*`, `cards[]` như `voice`, `emotion`, `sfx`, `image_*`, `pause_after`, `min_duration`...) dùng **giống hệt phần Meta Threads bên dưới**.
+- **Lưu ý giới hạn chiều cao thẻ:** thẻ quá cao (khi quy đổi về chiều rộng `< 610px` trong giới hạn `max_height`) sẽ báo lỗi — chia bài dài thành nhiều thẻ cùng `permalink` với từng đoạn ngắn.
+
+---
+
+## 8. Meta Threads (Flow A 2 Nhịp: `scrape` → `storyboard`, & `auto_produce`)
+
+100% ảnh chụp DOM thật từ Meta Threads Dark Mode + nền video khung cảnh Việt Nam 9:16 + animation `card_stack` + Edge-TTS 6 giọng + SFX biểu cảm + phụ đề động 1 hàng nhảy bounce nhận diện màu nền.
+
+### 8.1. Nhịp 1 — `mode: "scrape"` (Cào chữ & metadata, không chụp thừa)
+
 ```json
 {
   "event_type": "muse_produce",
@@ -154,112 +460,173 @@ Gọi `POST https://api.github.com/repos/ngkha12/su-studio-muse/dispatches`:
       "mode": "scrape",
       "threads_url": "https://www.threads.com/@user/post/...",
       "max_comments": 40,
-      "skip_author_chain": true
-    }
-  }
-}
-```
-Khi chạy xong, tải `https://github.com/ngkha12/su-studio-muse/releases/download/muse-renders/manifest_<RUN_ID>.json` để đọc:
-- `op_post`: `{username, display_name, text, likes_str, likes_count, image_urls, permalink}`
-- `author_chain`: chuỗi bài nối của chủ tus (trống khi `skip_author_chain: true`)
-- `comments_pool`: toàn bộ bình luận cấp 1 raw kèm `likes_count`, `permalink` (khóa định danh chính xác 100% khi chụp DOM ở nhịp 2!), `image_urls`
-- `catalog`: danh sách đầy đủ `voices`, `sfx`, `bgm_tracks`, `bg_categories`, `emotions`
-
----
-
-### Nhịp 2 — `mode: "storyboard"` (Chụp DOM thật đúng các thẻ Muse chọn & Render MP4)
-Su Studio mở `threads_url`, **chụp màn hình DOM thật ngay trong từng nhịp cuộn** cho đúng từng thẻ trong mảng `cards` (khớp ưu tiên `permalink` → `username` + `text` → `username`), rồi áp toàn bộ cấu hình biên tập sâu của Muse AI để render:
-```json
-{
-  "event_type": "muse_produce",
-  "client_payload": {
-    "payload": {
-      "mode": "storyboard",
-      "threads_url": "https://www.threads.com/@user/post/...",
+      "scroll_rounds": 24,
       "skip_author_chain": true,
-      "bg_category": "saigon_street",
-      "bg_dim": 0.24,
-      "bgm_track": "em_da_biet_x_khong_sao_ma_em_day_roi_remix",
-      "bgm_volume": 0.11,
-      "bgm_fade_out_sec": 2.0,
-      "voice_speed": "1.2x",
-      "transition": "card_stack",
-      "transition_duration": 0.42,
-      "cards": [
-        {
-          "type": "op",
-          "username": "chu_tus",
-          "display_name": "Chủ Tus",
-          "permalink": "/@chu_tus/post/...",
-          "tts_text": "Text Muse đã chuẩn hóa để TTS đọc mượt...",
-          "voice": "nu_ke_chuyen",
-          "emotion": "shock",
-          "sfx": "omg",
-          "image_url": "https://...",
-          "image_duration": 3.5,
-          "image_screentime": "long"
-        },
-        {
-          "type": "comment",
-          "username": "ban_a",
-          "display_name": "Bạn A",
-          "permalink": "/@ban_a/post/...",
-          "text": "Đoạn đầu câu gốc (tùy chọn để khớp nếu không có permalink)",
-          "tts_text": "Quay xe khét lẹt vậy trời ơi!",
-          "voice": "khua_tau_hai",
-          "voice_speed": "1.25x",
-          "emotion": "laugh",
-          "sfx": "oi_zoi_oi",
-          "sfx_volume": 1.0,
-          "pause_after": 0.25,
-          "image_url": "",
-          "image_screentime": "normal"
-        }
-      ]
+      "send_telegram": false
     }
   }
 }
 ```
+- `max_comments`: `0..150` (mặc định `40`; `0` = không giới hạn).
+- `scroll_rounds`: `6..40` (mặc định `24`).
+- **Manifest trả về:** `op_post`, `author_chain[]`, `comments_pool[]` (kèm `permalink` để khớp 100% ở Nhịp 2), `all_scraped_comments`, `catalog` (`voices`, `sfx`, `bgm_tracks`, `bg_categories`, `emotions`, `transitions`, `subtitle_palettes`).
+
+### 8.2. Nhịp 2 — `mode: "storyboard"` (Khuyến nghị) & Nhánh `auto_produce`
+
+- Với `mode: "storyboard"`: bắt buộc `threads_url` và mảng `cards[]` theo đúng thứ tự xuất hiện trong video.
+- Với nhánh `auto_produce` (bỏ `mode` và không truyền `cards[]`): dùng `threads_url` kèm các bộ lọc `max_comments` (`1..30`, mặc định `6`), `comment_usernames` / `usernames` / `selected_usernames`, `include_usernames` / `pin_usernames`, `exclude_usernames`, `fallback_to_auto_comments` (`false`), `op_override` (object ghi đè OP), `comment_overrides` / `overrides` / `card_overrides` (dict theo username hoặc mảng object có `username`).
+
+### 8.3. Bảng 100% Tham Số Cấp Toàn Video (`payload` — Dùng chung Threads & Reddit)
+
+| Nhóm | Trường (và alias) | Kiểu | Mặc định | Miền giá trị / Lựa chọn |
+|---|---|---|---|---|
+| **Nguồn** | `mode` | string | `""` | `"scrape"` \| `"storyboard"` \| `""` (`auto_produce`) |
+| | `source` | string | `"threads"` | `"threads"` \| `"reddit"` (tự nhận `"reddit"` nếu có `reddit_url`) |
+| | `threads_url` / `reddit_url` | URL | `""` | Link bài gốc để chụp DOM thật |
+| | `skip_author_chain` | bool | `false` | Bỏ chuỗi bài nối/ghim của chủ bài Threads |
+| | `scroll_rounds` | int | `24` (scrape) / `28` (storyboard) | `6..40` (scrape), `8..45` (storyboard), `8..35` (auto) |
+| **Nền 9:16** | `bg_category` | string | `"random"` | `"random"` \| `"saigon_street"` \| `"hanoi_street"` \| `"vn_nature"` |
+| | `bg_file` | string \| `null` | `null` | Tên file cụ thể (bỏ đuôi `.mp4`) trong kho nền; `"random"`/`"auto"`/`"none"` = tự chọn |
+| | `bg_dim` | float | `0.24` | `0.0..0.85` độ làm tối nền |
+| | `bg_zoom` | float | `1.0` | `1.0..1.6` phóng to nền |
+| | `bg_speed` | float | `1.0` | `0.8..2.0` tốc độ chạy video nền |
+| | `use_bg_audio` | bool | `false` | Giữ hay tắt âm thanh gốc của video nền |
+| **Chuyển cảnh** | `transition` | string | `"card_stack"` | `"card_stack"` (alias: `stack`, `queue`) \| `"cut"` (alias: `hard_cut`, `none`) |
+| | `transition_duration` | float | `0.42` | `0.18..0.90` giây |
+| | `card_y_offset` | int | `460` | `160..780` tọa độ Y đặt thẻ (px) |
+| **Giọng đọc** | `voice_mode` (hoặc `voice` / `voice_id`) | string | `"mix_rule"` | `"mix_rule"`, 1 trong 6 `voice_id`, hoặc `"no_tts"` |
+| | `voices` (alias `allowed_voices`) | `list[str]` / CSV | toàn bộ 6 giọng | Giới hạn tập giọng khi `voice_mode: "mix_rule"` |
+| | `op_voice` | string \| `null` | `null` | Ghim giọng cố định cho OP |
+| | `op_gender` | string | `"neutral"` | `"male"` \| `"female"` \| `"neutral"` (gợi ý chọn giọng OP khi không ghim `op_voice`) |
+| | `voice_speed` (alias `speed`) | string / float | `"1.2x"` | `"natural"` (`0`), hệ số `"0.6x"`–`"2.5x"` (nhân `4.5` âm tiết/s), hoặc số SPS trực tiếp `2.7..11.0` |
+| | `speech_sps` | float | `5.4` | `0.0` (tự nhiên) hoặc `2.7..11.0` âm tiết/giây |
+| | `tts_volume` | float | `1.0` | `0.0..1.5` âm lượng giọng đọc |
+| **Nhạc nền** | `bgm_track` (alias `bgm_file`, `bgm`) | string | tự chọn | Tên bài trong kho, `"random"`/`"auto"`, hoặc `"none"`/`"off"`/`"false"`/`"mute"`/`"0"` để tắt |
+| | `bgm_enabled` | bool | `true` | Đặt `false` để tắt nhạc nền |
+| | `bgm_volume` | float | `0.11` | `0.0..0.45` |
+| | `bgm_start_sec` | float | `0.0` | `0.0..300.0` giây bắt đầu phát nhạc |
+| | `bgm_fade_out_sec` | float | `2.0` | `0.2..6.0` giây nhỏ dần cuối video |
+| **SFX** | `sfx_enabled` | bool | `true` | Đặt `false` để tắt toàn bộ SFX |
+| | `sfx` (alias `transition_sfx`, `sfx_mode`) | string | `""` | SFX chung cho thẻ chưa chỉ định riêng |
+| | `op_sfx` | string | `""` | SFX riêng cho OP |
+| | `sfx_volume` | float | `1.0` | `0.0..1.5` |
+| | `exclude_sfx` (alias `banned_sfx`) | `list[str]` / CSV | `[]` | Danh sách SFX cấm sử dụng |
+| **Phụ đề động** | `subtitle_enabled` (alias `subtitles`) | bool | `true` | Bật/tắt phụ đề 1 hàng nhảy bounce đồng bộ `WordBoundary` |
+| | `subtitle_palette` | string | `"auto"` | `"auto"` (đo WCAG 2.1 + Hue nền) hoặc 1 trong 7 preset bảng màu |
+| | `subtitle_base_color` | `#RRGGBB` \| `null` | `null` | Ghi đè màu chữ thường |
+| | `subtitle_active_color` | `#RRGGBB` \| `null` | `null` | Ghi đè màu từ đang đọc |
+| | `subtitle_stroke_color` | `#RRGGBB` \| `null` | `null` | Ghi đè màu viền chữ |
+| | `subtitle_font_size` | int | `74` | `46..104` px |
+| | `subtitle_y` | int | `1520` | `1220..1720` tọa độ Y (px) |
+| | `subtitle_max_words` | int | `4` | `2..6` từ tối đa mỗi cụm 1 hàng |
+| | `subtitle_bounce_scale` | float | `1.22` | `1.05..1.35` biên độ nhảy spring |
+| **Ảnh đính kèm** | `show_post_images` | bool | `true` | Bật/tắt ảnh đính kèm toàn video |
+| | `post_image_duration` | float | `2.0` | `0.5..15.0` giây cho ảnh `normal` |
+| | `post_image_long_duration` | float | `4.0` | `1.0..20.0` giây cho ảnh `long` |
+| | `post_image_sfx` | string | `"none"` | SFX chung khi bật ảnh đính kèm |
+| **Xuất & Báo cáo** | `custom_caption` | string | `""` | Ghi đè caption mặc định |
+| | `send_telegram` | bool | `true` (CI) | `true` / `false` |
+| | `publish_note` | string | `""` | Ghi chú gắn vào báo cáo Telegram |
+
+### 8.4. Bảng 100% Tham Số Từng Thẻ (`cards[]` — Dùng chung Threads & Reddit)
+
+| Nhóm | Trường (và alias) | Kiểu | Mặc định | Miền giá trị & Ghi chú |
+|---|---|---|---|---|
+| **Định danh** | `type` (alias `role`) | string | `"op"` (thẻ 0) / `"comment"` | `"op"` (`main_post`, `main`, `post`), `"comment"`, `"author_chain"` (`chain`, `op_chain`) |
+| | `username` (alias `user`) | string | `""` | Tự bỏ `@` / `u/` |
+| | `display_name` (alias `name`) | string | `username` | Tên hiển thị |
+| | `permalink` | string | `""` | **Khuyến nghị bắt buộc lấy từ `scrape` manifest** để khớp chính xác 100% |
+| | `match_text` (alias `text`, `raw_text`) | string | `""` | Đoạn chữ gốc hỗ trợ khớp khi không có `permalink` (và bắt buộc với Reddit `screenshot`) |
+| **Reddit dịch** | `text_mode` | string | theo video (`"auto"`) | `"auto"` \| `"original"` \| `"replace"` |
+| | `translation` (alias `display_text`) | string | `""` | Bản dịch hiển thị trên thẻ Reddit |
+| | `screenshot`, `crop`, `text_box`, `font_size`, `subreddit`, `likes_count`, `likes_str` | — | — | Dùng cho chế độ ảnh chụp Reddit (xem mục 7.3) |
+| **Giọng & Nhịp** | `tts_text` (alias `clean_tts_text`) | string | theo text thẻ | Lời đọc Edge-TTS Muse đã biên tập |
+| | `voice` (alias `voice_id`) | string | theo `voice_mode` | 1 trong 6 `voice_id` hoặc `"no_tts"` |
+| | `voice_speed` | string / float | theo toàn video | Ghi đè tốc độ đọc riêng thẻ này |
+| | `pause_after` (alias `tail_pad`) | float \| `null` | `null` | `0.05..5.0` giây nghỉ sau thẻ |
+| | `min_duration` (alias `duration`) | float \| `null` | `null` | `0.5..25.0` giây thời lượng tối thiểu của thẻ |
+| **Phụ đề** | `subtitle_text` (alias `subtitle`) | string \| `null` | lấy `tts_text` | Câu phụ đề riêng của thẻ |
+| | `show_subtitle` | bool | `true` | Tắt/bật phụ đề riêng thẻ |
+| | `subtitle_active_color` | `#RRGGBB` \| `null` | `null` | Màu highlight từ đang đọc riêng thẻ |
+| **Biểu cảm & SFX** | `emotion` | enum | `"laugh"` | 1 trong 10 nhãn biểu cảm |
+| | `sfx` (alias `transition_sfx`, `main_sfx`) | string | `""` | Tên SFX hoặc alias; `""` / `"none"` = không SFX |
+| | `sfx_volume` | float \| `null` | `null` | `0.0..1.5` âm lượng SFX riêng thẻ |
+| **Ảnh đính kèm** | `show_images` | bool | `true` | Tắt/bật ảnh riêng thẻ |
+| | `include_scraped_images` | bool | `false` | `true` để tự lấy ảnh cào được từ DOM thẻ nếu không truyền `image_url` |
+| | `image_url` / `image_urls` | string / `list[str]` | `[]` | Link ảnh muốn phóng lớn sau khi đọc thẻ |
+| | `image_duration` (alias `image_sec`, `image_seconds`) | float \| `null` | `null` | `0.4..20.0` giây (ưu tiên cao hơn `image_screentime`) |
+| | `image_durations` | `list[float]` | `[]` | Thời lượng (`0.4..20.0`s) riêng cho từng ảnh trong `image_urls` |
+| | `image_screentime` | enum | `"normal"` | `"normal"` (`2.0s`) \| `"long"` (`4.0s`) |
+| | `image_sfx` | string \| `null` | `null` | SFX riêng khi bật ảnh |
+| | `image_tts_text` (alias `image_dub`, `image_dub_text`, `preview_tts_text`, `preview_dub`) | string \| `null` | `null` | Lời dub đọc khi ảnh hiện lên (ảnh tự kéo dài vừa đủ câu dub + phụ đề) |
+| | `image_tts_texts` (alias `image_dubs`, `preview_dubs`) | `list[str]` | `[]` | Lời dub riêng từng ảnh |
+| | `image_voice` (alias `preview_voice`) | string \| `null` | giọng thẻ cha | Giọng đọc riêng khi dub ảnh |
+| | `image_voice_speed` (alias `preview_voice_speed`) | string / float | tốc độ thẻ cha | Tốc độ đọc riêng khi dub ảnh |
+| | `image_subtitle_text` (alias `image_subtitle`, `preview_subtitle`) | string \| `null` | lấy dub ảnh | Phụ đề riêng khi dub ảnh |
+| | `image_subtitle_texts` | `list[str]` | `[]` | Phụ đề riêng từng ảnh |
 
 ---
 
-## Bảng Tham Số Can Thiệp Sâu (Headless 100%)
+## 9. Danh Mục Tài Nguyên Thực Tế Trong Kho (Copy/Paste Trực Tiếp)
 
-### 1. Tham số cấp toàn video (`payload`)
-- `mode`: `"scrape"` | `"storyboard"`
-- `threads_url`: link bài Threads (bắt buộc để chụp DOM thật)
-- `skip_author_chain`: `true`/`false` (bỏ thẻ quảng cáo/ghim nối tiếp của chủ bài)
-- `bg_category`: `"saigon_street"` | `"hanoi_street"` | `"vn_nature"` | `"random"` (thêm `bg_file`, `bg_dim` mặc định `0.24`, `bg_speed` mặc định `1.0`, `bg_zoom`)
-- `bgm_track`: tên nhạc nền Việt (mặc định chạy từ `t=0` tới hết video + fade out cuối); `"none"` = tắt nhạc. Có thể chỉnh `bgm_volume` (`0.0..0.45`, mặc định `0.11`), `bgm_start_sec` (`0.0`), `bgm_fade_out_sec` (`2.0`)
-- `voice_speed`: mặc định `"1.2x"` (`"1.0x"`, `"1.15x"`, `"1.2x"`, `"1.35x"`, `"natural"`), `tts_volume` (`0.0..1.5`, mặc định `1.0`), `sfx_volume` (`0.0..1.5`, mặc định `1.0` — cả giọng dub và SFX meme đều tự động EQ + chuẩn hóa âm lượng `-16 LUFS` ngang nhau, phát nối tiếp dứt hẳn trước khi sang comment sau)
-- `transition`: `"card_stack"` (mặc định — hỗ trợ alias `"stack"`, `"queue"`) | `"cut"`, `transition_duration` (`0.18..0.90s`, mặc định `0.42s`), `card_y_offset` (`160..780`, mặc định `460`)
-- **Phụ đề động 1 hàng nhảy bounce & nhận diện màu nền (`subtitle_*`)**:
-  - `subtitle_enabled`: `true` (mặc định) | `false` — phụ đề to 1 hàng ở vùng dưới (`y=1520`), tự tách cụm 2–4 từ không xuống dòng, từng từ nhảy bounce spring & đổi màu đồng bộ mili-giây theo tiếng dub Edge-TTS (`WordBoundary`)
-  - `subtitle_palette`: `"auto"` (mặc định — tự lấy mẫu khung nền thực tế tại dải đặt phụ đề, đo độ chói WCAG 2.1 + sắc độ Hue chủ đạo + độ nhiễu để chọn cặp màu tương phản cao nhất không bị chìm), hoặc ghi đè bằng preset: `neon_yellow_dark`, `electric_cyan_warm`, `coral_punch_nature`, `lime_pop_warm`, `sunset_orange_cool`, `mint_neon_dark`, `ink_vermilion_light`
-  - `subtitle_base_color`, `subtitle_active_color`, `subtitle_stroke_color`: mã hex tùy chỉnh nếu Muse muốn tự phối màu (vd `"#FFFFFF"`, `"#00F0FF"`, `"#0B0D14"`)
-  - `subtitle_font_size` (`46..104`, mặc định `74`), `subtitle_y` (`1220..1720`, mặc định `1520`), `subtitle_max_words` (`2..6`, mặc định `4`), `subtitle_bounce_scale` (`1.05..1.35`, mặc định `1.22`)
-- `show_post_images`: `true`/`false`, `post_image_duration` (`2.0s`), `post_image_long_duration` (`4.0s`), `post_image_sfx`
-- `max_comments`: số comment tối đa khi `mode: "scrape"` (`40`, hoặc `0` = không giới hạn), `scroll_rounds`, `exclude_sfx`, `custom_caption`, `send_telegram`, `publish_note`
+### 9.1. 6 Giọng Đọc (`voice` / `voice_mode`)
+- `nam_hong_bien` — Thanh Niên Hóng Biến
+- `nu_ke_chuyen` — Chị Đẹp Kể Phốt
+- `chi_google_speed` (alias: `chi_google`) — Chị Google Vô Tri
+- `ba_hang_xom` — Bà Hàng Xóm Xéo Xắt
+- `khua_tau_hai` — Khứa Tấu Hài Nhây
+- `ong_chu_tram_cam` — Ông Chú Bất Lực
+- Chế độ đặc biệt: `mix_rule` (trộn đều có quy luật), `no_tts` (tắt giọng đọc).
 
-### 2. Tham số can thiệp sâu từng thẻ (`cards[]`)
-- Định danh chụp DOM thật: `type` (`"op"` | `"comment"` | `"author_chain"`), `username`, `display_name`, `permalink` (khuyến nghị truyền từ `manifest` bước `scrape` để khớp 100%), `text`/`match_text`
-- Giọng & nhịp đọc riêng thẻ: `tts_text`, `voice`, `voice_speed` (tốc độ riêng thẻ), `pause_after` (giây nghỉ sau thẻ), `min_duration` (thời lượng tối thiểu của thẻ)
-- Phụ đề động riêng thẻ (Muse AI biên tập trực tiếp): `subtitle_text` (câu phụ đề riêng cho thẻ — để trống tự lấy `tts_text`), `show_subtitle` (`true`/`false`), `subtitle_active_color` (mã hex highlight nhấn mạnh riêng thẻ đó)
-- Biểu cảm & SFX: `emotion`, `sfx` (để trống `""` = không SFX), `sfx_volume` (âm lượng riêng thẻ)
-- Can thiệp sâu ảnh trong bài/comment:
-  - `show_images`: `true`/`false` (tắt/bật ảnh riêng cho thẻ đó)
-  - `image_url` / `image_urls`: link ảnh muốn hiển thị (hoặc đặt `include_scraped_images: true` để tự lấy ảnh đính kèm cào được từ DOM thẻ đó)
-  - `image_duration` (alias `image_sec` / `image_seconds`): **số giây cụ thể** ảnh hiển thị (vd `3.5`, `5.0`, `1.8` — ưu tiên cao nhất!)
-  - `image_durations`: mảng số giây riêng từng ảnh nếu thẻ có nhiều ảnh (vd `[2.5, 4.5]`)
-  - `image_screentime`: `"normal"` (`2.0s`) hoặc `"long"` (`4.0s`, dùng khi không đặt `image_duration` bằng số cụ thể)
-  - `image_sfx`: SFX riêng khi bật ảnh đính kèm của thẻ
-  - `image_tts_text` (alias `image_dub`, `preview_dub`) hoặc mảng `image_tts_texts` / `image_dubs`: **tiếng dub tùy chọn** đọc khi ảnh preview hiện lên (để trống = ảnh hiện im lặng; có dub thì ảnh tự kéo dài đủ để đọc hết câu + chạy phụ đề động, không cắt ngang hay chồng sang thẻ sau)
-  - `image_voice`, `image_voice_speed`, `image_subtitle_text` / `image_subtitle_texts`: tùy chọn giọng đọc, tốc độ và câu phụ đề riêng cho ảnh preview (trống = tự dùng giọng/tốc độ của thẻ cha)
+### 9.2. 10 Nhãn Biểu Cảm (`emotion`)
+`laugh`, `happy`, `sad`, `confused`, `angry`, `shock`, `sarcasm`, `cringe`, `approve`, `fear`
 
-### 3. 6 Giọng Đọc (`voice`), Kho SFX Biểu Cảm & 2 Track Nhạc Nền Việt
-- **6 Giọng**: `nam_hong_bien`, `nu_ke_chuyen`, `chi_google_speed`, `ba_hang_xom`, `khua_tau_hai`, `ong_chu_tram_cam`, `no_tts`
-- **SFX meme Việt Nam** (gõ có dấu hoặc không dấu đều khớp): `ối zồi ôi` (`oi_zoi_oi`), `trời ơi` (`troi_oi`), `cái gì dậy` (`cai_gi_day`), `cái quần què` (`cai_quan_que`), `còn cái nịt` (`con_cai_nit`), `ảo thật đấy` (`ao_that_day`), `trời ơi khoan` (`troi_oi_khoan_haha`), `chết chị linda` (`chet_chi_linda`)
-- **SFX biểu cảm quốc tế**: `omg`, `slap`, `bonk`, `huh`, `fahhh`, `vine_boom`, `bruh`, `record_scratch`, `drum_sting`, `nani`, `oof`, `metal_pipe`, `sheesh`, `airhorn`, `quack`, `emotional_damage`, `sad_violin`, `cricket`, `crow_caw`, `dun_dun_dun`, `what_the_hell`, `laugh_meme`, `wheeze_laugh`, `happy_cat`, `yippee`, `anime_wow`, `lets_go`, `among_us`, `windows_xp_error`, `fart_reverb`, `robert_weide`, `to_be_continued`, `spongebob_fail`, `boom_slap_bonk`
-- **2 Track nhạc Việt (`bgm_track`)**:
-  - `em_da_biet_x_khong_sao_ma_em_day_roi_remix` — Em Đã Biết x Không Sao Mà Em Đây Rồi (Zoanh x Rion Remix)
-  - `roi_em_se_gap_mot_chang_trai_khac_remix` — Rồi Em Sẽ Gặp Một Chàng Trai Khác (Truongnguyen Remix)
+### 9.3. 7 Preset Bảng Màu Phụ Đề (`subtitle_palette`)
+`auto` (mặc định tự đo nền), `neon_yellow_dark`, `electric_cyan_warm`, `coral_punch_nature`, `lime_pop_warm`, `sunset_orange_cool`, `mint_neon_dark`, `ink_vermilion_light`
+
+### 9.4. 8 Video Nền 9:16 Sẵn Có (`bg_category` & `bg_file`)
+- **`saigon_street`**: `saigon_landmark81_sunset`, `saigon_river_golden_sunset`, `saigon_skyline_aerial`
+- **`hanoi_street`**: `hanoi_westlake_reflection`, `hanoi_westlake_twilight`
+- **`vn_nature`**: `halong_bay_drone`, `ninh_binh_trangan_4k`, `sapa_above_clouds_drone`
+
+### 9.5. Kho Nhạc Nền (`bgm_track`)
+- **3 bản nhạc phim CC BY 4.0** (Kevin MacLeod — [incompetech.com](https://incompetech.com/), đặt trong `assets/bgm/cinematic/`; khi đăng video nhớ giữ dòng `music_credit` đã tự nối vào `caption`):
+  - `five_armies` — [Five Armies](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100875) (dàn nhạc, cao trào)
+  - `impact_prelude` — [Impact Prelude](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100617) (khám phá, tiết tấu đều)
+  - `interloper` — [Interloper](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100401) (hồi hộp, tăng tốc)
+  - Dùng `"cinematic"` để chọn ngẫu nhiên 1 trong 3 bài trên (mặc định của `data_story`, `chess_replay`, `quiz`).
+- **8 bản nhạc nền trong `assets/bgm/`** (dùng được cho mọi chế độ):
+  - Remix Việt: `em_da_biet_x_khong_sao_ma_em_day_roi_remix`, `roi_em_se_gap_mot_chang_trai_khac_remix`
+  - Nhạc nền kể chuyện/hài: `fluffing_a_duck`, `investigations_detective`, `monkeys_spinning_monkeys`, `scheming_weasel`, `sneaky_snitch`, `wii_shop_chill_story`
+- **Tắt nhạc nền:** truyền `bgm_track` là `"none"`, `"off"`, `"false"`, `"mute"` hoặc `"0"` (hoặc `bgm_enabled: false`, `bgm_volume: 0`).
+
+### 9.6. Kho 47 SFX Có Sẵn (`sfx`)
+- **Meme Việt Nam** (gõ có dấu hay không dấu đều khớp): `oi_zoi_oi` (`ối zồi ôi`), `troi_oi` (`trời ơi`), `cai_gi_day` (`cái gì dậy`), `cai_quan_que` (`cái quần què`), `con_cai_nit` (`còn cái nịt`), `ao_that_day` (`ảo thật đấy`), `troi_oi_khoan_haha` (`troi_oi_khoan`), `chet_chi_linda` (`chết chị linda`)
+- **Meme quốc tế:** `airhorn`, `among_us`, `anime_wow` (`wow`), `bonk`, `boom_short`, `bruh`, `cricket`, `crow_caw` (`crow`), `drum_sting` (`ba_dum_tss`), `dun_dun_dun`, `emotional_damage`, `fahhh`, `fart_reverb` (`fart`), `happy_cat`, `huh_cat` (`huh`), `laugh_meme` (`laugh`), `lets_go`, `metal_pipe`, `nani`, `omg_wow` (`omg`), `oof`, `quack`, `record_scratch` (`scratch`), `robert_weide`, `sad_violin` (`violin`), `sheesh`, `slap`, `spongebob_fail`, `to_be_continued`, `vine_boom` (`boom`), `what_the_hell`, `wheeze_laugh` (`wheeze`), `windows_xp_error` (`windows_xp`), `yippee`
+- **Chuyển cảnh nhẹ:** `boing`, `ding`, `pop`, `shutter`, `whoosh`
+- **Tắt SFX:** `""`, `"none"`, `"off"`, `"false"`, `"mute"`, `"no_sfx"`, `"empty"`, `"0"`.
+
+### 9.7. 5 Biểu Tượng Trình Duyệt Cho `data_story` (`assets/browser-logos/`)
+`chrome`, `firefox`, `internet-explorer_9-11`, `opera`, `safari`
+
+### 9.8. Toàn Bộ 10 Tệp Mẫu Trong `examples/`
+- [examples/chess_analyze.json](examples/chess_analyze.json) — Chess Nhịp 1 (phân tích Stockfish trả JSON)
+- [examples/chess_replay.json](examples/chess_replay.json) — Chess Nhịp 2 (khai cuộc + chiếu hết 4 nước, không pause)
+- [examples/chess_brilliant.json](examples/chess_brilliant.json) — Chess Nhịp 2 (thí hậu `!! Brilliant` + đồng hồ đếm ngược `pauses`)
+- [examples/quiz.json](examples/quiz.json) — Quiz / Trivia 2–5 lựa chọn
+- [examples/browser_story.json](examples/browser_story.json) — Bar Chart Race chế độ `%` + logo
+- [examples/race_absolute.json](examples/race_absolute.json) — Bar Chart Race chế độ `absolute` Top 20 tự co giãn trục
+- [examples/reddit_login.json](examples/reddit_login.json) — Kiểm tra phiên Reddit
+- [examples/reddit_scrape.json](examples/reddit_scrape.json) — Quét pool bài + bình luận Reddit
+- [examples/reddit_live.json](examples/reddit_live.json) — Dựng Reddit trực tiếp từ DOM thật + dịch nền trắng
+- [examples/reddit.json](examples/reddit.json) — Dựng Reddit từ ảnh chụp thật + `crop` & `text_box`
+
+---
+
+## 10. Checklist Tránh Lỗi Thường Gặp
+
+1. **Chess:** Không truyền đồng thời cả `pgn` và `moves`; không truyền `fen` khi dùng `pgn`. `notes`, `timings`, `move_labels`, `pauses` đánh số `ply` từ `1` đến hết số nửa nước (tối đa 300). Nhớ gọi `chess_analyze` trước nếu muốn biết chính xác `ply` nào là `brilliant` rồi mới truyền `pauses`.
+2. **Quiz:** `answer` phải là 1 chữ cái in hoa `A..E` nằm trong số lượng `options`; các `options` không được trùng nhau.
+3. **Data Story:** `data_mode: "percent"` chỉ nhận `unit` là `""` hoặc `"%"` và mọi số liệu `<= 100`; `data_mode: "absolute"` không được đặt `unit: "%"`. Các key của `notes`, `date_labels` phải nằm trong `periods`; `highlight` phải khớp chính xác `series[].name`; `Theme` và `Series` không chấp nhận trường lạ.
+4. **Reddit:** Khi `text_mode: "replace"` bắt buộc phải có `translation` (hoặc `display_text`). Luôn lấy `permalink` từ `manifest` của `scrape` để khớp duy nhất. Với ảnh chụp thật, `text_box` phải nằm trên nền sáng (RGB >= 210) sau khi đã `crop`.
+5. **Thời lượng:** `chess_replay`, `quiz`, `data_story` giới hạn tối đa `180` giây/video.
