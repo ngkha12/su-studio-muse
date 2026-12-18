@@ -30,6 +30,11 @@ function loadChess(input, Chess) {
       }
     }
   const headers = game.getHeaders();
+  let pgnResult = headers.Result && headers.Result !== '*' ? headers.Result : '';
+  if (!pgnResult && input.pgn) {
+    const tail = input.pgn.trim().match(/(1-0|0-1|1\/2-1\/2)\s*$/);
+    if (tail) pgnResult = tail[1];
+  }
   names = {
     w: input.white || (headers.White !== '?' && headers.White) || 'Trắng',
     b: input.black || (headers.Black !== '?' && headers.Black) || 'Đen',
@@ -39,7 +44,7 @@ function loadChess(input, Chess) {
   positions.length = 0;
   const board = new Chess(history[0].before);
   positions.push(board.board().flat().filter(Boolean));
-  return history.map((m) => {
+  return history.map((m, idx) => {
     if (m.san === '--') throw Error('Không thể bỏ lượt trong cờ vua.');
     if (board.isCheckmate() || board.isStalemate()) throw Error('Ván cờ đã kết thúc.');
     const number = board.moveNumber();
@@ -63,6 +68,7 @@ function loadChess(input, Chess) {
       check: board.isCheck(),
       mate: board.isCheckmate(),
       draw: board.isDraw(),
+      pgn_result: idx === history.length - 1 ? pgnResult : '',
       fen: board.fen(),
     };
   });
@@ -125,14 +131,15 @@ function piece(type, side, x, y, lift = 0) {
 
 const cell = 117,
   left = 72,
-  topBoard = 472;
+  topBoard = 462;
 function squareXY(square) {
   const x = square.charCodeAt(0) - 97,
     y = 8 - Number(square[1]);
   const black = story.orientation === 'black';
   return [left + (black ? 7 - x : x) * cell, topBoard + (black ? 7 - y : y) * cell];
 }
-// Original symbols rendered as vectors so Linux and macOS use the same icons.
+
+// Original vector move grade icons so Linux and macOS render identically.
 const grades = {
   book: ['Book move', '#99683D', '#FFCF93', 'book'],
   brilliant: ['Brilliant', '#008D88', '#53F1DC', '!!'],
@@ -147,11 +154,17 @@ const grades = {
   forced: ['Forced', '#51637B', '#CBD9ED', 'arrow'],
 };
 
-function badge(label, x, y, scale) {
-  const [, fill, , symbol] = grades[label];
+function badge(label, x, y, scale, aura = 0) {
+  const [, fill, glow, symbol] = grades[label];
   g.save();
   g.translate(x, y);
   g.scale(scale, scale);
+  if (aura > 0) {
+    g.save();
+    g.globalAlpha = aura * 0.55;
+    disk(0, 0, 44, glow);
+    g.restore();
+  }
   disk(0, 0, 34, '#102321');
   disk(0, 0, 31, fill);
   g.fillStyle = white;
@@ -171,27 +184,140 @@ function badge(label, x, y, scale) {
   g.restore();
 }
 
+// Icon kết thúc ván cờ trên ô Vua: Chiếu hết (#), Đầu hàng (cờ trắng), Chiến thắng (vương miện), Hòa (½).
+function outcomeBadge(kind, x, y, scale) {
+  const fills = {
+    mate: '#D62839',
+    resign: '#475569',
+    win: '#5B9A32',
+    draw: '#64748B',
+  };
+  g.save();
+  g.translate(x, y);
+  g.scale(scale, scale);
+  disk(0, 0, 34, '#102321');
+  disk(0, 0, 31, fills[kind]);
+  if (kind === 'mate') {
+    // Biểu tượng chiếu hết "#" sắc nét chuẩn Chess.com
+    g.strokeStyle = white;
+    g.lineWidth = 6.2;
+    g.lineCap = 'round';
+    g.stroke(new Path2D('M-7 -16 L-12 16 M12 -16 L7 16 M-17 -6 H17 M-17 6 H17'));
+  } else if (kind === 'resign') {
+    // Biểu tượng đầu hàng: lá cờ trắng phất phơ trên cán cờ
+    g.strokeStyle = white;
+    g.lineWidth = 4.5;
+    g.lineCap = 'round';
+    g.stroke(new Path2D('M-11 -15 V17'));
+    g.fillStyle = white;
+    g.fill(new Path2D('M-10 -14 C-2 -18 5 -10 14 -14 V3 C5 7 -2 -1 -10 3 Z'));
+  } else if (kind === 'win') {
+    // Vương miện cho bên chiến thắng
+    g.fillStyle = white;
+    g.fill(new Path2D('M-17 12 L-20 -7 L-8 1 L0 -14 L8 1 L20 -7 L17 12 Z'));
+    box(-17, 14, 34, 4, white, 2);
+  } else {
+    text('½', 0, 1, 38, white, 'center', 'Heavy');
+  }
+  g.restore();
+}
+
+function drawStar4(cx, cy, r, color, alpha) {
+  g.save();
+  g.globalAlpha = alpha;
+  g.fillStyle = color;
+  g.beginPath();
+  g.moveTo(cx, cy - r);
+  g.quadraticCurveTo(cx, cy, cx + r, cy);
+  g.quadraticCurveTo(cx, cy, cx, cy + r);
+  g.quadraticCurveTo(cx, cy, cx - r, cy);
+  g.quadraticCurveTo(cx, cy, cx, cy - r);
+  g.fill();
+  g.restore();
+}
+
+function drawBrilliantFX(f, m) {
+  const df = f - m.land;
+  if (df < 0) return;
+  const [sx, sy] = squareXY(m.to);
+  const cx = sx + cell / 2,
+    cy = sy + cell / 2;
+
+  // 1. Spotlight làm tối nhẹ phần còn lại của bàn cờ để hút mắt ngay vào nước thí quân thiên tài
+  const dimPeak = df < 5 ? (df / 5) * 0.42 : Math.max(0.18, 0.42 - (df - 5) * 0.008);
+  g.save();
+  const grad = g.createRadialGradient(cx, cy, cell * 0.45, cx, cy, cell * 4.4);
+  grad.addColorStop(0, 'rgba(2, 20, 22, 0)');
+  grad.addColorStop(0.45, `rgba(2, 20, 22, ${(dimPeak * 0.55).toFixed(3)})`);
+  grad.addColorStop(1, `rgba(2, 20, 22, ${dimPeak.toFixed(3)})`);
+  g.fillStyle = grad;
+  g.fillRect(left, topBoard, cell * 8, cell * 8);
+  g.restore();
+
+  // 2. Viền phát sáng màu ngọc lục bảo quanh ô đích
+  g.save();
+  g.strokeStyle = '#4FF6E0';
+  g.lineWidth = 6;
+  g.strokeRect(sx + 3, sy + 3, cell - 6, cell - 6);
+  g.restore();
+
+  // 3. Hai vòng xung kích lan tỏa từ tâm ô đích
+  for (const [delay, dur, maxR] of [
+    [0, 18, cell * 1.95],
+    [4, 22, cell * 2.55],
+  ]) {
+    const p = (df - delay) / dur;
+    if (p > 0 && p < 1) {
+      g.save();
+      g.globalAlpha = (1 - p) * (1 - p) * 0.85;
+      g.strokeStyle = '#53F1DC';
+      g.lineWidth = 7 * (1 - p) + 2;
+      g.beginPath();
+      g.arc(cx, cy, cell * 0.35 + maxR * ease(p), 0, Math.PI * 2);
+      g.stroke();
+      g.restore();
+    }
+  }
+
+  // 4. Các ngôi sao 4 cánh lấp lánh quanh ô Brilliant
+  const sparkles = [
+    [-0.62, -0.58, 16, 0],
+    [0.64, -0.52, 13, 3],
+    [-0.66, 0.48, 12, 5],
+    [0.58, 0.62, 15, 2],
+    [0.05, -0.78, 11, 6],
+  ];
+  for (const [ox, oy, rad, delay] of sparkles) {
+    const t = df - delay;
+    if (t < 0) continue;
+    const appear = ease(t / 6);
+    const twinkle = 0.55 + 0.45 * Math.sin(t * 0.35);
+    drawStar4(cx + ox * cell, cy + oy * cell, rad * appear, '#98FFF2', appear * twinkle);
+  }
+}
+
+// Thẻ đồng hồ đếm ngược đặt PHÍA TRÊN BÀN CỜ để người xem vừa đọc vừa nhìn thế cờ ngay bên dưới.
 function pauseCard(f, m, pauseColor, remaining, urgent) {
   const enter = ease((f - m.pause_start) / 8);
-  const dy = 14 * (1 - enter);
-  const y0 = 1538 + dy;
+  const dy = -12 * (1 - enter);
+  const y0 = 138 + dy;
   const showRing = m.pause_show_countdown !== false;
   const secLeft = Math.max(1, Math.ceil((m.start - f) / fps));
   const beat = Math.sin((1 - ((m.start - f) % fps) / fps) * Math.PI);
 
   g.save();
   g.globalAlpha = 0.25 + 0.75 * enter;
-  box(72, y0, 936, 186, '#17312E', 24);
+  box(72, y0, 936, 198, '#17312E', 22);
   g.strokeStyle = pauseColor + '88';
   g.lineWidth = 2.5;
   g.beginPath();
-  g.roundRect(72, y0, 936, 186, 24);
+  g.roundRect(72, y0, 936, 198, 22);
   g.stroke();
 
   if (showRing) {
-    const cx = 152,
-      cy = y0 + 93,
-      r = 46;
+    const cx = 154,
+      cy = y0 + 99,
+      r = 48;
     disk(cx, cy, r + 4, '#102321');
     g.lineWidth = 8;
     g.strokeStyle = '#FFFFFF22';
@@ -206,16 +332,31 @@ function pauseCard(f, m, pauseColor, remaining, urgent) {
     text(String(secLeft), cx, cy + 2, 48 + (urgent ? 6 : 2.5) * beat, pauseColor, 'center', 'Heavy');
   }
 
-  const rx = showRing ? 224 : 106,
-    rw = showRing ? 754 : 868;
-  // Biểu tượng tạm dừng dạng vector để hiển thị đồng nhất trên macOS và Linux.
-  box(rx, y0 + 25, 6, 22, pauseColor, 2);
-  box(rx + 10, y0 + 25, 6, 22, pauseColor, 2);
-  text((m.pause_cta || 'DỪNG VIDEO · SUY NGHĨ').toUpperCase(), rx + 28, y0 + 36, 27, pauseColor, 'left', 'Heavy');
-  fit(m.pause_prompt || 'Dừng video và tìm nước đi tốt nhất!', rx, y0 + 99, rw, 84, 38, white);
-  box(rx, y0 + 157, rw, 10, '#FFFFFF22', 5);
-  box(rx, y0 + 157, rw * remaining, 10, pauseColor, 5);
+  const rx = showRing ? 228 : 106,
+    rw = showRing ? 750 : 868;
+  box(rx, y0 + 26, 6, 22, pauseColor, 2);
+  box(rx + 10, y0 + 26, 6, 22, pauseColor, 2);
+  text((m.pause_cta || 'DỪNG VIDEO · SUY NGHĨ').toUpperCase(), rx + 28, y0 + 37, 27, pauseColor, 'left', 'Heavy');
+  fit(m.pause_prompt || 'Dừng video và tìm nước đi tốt nhất!', rx, y0 + 104, rw, 88, 39, white);
+  box(rx, y0 + 168, rw, 10, '#FFFFFF22', 5);
+  box(rx, y0 + 168, rw * remaining, 10, pauseColor, 5);
   g.restore();
+}
+
+function resolveOutcome(m, idx) {
+  if (idx !== cues.length - 1) return null;
+  if (m.mate) return { type: 'mate', winner: m.color, loser: m.color === 'w' ? 'b' : 'w' };
+  const res = story.result || 'auto';
+  if (res === 'none') return null;
+  if (res === 'white_resign') return { type: 'resign', winner: 'b', loser: 'w' };
+  if (res === 'black_resign') return { type: 'resign', winner: 'w', loser: 'b' };
+  if (res === 'draw' || m.draw) return { type: 'draw' };
+  if (res === 'auto') {
+    if (m.pgn_result === '1-0') return { type: 'resign', winner: 'w', loser: 'b' };
+    if (m.pgn_result === '0-1') return { type: 'resign', winner: 'b', loser: 'w' };
+    if (m.pgn_result === '1/2-1/2') return { type: 'draw' };
+  }
+  return null;
 }
 
 function replay(f, idx) {
@@ -233,32 +374,47 @@ function replay(f, idx) {
   const pauseRemaining = pausing ? clamp((m.start - f) / pauseSpan) : 0;
   const pauseUrgent = pausing && pauseRemaining < 0.34;
   const pauseColor = pauseUrgent ? '#FF7E6B' : m.pause_accent || '#FFB84D';
+  const showBadge = story.show_badges && landed && m.label;
+  const dramatic = !!(story.dramatic_brilliant !== false && showBadge && m.label === 'brilliant');
 
   box(0, 0, 1080, 1920, dark);
-  box(72, 120, 27, 27, pausing ? pauseColor : accent, 5);
-  text('CHESS REPLAY', 119, 135, 32, pausing ? pauseColor : accent);
-  text((started ? idx + 1 : idx) + ' / ' + cues.length, 1008, 135, 34, muted, 'right');
-  const displayOpening = story.show_opening && cues.some((c) => c.opening);
-  const opening = landed ? m.opening : cues[idx - 1]?.opening;
-  if (displayOpening) {
-    fit(story.title, 70, 220, 935, 115, 76, white, 'left', 'Heavy');
-    if (opening) {
-      text(opening.eco, 73, 321, 35, accent);
-      fit(opening.name, 183, 321, 819, 86, 38, white);
-    }
-  } else fit(story.title, 70, 262, 935, 186, 78, white, 'left', 'Heavy');
+
+  // VÙNG TRÊN BÀN CỜ: Đồng hồ đếm ngược (nếu pausing) hoặc Bình luận (notes[ply]) để dễ đọc nhất!
+  const note = started && story.notes[m.ply];
+  if (pausing) {
+    pauseCard(f, m, pauseColor, pauseRemaining, pauseUrgent);
+  } else if (note) {
+    const enter = ease((f - m.start) / 8);
+    g.save();
+    g.globalAlpha = 0.2 + 0.8 * enter;
+    box(72, 166 + 10 * (1 - enter), 8, 134, dramatic ? '#53F1DC' : accent, 4);
+    fit(note, 102, 233 + 10 * (1 - enter), 904, 176, 46, white);
+    g.restore();
+  }
+
+  // Tên 2 người chơi (ẩn ký hiệu nước đi 23. Be7# mặc định; chỉ hiện nếu show_move_notation === true)
   function player(color, y) {
     const active = (started || pausing) && color === m.color;
-    disk(94, y, 21, color === 'w' ? white : muted);
-    if (color === 'b') disk(94, y, 16, '#131922');
-    fit(names[color], 138, y, 500, 72, 38, active ? white : muted);
-    if (started && color === m.color)
-      text(m.number + (color === 'w' ? '. ' : '... ') + m.san, 1004, y, 45, accent, 'right', 'Heavy');
-    else if (pausing && color === m.color)
-      text(color === 'w' ? 'LƯỢT TRẮNG' : 'LƯỢT ĐEN', 1004, y, 34, pauseColor, 'right', 'Heavy');
+    disk(94, y, 20, color === 'w' ? white : muted);
+    if (color === 'b') disk(94, y, 15, '#131922');
+    fit(names[color], 136, y, 540, 68, 36, active ? white : muted);
+    if (story.show_move_notation && started && color === m.color) {
+      text(m.number + (color === 'w' ? '. ' : '... ') + m.san, 1006, y, 42, accent, 'right', 'Heavy');
+    } else if (pausing && color === m.color) {
+      text(color === 'w' ? 'LƯỢT TRẮNG' : 'LƯỢT ĐEN', 1006, y, 32, pauseColor, 'right', 'Heavy');
+    }
   }
-  player(flip ? 'w' : 'b', 410);
-  player(flip ? 'b' : 'w', 1494);
+  player(flip ? 'w' : 'b', 414);
+  player(flip ? 'b' : 'w', 1478);
+
+  // Hiệu ứng rung cực nhẹ (micro impact) trong 5 frame đầu khi nổ Brilliant dramatic
+  const df = f - m.land;
+  const shakeX = dramatic && df >= 0 && df < 6 ? Math.sin(df * 2.4) * 4 * (1 - df / 6) : 0;
+  const shakeY = dramatic && df >= 0 && df < 6 ? Math.cos(df * 2.9) * 3 * (1 - df / 6) : 0;
+
+  g.save();
+  g.translate(shakeX, shakeY);
+
   const after = positions[idx + 1];
   const prev = idx > 0 ? cues[idx - 1] : null;
   const checkedKing =
@@ -267,21 +423,25 @@ function replay(f, idx) {
       : !started && prev && prev.check
         ? positions[idx].find((p) => p.type === 'k' && p.color !== prev.color)
         : null;
+
   for (let i = 0; i < 8; i++) {
     const file = String.fromCharCode(97 + i);
-    text(file, squareXY(file + '1')[0] + cell / 2, 1430, 22, muted, 'center');
+    text(file, squareXY(file + '1')[0] + cell / 2, 1422, 22, muted, 'center');
     text(i + 1, 47, squareXY('a' + (i + 1))[1] + cell / 2, 22, muted, 'center');
     for (let j = 0; j < 8; j++) {
       const sq = file + (8 - j),
         [x, y] = squareXY(sq);
       box(x, y, cell, cell, (i + j) % 2 ? dark_square : light_square);
-      if (started && (sq === m.from || sq === m.to))
-        box(x, y, cell, cell, accent + (sq === m.from ? '90' : 'DD'));
-      else if (!started && prev && (sq === prev.from || sq === prev.to))
+      if (started && (sq === m.from || sq === m.to)) {
+        const hl = dramatic && sq === m.to ? '#26E6D0CC' : accent + (sq === m.from ? '90' : 'DD');
+        box(x, y, cell, cell, hl);
+      } else if (!started && prev && (sq === prev.from || sq === prev.to)) {
         box(x, y, cell, cell, accent + (sq === prev.from ? '55' : '88'));
-      if (checkedKing && sq === checkedKing.square) box(x, y, cell, cell, '#FF8069');
+      }
+      if (checkedKing && sq === checkedKing.square) box(x, y, cell, cell, '#E05252');
     }
   }
+
   if (pausing) {
     const pulse = 0.55 + 0.35 * Math.sin(((f - m.pause_start) / fps) * Math.PI * 2);
     g.save();
@@ -291,6 +451,10 @@ function replay(f, idx) {
     g.strokeRect(left - 3, topBoard - 3, cell * 8 + 6, cell * 8 + 6);
     g.restore();
   }
+
+  // Nếu Brilliant dramatic: vẽ spotlight trước quân cờ để quân cờ nổi bật rực rỡ trên ô đích
+  if (dramatic) drawBrilliantFX(f, m);
+
   const moving = { [m.from]: m.to };
   if (m.castle) moving[(m.to[0] === 'g' ? 'h' : 'a') + m.from[1]] = (m.to[0] === 'g' ? 'f' : 'd') + m.from[1];
   const pending = [];
@@ -302,23 +466,59 @@ function replay(f, idx) {
     } else piece(p.type, p.color, x + 6, y + 7);
   }
   pending.forEach((args) => piece(...args));
-  if (pausing) {
-    pauseCard(f, m, pauseColor, pauseRemaining, pauseUrgent);
-  } else {
-    const state = landed && (m.mate ? 'Chiếu hết' : m.draw ? 'Hòa cờ' : m.check ? 'Chiếu' : '');
-    const note = started && story.notes[m.ply];
-    const show = story.show_badges && landed && m.label;
-    if (show) {
-      const [x, y] = squareXY(m.to);
-      const [title, , color] = grades[m.label];
-      const pop = ease((f - m.land + 1) / 7);
-      badge(m.label, x + cell - 7, y + 8, 0.64 + 0.36 * pop);
-      badge(m.label, 99, 1570, 0.84);
-      text(title, 142, 1570 + 8 * (1 - pop), 40, color);
-    }
-    if (state) text(state.toUpperCase(), 1006, 1570, 33, accent, 'right');
-    if (note) fit(note, 72, 1667 + 10 * (1 - u), 916, 121, 43, white);
+
+  // Chỉ hiện icon đánh giá trực tiếp trên bàn cờ (bỏ hoàn toàn phần diễn giải chữ bên dưới)
+  if (showBadge) {
+    const [x, y] = squareXY(m.to);
+    const pop = ease((df + 1) / 7);
+    const scale = dramatic
+      ? df < 7
+        ? 0.55 + 0.74 * pop
+        : 1.08 + 0.21 * Math.exp(-(df - 6) * 0.25)
+      : 0.64 + 0.36 * pop;
+    badge(m.label, x + cell - 7, y + 8, scale, dramatic ? Math.max(0.4, 1 - df * 0.025) : 0);
   }
-  box(72, 1746, 936, 9, '#FFFFFF29', 5);
-  box(72, 1746, (936 * (f + 1)) / cues.at(-1).end, 9, pausing ? pauseColor : accent, 5);
+
+  // Icon kết thúc ván cờ trên ô Vua: Chiếu hết (#), Đầu hàng (cờ trắng), Chiến thắng (vương miện), Hòa (½)
+  const outcome = landed ? resolveOutcome(m, idx) : null;
+  if (outcome) {
+    const popEnd = ease((df + 1) / 8);
+    const s = 0.62 + 0.38 * popEnd;
+    const findKing = (c) => after.find((p) => p.type === 'k' && p.color === c);
+    if (outcome.type === 'draw') {
+      for (const c of ['w', 'b']) {
+        const k = findKing(c);
+        if (k) {
+          const [kx, ky] = squareXY(k.square);
+          outcomeBadge('draw', kx + cell - 7, ky + 8, s);
+        }
+      }
+    } else {
+      const loserK = findKing(outcome.loser);
+      const winnerK = findKing(outcome.winner);
+      if (loserK) {
+        const [kx, ky] = squareXY(loserK.square);
+        outcomeBadge(outcome.type, kx + cell - 7, ky + 8, s);
+      }
+      if (winnerK && winnerK.square !== m.to) {
+        const [kx, ky] = squareXY(winnerK.square);
+        outcomeBadge('win', kx + cell - 7, ky + 8, s);
+      }
+    }
+  }
+  g.restore();
+
+  // VÙNG DƯỚI CÙNG: Tên ván cờ + Biến thể khai cuộc (Opening) + Thanh tiến độ mảnh
+  const displayOpening = story.show_opening && cues.some((c) => c.opening);
+  const opening = landed ? m.opening : cues[idx - 1]?.opening;
+  if (displayOpening && opening) {
+    fit(story.title, 72, 1600, 936, 118, 60, white, 'left', 'Heavy');
+    text(opening.eco, 74, 1712, 34, accent, 'left', 'Heavy');
+    fit(opening.name, 174, 1712, 834, 68, 36, muted);
+  } else {
+    fit(story.title, 72, 1650, 936, 152, 64, white, 'left', 'Heavy');
+  }
+
+  box(72, 1796, 936, 8, '#FFFFFF24', 4);
+  box(72, 1796, (936 * (f + 1)) / cues.at(-1).end, 8, pausing ? pauseColor : dramatic ? '#53F1DC' : accent, 4);
 }

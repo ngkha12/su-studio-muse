@@ -42,6 +42,9 @@ class ChessReplay(Short):
     stockfish_depth: int = Field(default=14, ge=8, le=16)
     show_opening: bool = True
     show_badges: bool = True
+    show_move_notation: bool = False
+    dramatic_brilliant: bool = True
+    result: Literal["auto", "none", "white_resign", "black_resign", "draw"] = "auto"
     move_labels: dict[int, Label] = Field(default_factory=dict)
     pauses: dict[int, ChessPause] = Field(default_factory=dict)
     orientation: Literal["white", "black"] = "white"
@@ -88,12 +91,148 @@ class Question(BaseModel):
         return self
 
 
+QuizPreset = Literal[
+    "auto",
+    "obsidian_cobalt",
+    "forest_brass",
+    "burgundy_ivory",
+    "espresso_ochre",
+    "paper_cobalt",
+    "sage_slate",
+    "chalk_vermilion",
+    "ice_navy",
+]
+
+QUIZ_PRESETS: dict[str, dict[str, str]] = {
+    # Dark mode (studio / báo chí / cổ điển — tránh tím-neon)
+    "obsidian_cobalt": {
+        "mode": "dark",
+        "background": "#141923",
+        "surface": "#1E2634",
+        "border": "#2E3A4E",
+        "text": "#F4F6FA",
+        "muted": "#94A3B8",
+        "accent": "#3B82F6",
+        "urgent": "#E11D48",
+        "correct_bg": "#15803D",
+        "correct_text": "#FFFFFF",
+        "badge_bg": "#283347",
+    },
+    "forest_brass": {
+        "mode": "dark",
+        "background": "#13201B",
+        "surface": "#1C2F28",
+        "border": "#2D473D",
+        "text": "#F3F5F2",
+        "muted": "#9BB2A7",
+        "accent": "#D4A24C",
+        "urgent": "#DC4C3E",
+        "correct_bg": "#2E7D32",
+        "correct_text": "#FFFFFF",
+        "badge_bg": "#263F36",
+    },
+    "burgundy_ivory": {
+        "mode": "dark",
+        "background": "#24141A",
+        "surface": "#331D25",
+        "border": "#4D2E39",
+        "text": "#FAF5F7",
+        "muted": "#C4A5B0",
+        "accent": "#E8B86D",
+        "urgent": "#F43F5E",
+        "correct_bg": "#1F7A53",
+        "correct_text": "#FFFFFF",
+        "badge_bg": "#452732",
+    },
+    "espresso_ochre": {
+        "mode": "dark",
+        "background": "#1C1714",
+        "surface": "#2A231E",
+        "border": "#40362F",
+        "text": "#F7F4F0",
+        "muted": "#B5A89E",
+        "accent": "#E09132",
+        "urgent": "#DC2626",
+        "correct_bg": "#2A7B4F",
+        "correct_text": "#FFFFFF",
+        "badge_bg": "#3A3029",
+    },
+    # Light mode (tạp chí / gallery — sạch, tránh kem-cam AI)
+    "paper_cobalt": {
+        "mode": "light",
+        "background": "#F5F7FA",
+        "surface": "#FFFFFF",
+        "border": "#D8E0EB",
+        "text": "#101828",
+        "muted": "#526071",
+        "accent": "#1D4ED8",
+        "urgent": "#C81E1E",
+        "correct_bg": "#15803D",
+        "correct_text": "#FFFFFF",
+        "badge_bg": "#E8EEF6",
+    },
+    "sage_slate": {
+        "mode": "light",
+        "background": "#EDF2EE",
+        "surface": "#FFFFFF",
+        "border": "#CBD7CE",
+        "text": "#16221C",
+        "muted": "#53665C",
+        "accent": "#1F6E58",
+        "urgent": "#C2410C",
+        "correct_bg": "#166534",
+        "correct_text": "#FFFFFF",
+        "badge_bg": "#DCE6DF",
+    },
+    "chalk_vermilion": {
+        "mode": "light",
+        "background": "#F7F7F5",
+        "surface": "#FFFFFF",
+        "border": "#DDDCD7",
+        "text": "#141413",
+        "muted": "#63625D",
+        "accent": "#C93B2B",
+        "urgent": "#991B1B",
+        "correct_bg": "#1D6F42",
+        "correct_text": "#FFFFFF",
+        "badge_bg": "#ECEBE6",
+    },
+    "ice_navy": {
+        "mode": "light",
+        "background": "#EEF4FA",
+        "surface": "#FFFFFF",
+        "border": "#C8DAEC",
+        "text": "#0F1E36",
+        "muted": "#4E6480",
+        "accent": "#0B4F8A",
+        "urgent": "#C81E1E",
+        "correct_bg": "#157A4B",
+        "correct_text": "#FFFFFF",
+        "badge_bg": "#DCE9F5",
+    },
+}
+
+
 class Quiz(Short):
     questions: list[Question] = Field(min_length=1, max_length=40)
     think_seconds: float = Field(default=5, ge=1, le=30)
     reveal_seconds: Seconds = 3
-    accent: Hex = "#FFD657"
-    background: Hex = "#17153C"
+    theme_mode: Literal["dark", "light"] = "dark"
+    color_preset: QuizPreset = "auto"
+    accent: Hex | None = None
+    background: Hex | None = None
+
+    def resolved_palette(self) -> dict[str, str]:
+        preset_key = self.color_preset
+        if preset_key == "auto":
+            preset_key = "paper_cobalt" if self.theme_mode == "light" else "obsidian_cobalt"
+        palette = dict(QUIZ_PRESETS[preset_key])
+        if self.background:
+            palette["background"] = self.background
+        if self.accent:
+            palette["accent"] = self.accent
+        palette["preset"] = preset_key
+        return palette
 
 
 def timeline_for(story, moves=None):
@@ -137,8 +276,8 @@ def timeline_for(story, moves=None):
     return timeline
 
 
-def write_effects(path, timeline, volume):
-    """Short damped wood taps for moves, ticks and a rising interval for answers."""
+def write_effects(path, timeline, volume, dramatic_brilliant=True):
+    """Short damped wood taps for moves, dramatic boom+chime for brilliant, ticks and chimes."""
     rate = 44100
     samples = array("h", [0]) * (timeline[-1]["end"] * rate // FPS)
 
@@ -162,6 +301,14 @@ def write_effects(path, timeline, volume):
                 tone(entry["start"] + 3, 880, .28, .50)
             tone(entry["land"], 370 if entry["capture"] else 515, .115, .85)
             tone(entry["land"], 1103, .06, .38)
+            if dramatic_brilliant and entry.get("label") == "brilliant":
+                # Hiệu ứng âm thanh dramatic cho nước đi Brilliant (sub-bass boom + hợp âm sáng).
+                tone(entry["land"], 82, .65, .95)
+                tone(entry["land"], 123, .45, .65)
+                tone(entry["land"] + 1, 523.25, .55, .48)
+                tone(entry["land"] + 2, 659.25, .55, .44)
+                tone(entry["land"] + 3, 783.99, .62, .44)
+                tone(entry["land"] + 4, 1046.5, .72, .42)
         else:
             for tick in range(1, 4):
                 frame = entry["reveal"] - tick * FPS
@@ -274,12 +421,20 @@ async def render_short(mode, payload, cfg, job_id, progress_cb):
         review = await annotate(story, timeline, progress_cb) if moves else {}
         start_pct = 25 if moves and story.analysis_enabled else 5
         frames = timeline[-1]["end"]
-        await page.evaluate("args => setup(...args)", [story.model_dump(), timeline, FPS])
+        story_data = story.model_dump()
+        if isinstance(story, Quiz):
+            story_data["palette"] = story.resolved_palette()
+        await page.evaluate("args => setup(...args)", [story_data, timeline, FPS])
         effects = None
         if story.sfx_volume:
             effects = JOBS_DIR / job_id / "effects.wav"
             effects.parent.mkdir(parents=True, exist_ok=True)
-            write_effects(effects, timeline, story.sfx_volume)
+            write_effects(
+                effects,
+                timeline,
+                story.sfx_volume,
+                dramatic_brilliant=getattr(story, "dramatic_brilliant", False),
+            )
         work, video, track, credit, cmd = story_encoder(cfg, job_id, frames, effects)
         proc = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.PIPE)
         try:

@@ -14,6 +14,18 @@ const formats = [
   ['reddit_login', 'Phiên Reddit', null, 'Muse dùng mode login để kiểm tra phiên. Đặt renew thành true để đăng nhập lại trên máy.'],
 ];
 
+const quizPresets = {
+  auto: 'Tự động theo chế độ',
+  obsidian_cobalt: 'Dark · Obsidian Cobalt',
+  forest_brass: 'Dark · Forest Brass',
+  burgundy_ivory: 'Dark · Burgundy Ivory',
+  espresso_ochre: 'Dark · Espresso Ochre',
+  paper_cobalt: 'Light · Paper Cobalt',
+  sage_slate: 'Light · Sage Slate',
+  chalk_vermilion: 'Light · Chalk Vermilion',
+  ice_navy: 'Light · Ice Navy',
+};
+
 const tracks = {
   five_armies: 'Five Armies · Hùng tráng',
   impact_prelude: 'Impact Prelude · Khám phá',
@@ -149,11 +161,25 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
               <option value="off">Tắt</option>
               {Array.from({ length: 9 }, (_, i) => i + 8).map(d => <option key={d} value={d}>Độ sâu {d}</option>)}
             </select>
-            {[['show_badges', 'Biểu tượng'], ['show_opening', 'Tên khai cuộc']].map(([name, caption]) =>
+            {[['show_badges', 'Biểu tượng', true], ['show_opening', 'Tên khai cuộc', true],
+              ['show_move_notation', 'Ký hiệu nước đi', false], ['dramatic_brilliant', 'Hiệu ứng Brilliant', true]].map(([name, caption, def]) =>
               <label key={name} className="inline-flex items-center gap-2">
-                <input type="checkbox" className="accent-lime-400" checked={base[name] !== false}
+                <input type="checkbox" className="accent-lime-400" checked={base[name] ?? def}
                   onChange={e => editField(name, e.target.checked)}/>{caption}
               </label>)}
+          </fieldset>}
+          {quiz && <fieldset disabled={busy} className="mt-4 flex flex-wrap gap-3 items-center text-sm">
+            <label htmlFor="quiz-theme" className="text-zinc-400">Giao diện</label>
+            <select id="quiz-theme" className="bg-zinc-900 rounded-lg px-3 py-2" value={base.theme_mode || 'dark'}
+              onChange={e => editField('theme_mode', e.target.value)}>
+              <option value="dark">Dark mode</option>
+              <option value="light">Light mode</option>
+            </select>
+            <label htmlFor="quiz-preset" className="text-zinc-400">Bảng màu</label>
+            <select id="quiz-preset" className="bg-zinc-900 rounded-lg px-3 py-2" value={base.color_preset || 'auto'}
+              onChange={e => editField('color_preset', e.target.value)}>
+              {Object.entries(quizPresets).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            </select>
           </fieldset>}
           {(chess || quiz) && <fieldset disabled={busy} className="mt-4 flex flex-wrap gap-4 items-center text-sm">
             {(chess ? [['move_seconds', 'Mỗi lượt', 1.2, 0.4], ['hold_end', 'Giữ cuối', 2, 0]]

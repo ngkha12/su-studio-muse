@@ -240,15 +240,18 @@ Xem [examples/chess_replay.json](examples/chess_replay.json) (khai cuộc) và [
 | `black` | string | `""` | Tối đa `35` ký tự. Ghi đè tên bên Đen (mặc định lấy header `Black` của PGN hoặc `"Đen"`). |
 | `analysis_enabled` | bool | `true` | `true` chạy Stockfish; `false` bỏ Stockfish nhưng vẫn tra sách khai cuộc và dùng `move_labels`. |
 | `stockfish_depth` | int | `14` | `8..16` (giới hạn `500.000` nodes/thế; độ sâu thực ghi vào manifest). |
-| `show_opening` | bool | `true` | Hiện mã ECO & tên khai cuộc (dữ liệu Lichess CC0 ngoại tuyến, khớp theo FEN kể cả đổi thứ tự nước đi; giữ tên gần nhất khi rời sách). |
-| `show_badges` | bool | `true` | Hiện icon đánh giá trên ô đích và chú thích bên dưới khi quân cờ đáp xuống. |
+| `show_opening` | bool | `true` | Hiện mã ECO & tên khai cuộc ở **dưới cùng** (dữ liệu Lichess CC0 ngoại tuyến, khớp theo FEN kể cả đổi thứ tự nước đi). |
+| `show_badges` | bool | `true` | Chỉ hiện **icon đánh giá trực tiếp trên ô bàn cờ** (không hiện dòng chữ diễn giải phía dưới). |
+| `show_move_notation` | bool | `false` | Mặc định **tắt** ghi chú ký hiệu nước đi (như `23. Be7#`) bên cạnh tên kỳ thủ; đặt `true` để bật lại. |
+| `dramatic_brilliant` | bool | `true` | Bật/tắt hiệu ứng dramatic cho nước `brilliant` (spotlight bàn cờ, vòng xung kích teal, sao 4 cánh, rung nhẹ & sub-bass/chime). |
+| `result` | enum | `"auto"` | Hiển thị icon kết thúc trên ô Vua ở nước cuối (`#` chiếu hết, cờ trắng đầu hàng `resign`, vương miện thắng, `½` hòa): `"auto"` (tự nhận chiếu hết hoặc PGN `1-0`/`0-1`/`1/2-1/2` không chiếu hết → đầu hàng), `"white_resign"`, `"black_resign"`, `"draw"`, `"none"`. |
 | `move_labels` | `dict[int, Label]` | `{}` | Ghi đè nhãn theo `ply` (`1..len(moves)`). 11 giá trị hợp lệ duy nhất: `"book"`, `"brilliant"`, `"great"`, `"best"`, `"excellent"`, `"good"`, `"inaccuracy"`, `"mistake"`, `"blunder"`, `"miss"`, `"forced"`. Nhãn engine ban đầu được giữ trong `auto_label`. |
-| `pauses` | `dict[int, ChessPause \| str]` | `{}` | **100% do biên tập viên chỉ định**, đánh số theo `ply` (`1..len(moves)`), chèn pha dừng **ngay trước khi nước đi `ply` được thực hiện**. Bỏ trống = không có đồng hồ. Có thể truyền string rút gọn (tự chuyển thành `{"prompt": "<str>", "seconds": 4}`) hoặc object `ChessPause` bên dưới. |
+| `pauses` | `dict[int, ChessPause \| str]` | `{}` | **100% do biên tập viên chỉ định**, đánh số theo `ply` (`1..len(moves)`), chèn thẻ đồng hồ đếm ngược **phía trên bàn cờ ngay trước khi nước đi `ply` được thực hiện**. Bỏ trống = không có đồng hồ. Có thể truyền string rút gọn (tự chuyển thành `{"prompt": "<str>", "seconds": 4}`) hoặc object `ChessPause` bên dưới. |
 | `intro_seconds` | float | `1.0` | `0..10` giây giữ bàn cờ ban đầu trước nước 1 (hoặc trước pause của nước 1). |
 | `move_seconds` | float | `1.2` | `0.4..30` giây mặc định cho mỗi nước đi. |
 | `hold_end` | float | `2.0` | `0..15` giây giữ khung hình cuối sau nước cuối cùng. |
 | `timings` | `dict[int, float]` | `{}` | Ghi đè thời lượng (`0.4..30` giây) cho từng `ply` (`1..len(moves)`). |
-| `notes` | `dict[int, str]` | `{}` | Lời bình hiển thị dưới bàn cờ sau khi nước `ply` bắt đầu (mỗi câu tối đa `120` ký tự). |
+| `notes` | `dict[int, str]` | `{}` | Lời bình hiển thị **phía trên bàn cờ** (dễ đọc ngay tầm mắt) khi nước `ply` diễn ra (mỗi câu tối đa `120` ký tự). |
 | `light_square` | `#RRGGBB` | `"#F1E7D2"` | Màu ô sáng bàn cờ. |
 | `dark_square` | `#RRGGBB` | `"#699488"` | Màu ô tối bàn cờ. |
 | `accent` | `#RRGGBB` | `"#D3F866"` | Màu nhấn (highlight nước đi, thanh tiến độ, nhãn chiếu). |
@@ -281,7 +284,7 @@ Xem [examples/chess_replay.json](examples/chess_replay.json) (khai cuộc) và [
 
 ## 5. Quiz / Trivia (`mode: "quiz"` hoặc `"trivia"`)
 
-Xem [examples/quiz.json](examples/quiz.json). Video dọc 1080 × 1920, 30 FPS, tối đa `180` giây, có đồng hồ đếm ngược + tiếng tick 3 giây cuối + đổi màu đáp án đúng + hiện lời giải.
+Xem [examples/quiz.json](examples/quiz.json). Video dọc 1080 × 1920, 30 FPS, tối đa `180` giây, hỗ trợ **Dark mode & Light mode** với 8 preset màu biên tập (tránh tông tím-neon hay kem-cam kiểu AI), **đồng hồ mặt tròn chạy trọn 1 chu kỳ 360°** (không dùng thanh ngang, không hiện chữ `"CHỐT ĐÁP ÁN"`), tiếng tick 3 giây cuối + đổi màu đáp án đúng + thẻ lời giải.
 
 ```json
 {
@@ -289,8 +292,8 @@ Xem [examples/quiz.json](examples/quiz.json). Video dọc 1080 × 1920, 30 FPS, 
   "title": "Thử tài phản xạ",
   "think_seconds": 5,
   "reveal_seconds": 3,
-  "accent": "#FFD657",
-  "background": "#17153C",
+  "theme_mode": "dark",
+  "color_preset": "obsidian_cobalt",
   "bgm_track": "impact_prelude",
   "bgm_volume": 0.22,
   "sfx_volume": 0.6,
@@ -315,10 +318,12 @@ Xem [examples/quiz.json](examples/quiz.json). Video dọc 1080 × 1920, 30 FPS, 
 | `mode` | string | bắt buộc | `"quiz"` hoặc `"trivia"` |
 | `title` | string | bắt buộc | `1..70` ký tự |
 | `questions` | `list[Question]` | bắt buộc | `1..40` câu hỏi theo đúng thứ tự Muse đặt |
-| `think_seconds` | float | `5.0` | `1..30` giây đếm ngược mặc định mỗi câu |
+| `think_seconds` | float | `5.0` | `1..30` giây cho 1 chu kỳ đồng hồ 360° mặc định mỗi câu |
 | `reveal_seconds` | float | `3.0` | `0.4..30` giây hiện đáp án & lời giải mặc định mỗi câu |
-| `accent` | `#RRGGBB` | `"#FFD657"` | Màu nhấn câu hỏi & thanh đồng hồ |
-| `background` | `#RRGGBB` | `"#17153C"` | Màu nền phẳng |
+| `theme_mode` | enum | `"dark"` | `"dark"` \| `"light"` (chọn nhanh chế độ sáng/tối) |
+| `color_preset` | enum | `"auto"` | `"auto"` (`obsidian_cobalt` khi `dark`, `paper_cobalt` khi `light`), hoặc 1 trong 8 preset: **Dark:** `obsidian_cobalt`, `forest_brass`, `burgundy_ivory`, `espresso_ochre`; **Light:** `paper_cobalt`, `sage_slate`, `chalk_vermilion`, `ice_navy` |
+| `accent` | `#RRGGBB` \| `null` | `null` | Ghi đè màu nhấn của preset (nếu muốn tùy chỉnh riêng) |
+| `background` | `#RRGGBB` \| `null` | `null` | Ghi đè màu nền của preset (nếu muốn tùy chỉnh riêng) |
 | `bgm_track`, `bgm_volume`, `bgm_start_sec`, `bgm_fade_out_sec` | như Chess | `"cinematic"`, `0.11` | Nhạc nền (tắt bằng `"none"` hoặc `0`) |
 | `sfx_volume` | float | `0.45` | `0.0..1.0` (tiếng tick 3 giây cuối + chuông hiện đáp án) |
 | `custom_caption`, `source_url`, `send_telegram`, `publish_note` | như Chess | — | Metadata & Telegram |

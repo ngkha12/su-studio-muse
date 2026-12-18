@@ -3,6 +3,8 @@
   "title": "Thử tài phản xạ",
   "think_seconds": 5,
   "reveal_seconds": 3,
+  "theme_mode": "dark",
+  "color_preset": "obsidian_cobalt",
   "questions": [
     {
       "question": "Bàn cờ vua có bao nhiêu ô?",

@@ -7,6 +7,8 @@
   "move_seconds": 2.2,
   "hold_end": 1,
   "stockfish_depth": 14,
+  "dramatic_brilliant": true,
+  "show_move_notation": false,
   "pauses": {
     "1": {
       "seconds": 4,
