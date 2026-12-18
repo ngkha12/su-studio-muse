@@ -1,0 +1,22 @@
+{
+  "mode": "chess_replay",
+  "title": "Chiếu hết sau 4 nước",
+  "white": "Bên trắng",
+  "black": "Bên đen",
+  "orientation": "white",
+  "pgn": "1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0",
+  "intro_seconds": 0.8,
+  "move_seconds": 1.05,
+  "hold_end": 2.2,
+  "timings": {"3": 1.8, "5": 2.1, "6": 2.2},
+  "notes": {
+    "3": "Tượng trắng nhắm thẳng vào f7.",
+    "5": "Hậu và tượng cùng tấn công f7.",
+    "6": "Mã đuổi hậu. Trắng nên đi đâu?",
+    "7": "Hậu ăn tốt f7. Tượng c4 bảo vệ hậu."
+  },
+  "bgm_track": "interloper",
+  "bgm_volume": 0.22,
+  "sfx_volume": 0.6,
+  "send_telegram": false
+}

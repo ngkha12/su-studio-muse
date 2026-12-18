@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       payload:
-        description: "JSON Muse AI (Threads / Reddit login, scrape, storyboard hoặc data_story)"
+        description: "JSON Muse AI (Threads / Reddit login, scrape, storyboard, data_story, chess_replay, quiz)"
         required: false
         default: '{"mode":"scrape"}'
         type: string
@@ -82,7 +82,7 @@ jobs:
           elif mode in {"scrape", "scrape_preview", "pool"} or action == "scrape_preview":
               eff_action = "scrape_preview"
               cfg["mode"] = "scrape"
-          elif mode == "data_story":
+          elif mode in {"data_story", "chess_replay", "quiz", "trivia"}:
               eff_action = "auto_produce"
           elif mode in {"storyboard", "render", "cards"} or (isinstance(cfg.get("cards"), list) and len(cfg["cards"]) > 0):
               eff_action = "auto_produce"
@@ -148,8 +148,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Cài RacingBars cho video dữ liệu
-        if: steps.params.outputs.mode == 'data_story'
+      - name: Cài RacingBars và chess.js
+        if: steps.params.outputs.mode == 'data_story' || steps.params.outputs.mode == 'chess_replay'
         run: npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
 
       - name: Cache trình duyệt Playwright Chromium

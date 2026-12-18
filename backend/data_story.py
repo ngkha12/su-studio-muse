@@ -105,14 +105,11 @@ class DataStory(BaseModel):
         return self
 
 
-async def render_data_story(payload: dict, cfg: RenderConfig, job_id: str, progress_cb) -> tuple[Path, dict]:
-    story = DataStory.model_validate(payload)
-    if not (BASE_DIR / "frontend/node_modules/racing-bars/racing-bars.umd.js").exists():
-        raise ValueError("Cài RacingBars bằng npm ci --prefix frontend.")
+def story_encoder(cfg: RenderConfig, job_id: str, frames: int, effects: Path | None = None):
+    """JPEG stream to vertical MP4 with the shared score and optional timed cues."""
     work = JOBS_DIR / job_id
     work.mkdir(parents=True, exist_ok=True)
     video = OUTPUTS_DIR / f"su_studio_{job_id}.mp4"
-    frames = round(story.duration * FPS)
     track, credit = None, ""
     if cfg.bgm_enabled and cfg.bgm_volume:
         key = cfg.bgm_file or "cinematic"
@@ -151,8 +148,16 @@ async def render_data_story(payload: dict, cfg: RenderConfig, job_id: str, progr
             bgm_start_sec=cfg.bgm_start_sec,
             bgm_fade_out_sec=cfg.bgm_fade_out_sec,
         ):
-            raise ValueError("Không đọc được nhạc nền cho data_story.")
-        cmd += ["-i", str(wav), "-af", f"volume={cfg.bgm_volume}", "-c:a", "aac", "-b:a", "192k"]
+            raise ValueError("Không đọc được nhạc nền cho video.")
+        cmd += ["-i", str(wav)]
+    if effects:
+        cmd += ["-i", str(effects)]
+    if track and effects:
+        cmd += ["-filter_complex", f"[1:a]volume={cfg.bgm_volume}[bg];[bg][2:a]amix=inputs=2:normalize=0"]
+    elif track:
+        cmd += ["-af", f"volume={cfg.bgm_volume}"]
+    if track or effects:
+        cmd += ["-c:a", "aac", "-b:a", "192k"]
     cmd += [
         "-c:v",
         "libx264",
@@ -166,6 +171,15 @@ async def render_data_story(payload: dict, cfg: RenderConfig, job_id: str, progr
         "+faststart",
         str(work / "story.mp4"),
     ]
+    return work, video, track, credit, cmd
+
+
+async def render_data_story(payload: dict, cfg: RenderConfig, job_id: str, progress_cb) -> tuple[Path, dict]:
+    story = DataStory.model_validate(payload)
+    if not (BASE_DIR / "frontend/node_modules/racing-bars/racing-bars.umd.js").exists():
+        raise ValueError("Cài RacingBars bằng npm ci --prefix frontend.")
+    frames = round(story.duration * FPS)
+    work, video, track, credit, cmd = story_encoder(cfg, job_id, frames)
     timeline = []
     async with async_playwright() as pw:
         browser = await pw.chromium.launch()

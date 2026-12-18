@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="vi">
+  <meta charset="utf-8" />
+  <style>
+    @font-face {
+      font-family: Viet;
+      src: url(../assets/fonts/BeVietnamPro-ExtraBold.ttf);
+    }
+    @font-face {
+      font-family: Heavy;
+      src: url(../assets/fonts/BeVietnamPro-Black.ttf);
+    }
+    body {
+      margin: 0;
+    }
+  </style>
+  <canvas width="1080" height="1920"></canvas>
+  <script>
+    const canvas = document.querySelector('canvas'),
+      g = canvas.getContext('2d');
+    const clamp = (v) => Math.max(0, Math.min(1, v));
+    const ease = (v) => 1 - (1 - clamp(v)) ** 3;
+    const white = '#FFFDF6';
+    let story, cues, fps;
+
+    function box(x, y, w, h, color, r = 0) {
+      g.fillStyle = color;
+      g.beginPath();
+      g.roundRect(x, y, w, h, r);
+      g.fill();
+    }
+    function disk(x, y, r, color) {
+      g.fillStyle = color;
+      g.beginPath();
+      g.arc(x, y, r, 0, Math.PI * 2);
+      g.fill();
+    }
+    function text(value, x, y, size, color, align = 'left', face = 'Viet') {
+      g.font = size + 'px ' + face;
+      g.textAlign = align;
+      g.textBaseline = 'middle';
+      g.fillStyle = color;
+      g.fillText(value, x, y);
+    }
+    // Shrink only as much as needed, keeping words and Vietnamese diacritics intact.
+    function fit(value, x, y, width, height, size, color, align = 'left', face = 'Viet') {
+      if (!value) return;
+      for (let n = size; n >= 23; n -= 2) {
+        g.font = n + 'px ' + face;
+        const lines = [];
+        let line = '';
+        for (const word of value.split(/\s+/)) {
+          const next = line ? line + ' ' + word : word;
+          if (line && g.measureText(next).width > width) {
+            lines.push(line);
+            line = word;
+          } else line = next;
+        }
+        lines.push(line);
+        if (lines.length * n * 1.27 > height || lines.some((l) => g.measureText(l).width > width)) continue;
+        lines.forEach((l, i) =>
+          text(l, x, y + (i - (lines.length - 1) / 2) * n * 1.27, n, color, align, face),
+        );
+        return;
+      }
+      throw Error('Nội dung quá dài để hiển thị: ' + value.slice(0, 50));
+    }
+    async function setup(config, timeline, rate) {
+      story = config;
+      cues = timeline;
+      fps = rate;
+      await Promise.all(['Viet', 'Heavy'].map((face) => document.fonts.load('60px ' + face)));
+    }
+    function drawFrame(f) {
+      const idx = cues.findIndex((c) => f < c.end);
+      if (story.questions) quiz(f, idx);
+      else replay(f, idx);
+      return canvas.toDataURL('image/jpeg', 0.95).split(',')[1];
+    }
+  </script>
+  <script src="chess_replay.js"></script>
+  <script src="quiz.js"></script>
+</html>

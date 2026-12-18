@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
-import { ChartBar, Clapperboard, Download, FileJson, Loader2, LogIn, MessagesSquare, RotateCcw } from 'lucide-react';
+import { Brain, ChartBar, Clapperboard, Crown, Download, FileJson, Loader2, LogIn, MessagesSquare, RotateCcw } from 'lucide-react';
 import { api } from '../api';
 
 const formats = [
   ['browser_story', 'Bar chart race', 'race', 'Đặt các mốc trong periods. Thứ tự số liệu trong values phải trùng với thứ tự các mốc.'],
   ['race_absolute', 'Top 20', 'race_absolute', 'Mẫu số tuyệt đối giả lập. Đặt top_n để đổi số hàng và scale_mode để chọn trục tự co giãn hoặc cố định.'],
+  ['chess_replay', 'Chess Replay', 'chess_replay', 'Dán PGN vào pgn hoặc thay bằng mảng moves. Đánh số từng lượt Trắng và Đen từ 1 trong notes và timings.'],
+  ['quiz', 'Quiz / Trivia', 'quiz', 'Mỗi câu có 2–5 lựa chọn. Điền chữ A–E vào answer và lời giải vào explanation. Có thể đặt thời gian riêng cho từng câu.'],
   ['reddit_live', 'Reddit từ link', 'reddit_live', 'Dùng permalink từ bản quét. Muse viết bản dịch trong translation và lời đọc trong tts_text.'],
   ['reddit', 'Ảnh chụp Reddit', 'reddit', 'Đặt vùng crop trên ảnh gốc và text_box trên phần đã cắt. Các tọa độ tính bằng pixel.'],
   ['reddit_scrape', 'Quét Reddit', null, 'Đổi reddit_url để lấy bài và bình luận cấp một. Tải JSON kết quả cho Muse chọn bình luận và dịch.'],
@@ -32,6 +34,8 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
   const base = config?.client_payload?.payload ?? config?.payload ?? config;
   const track = base?.bgm_track;
   const login = base?.mode === 'login';
+  const chess = base?.mode === 'chess_replay';
+  const quiz = ['quiz', 'trivia'].includes(base?.mode);
   const action = login ? 'Kiểm tra phiên' : base?.mode === 'scrape' ? 'Quét bài viết' : 'Xuất video';
 
   useEffect(() => {
@@ -65,6 +69,11 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
     resetResult();
   }
 
+  function editField(name, value) {
+    base[name] = value;
+    update(JSON.stringify(config, null, 2));
+  }
+
   async function run() {
     setError('');
     try {
@@ -90,11 +99,12 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
         <section className="min-w-0">
           <div className="flex flex-wrap gap-1.5 mb-4">
             {formats.map(([id, title], i) => {
-              const Icon = i < 2 ? ChartBar : id === 'reddit_login' ? LogIn : MessagesSquare;
+              const Icon = {chess_replay: Crown, quiz: Brain, reddit_login: LogIn}[id] ?? (id.startsWith('reddit') ? MessagesSquare : ChartBar);
+              const color = {chess_replay: 'text-lime-300', quiz: 'text-amber-300'}[id] ?? (id.startsWith('reddit') ? 'text-orange-400' : 'text-blue-400');
               return <button type="button" key={id} disabled={busy} aria-pressed={selected === i}
                 onClick={() => { setSelected(i); resetResult(); }}
                 className="flex items-center gap-2 py-2 px-3 text-xs font-semibold text-zinc-400 hover:text-white aria-pressed:bg-white/10 aria-pressed:text-white rounded-lg">
-                <Icon size={16} className={i < 2 ? 'text-blue-400' : 'text-orange-400'}/>{title}
+                <Icon size={16} className={color}/>{title}
               </button>;
             })}
           </div>
@@ -107,13 +117,28 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
             <textarea aria-label="JSON Muse AI" className="block w-full resize-y h-[48vh] min-h-72 p-5 text-[13px] font-mono leading-6 text-blue-100 outline-none focus:ring-1 focus:ring-inset focus:ring-blue-400/70"
               readOnly={busy} value={draft} onChange={e => update(e.target.value)} spellCheck={false}/>
           </div>
-          {base?.mode === 'data_story' && <div className="mt-4 flex flex-wrap gap-3 items-center text-sm">
+          {chess && <fieldset disabled={busy} className="mt-4 flex flex-wrap gap-3 items-center text-sm">
+            <label htmlFor="orientation" className="text-zinc-400">Góc nhìn</label>
+            <select id="orientation" className="bg-zinc-900 rounded-lg px-3 py-2" value={base.orientation || 'white'}
+              onChange={e => editField('orientation', e.target.value)}>
+              <option value="white">Bên trắng</option>
+              <option value="black">Bên đen</option>
+            </select>
+          </fieldset>}
+          {(chess || quiz) && <fieldset disabled={busy} className="mt-4 flex flex-wrap gap-4 items-center text-sm">
+            {(chess ? [['move_seconds', 'Mỗi lượt', 1.2, 0.4], ['hold_end', 'Giữ cuối', 2, 0]]
+              : [['think_seconds', 'Suy nghĩ', 5, 1], ['reveal_seconds', 'Lời giải', 3, 0.4]]
+            ).map(([name, caption, initial, min]) => <label key={name} className="flex gap-2 items-center text-zinc-400">
+              {caption}
+              <input className="w-24 accent-lime-400" type="range" min={min} max={name === 'hold_end' ? 15 : 30} step="0.1"
+                value={base[name] ?? initial} onChange={e => editField(name, Number(e.target.value))}/>
+              <span className="w-12 tabular-nums text-white">{base[name] ?? initial}s</span>
+            </label>)}
+          </fieldset>}
+          {(base?.mode === 'data_story' || chess || quiz) && <div className="mt-4 flex flex-wrap gap-3 items-center text-sm">
             <label htmlFor="score" className="text-zinc-400">Nhạc phim</label>
             <select id="score" value={track || "cinematic"} disabled={busy}
-              className="bg-zinc-900 rounded-lg px-3 py-2" onChange={e => {
-                base.bgm_track = e.target.value;
-                update(JSON.stringify(config, null, 2));
-              }}>
+              className="bg-zinc-900 rounded-lg px-3 py-2" onChange={e => editField('bgm_track', e.target.value)}>
               <option value="cinematic">Ngẫu nhiên</option>
               {Object.entries(tracks).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
               {track && ![...Object.keys(tracks),'none','cinematic'].includes(track) && <option>{track}</option>}

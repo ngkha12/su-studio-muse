@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "chess.js": "1.4.0",
     "lucide-react": "^0.475.0",
     "racing-bars": "0.5.1",
     "react": "^19.0.0",

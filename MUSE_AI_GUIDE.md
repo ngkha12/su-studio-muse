@@ -4,7 +4,7 @@ Muse AI là biên tập viên. Muse chọn nội dung, viết bản dịch, lờ
 
 ## Chạy thử
 
-Mở tab **Muse AI** để sửa JSON, nghe thử nhạc phim, xuất video và tải manifest. Tab này luôn tắt gửi Telegram. Tab **Phòng Dựng Video** giữ quy trình Threads. Với máy mới, cài thư viện Python, FFmpeg, Playwright Chromium, sau đó chạy `npm ci --prefix frontend` và `npm run build --prefix frontend`. Trình kết xuất dữ liệu dùng gói npm đã cài nên cần giữ `frontend/node_modules`.
+Mở tab **Muse AI** để sửa JSON, nghe thử nhạc phim, xuất video và tải manifest. Tab này luôn tắt gửi Telegram. Tab **Phòng Dựng Video** giữ quy trình Threads. Với máy mới, cài thư viện Python, FFmpeg, Playwright Chromium, sau đó chạy `npm ci --prefix frontend` và `npm run build --prefix frontend`. Bar chart race và Chess Replay dùng gói npm đã cài nên cần giữ `frontend/node_modules`.
 
 Mỗi tệp mẫu là một payload hoàn chỉnh. Chạy CLI từ thư mục gốc hoặc đặt nội dung tệp vào `client_payload.payload` của sự kiện `muse_produce`. Với GitHub Actions thủ công, dán trực tiếp vào ô `payload`. Luôn dùng thư mục kết quả riêng cho từng tác vụ.
 
@@ -14,7 +14,28 @@ Mỗi tệp mẫu là một payload hoàn chỉnh. Chạy CLI từ thư mục g�
 .venv/bin/python -m backend.cli_pipeline --config-file examples/reddit_live.json --out-dir ci_output/reddit
 .venv/bin/python -m backend.cli_pipeline --config-file examples/browser_story.json --out-dir ci_output/race
 .venv/bin/python -m backend.cli_pipeline --config-file examples/race_absolute.json --out-dir ci_output/top20
+.venv/bin/python -m backend.cli_pipeline --config-file examples/chess_replay.json --out-dir ci_output/chess_replay
+.venv/bin/python -m backend.cli_pipeline --config-file examples/quiz.json --out-dir ci_output/quiz
 ```
+
+## Chess Replay và Quiz / Trivia
+
+Hai chế độ xuất video dọc tối đa 180 giây. Muse viết `title`, chọn `bgm_track` (ví dụ `interloper`, `impact_prelude`, `five_armies`, `cinematic` ngẫu nhiên hoặc `none`), `bgm_volume` và `sfx_volume` từ 0 đến 1. Đặt cả hai âm lượng về 0 để xuất bản không tiếng. Hai chế độ này dùng nhạc và hiệu ứng, lời bình hiển thị bằng chữ. Tùy chọn `custom_caption`, `source_url` và `send_telegram` giống các mẫu khác. Kết quả trên GitHub Release của kho công khai ai cũng có thể tải, kể cả manifest chứa kịch bản.
+
+### Chess Replay
+
+Dùng [chess_replay.json](examples/chess_replay.json) với `mode` là `chess_replay`. Bộ kết xuất dùng chess.js và phát lại biến chính của ván cờ tiêu chuẩn. Chọn một trong hai cách nhập.
+
+- Dán chuỗi `pgn`. Với thế cờ tùy chỉnh, đặt SetUp và FEN trong phần đầu PGN. Tên người chơi lấy từ White và Black hoặc ghi đè bằng `white` và `black`.
+- Dùng `moves` dạng `["e4","e5","Nf3"]` theo ký hiệu SAN. Có thể thêm `fen` để bắt đầu giữa ván. Nước đi sai sẽ làm tác vụ dừng.
+
+Đặt `orientation` bằng `white` hoặc `black`. Các màu `light_square`, `dark_square`, `accent` dùng dạng `#RRGGBB`. Chỉnh giây mở đầu, mỗi lượt và giữ cuối bằng `intro_seconds`, `move_seconds`, `hold_end`. Mỗi bên đi một lần tính là **một lượt**, đếm từ 1, tối đa 300 lượt. Ví dụ `"timings": {"3": 2.5}` giữ lượt thứ ba trong 2,5 giây, `"notes": {"3": "Tượng nhắm vào f7."}` thêm nhận xét. Manifest ghi SAN, FEN sau mỗi lượt và các khung hình `start`, `land`, `end` ở 30 fps. Đây là phát lại ván cờ, Muse tự viết phân tích.
+
+### Quiz / Trivia
+
+Dùng [quiz.json](examples/quiz.json) với `mode` là `quiz` hoặc `trivia`. Mỗi phần tử trong `questions` có câu hỏi `question`, 2–5 chuỗi `options` khác nhau và chữ cái in hoa `answer` tương ứng A–E. Khi hết giờ, video tô sáng đáp án, phát âm báo và hiện `explanation` nếu có. Thứ tự do Muse đặt, tối đa 40 câu.
+
+`think_seconds` (1–30 giây) và `reveal_seconds` (0,4–30 giây) đặt chung hoặc ghi đè trên từng câu. `background` và `accent` nhận màu `#RRGGBB`. Manifest ghi khung bắt đầu, hiện đáp án và kết thúc trong `timeline`. Mốc `end` là khung đầu tiên sau phân đoạn.
 
 ## Reddit
 

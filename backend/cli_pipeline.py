@@ -925,8 +925,9 @@ def _build_telegram_messages(
         voice_summary = f"\n🎙 <b>Tốc độ đọc:</b> <b>{html.escape(str(v_spd))}</b> · <b>Chế độ:</b> <code>{html.escape(str(mode))}</code>"
 
     source = manifest.get("source", "threads")
-    if source == "data_story":
-        caption = f"📊 <b>{html.escape(manifest['title'])}</b> · {dur}s\n{html.escape(caption_txt[:550])}"
+    if source in {"data_story", "chess_replay", "quiz"}:
+        icon = {"data_story": "📊", "chess_replay": "♟", "quiz": "💡"}[source]
+        caption = f"{icon} <b>{html.escape(manifest['title'])}</b> · {dur}s\n{html.escape(caption_txt[:550])}"
         if publish_note:
             caption += f"\nMuse AI · {html.escape(publish_note[:160])}"
         return caption, f"Nguồn · {html.escape(src_url)}\nMP4 · {html.escape(release_url)}"
@@ -958,7 +959,9 @@ def _build_telegram_messages(
 
 def _resolve_execution_mode(args: argparse.Namespace, payload_cfg: dict[str, Any]) -> str:
     raw_mode = str(payload_cfg.get("mode") or getattr(args, "mode", "") or "").strip().lower()
-    if raw_mode in {"data_story", "login"}:
+    if raw_mode == "trivia":
+        return "quiz"
+    if raw_mode in {"data_story", "login", "chess_replay", "quiz"}:
         return raw_mode
     if raw_mode in {"scrape", "scrape_preview", "pool"}:
         return "scrape"
@@ -1037,6 +1040,11 @@ async def _run_produce(args: argparse.Namespace, progress_cb=None) -> int:
         resolved_sps=resolved_sps,
         fallback_args=args,
     )
+
+    if exec_mode in {"chess_replay", "quiz"}:
+        from .shorts import render_short
+        video, manifest = await render_short(exec_mode, payload_cfg, render_cfg, job_id, progress_cb)
+        return _finish_render(args, out_dir, video, manifest)
 
     if exec_mode == "data_story":
         from .data_story import render_data_story
@@ -1400,7 +1408,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="auto_produce",
         choices=["auto_produce", "scrape_preview", "notify_published", "send_telegram_manifest"],
     )
-    parser.add_argument("--mode", default="", choices=["", "scrape", "storyboard", "data_story", "login"])
+    parser.add_argument("--mode", default="", choices=["", "scrape", "storyboard", "data_story", "login", "chess_replay", "quiz", "trivia"])
     parser.add_argument("--config-file", default="")
     parser.add_argument("--config-json", default="")
     parser.add_argument("--threads-url", default="")

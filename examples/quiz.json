@@ -1,0 +1,25 @@
+{
+  "mode": "quiz",
+  "title": "Thử tài phản xạ",
+  "think_seconds": 5,
+  "reveal_seconds": 3,
+  "questions": [
+    {
+      "question": "Bàn cờ vua có bao nhiêu ô?",
+      "options": ["32 ô", "48 ô", "64 ô", "81 ô"],
+      "answer": "C",
+      "explanation": "Có 8 hàng và 8 cột. Bạn tính được 8 × 8 = 64 ô."
+    },
+    {
+      "question": "Tổ hợp phím nào mở lại tab vừa đóng trên Chrome ở Windows?",
+      "options": ["Ctrl + T", "Ctrl + Shift + T", "Ctrl + W"],
+      "answer": "B",
+      "explanation": "Ctrl + T mở tab mới. Ctrl + W đóng tab hiện tại.",
+      "think_seconds": 6
+    }
+  ],
+  "bgm_track": "impact_prelude",
+  "bgm_volume": 0.2,
+  "sfx_volume": 0.5,
+  "send_telegram": false
+}
