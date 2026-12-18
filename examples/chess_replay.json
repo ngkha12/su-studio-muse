@@ -20,7 +20,7 @@
     "6": "Mã đuổi hậu. Trắng nên đi đâu?",
     "7": "Hậu ăn tốt f7. Tượng c4 bảo vệ hậu."
   },
-  "bgm_track": "interloper",
+  "bgm_track": "measured_paces",
   "bgm_volume": 0.22,
   "sfx_volume": 0.6,
   "send_telegram": false

@@ -55,9 +55,9 @@ class ChessReplay(Short):
     hold_end: float = Field(default=2, ge=0, le=15)
     notes: dict[int, Annotated[str, Field(max_length=120)]] = Field(default_factory=dict)
     timings: dict[int, Seconds] = Field(default_factory=dict)
-    light_square: Hex = "#F1E7D2"
-    dark_square: Hex = "#699488"
-    accent: Hex = "#D3F866"
+    light_square: Hex = "#EFECE6"
+    dark_square: Hex = "#5A5651"
+    accent: Hex = "#D6B46C"
 
     @field_validator("pauses", mode="before")
     @classmethod
@@ -91,124 +91,39 @@ class Question(BaseModel):
         return self
 
 
-QuizPreset = Literal[
-    "auto",
-    "obsidian_cobalt",
-    "forest_brass",
-    "burgundy_ivory",
-    "espresso_ochre",
-    "paper_cobalt",
-    "sage_slate",
-    "chalk_vermilion",
-    "ice_navy",
-]
-
-QUIZ_PRESETS: dict[str, dict[str, str]] = {
-    # Dark mode (studio / báo chí / cổ điển — tránh tím-neon)
-    "obsidian_cobalt": {
+# 2 bảng màu cố định cho Trivia/Quiz (human editorial: không tím, không navy, không xanh lá alien).
+QUIZ_MODES: dict[str, dict[str, str]] = {
+    "dark": {
         "mode": "dark",
-        "background": "#141923",
-        "surface": "#1E2634",
-        "border": "#2E3A4E",
-        "text": "#F4F6FA",
-        "muted": "#94A3B8",
-        "accent": "#3B82F6",
-        "urgent": "#E11D48",
-        "correct_bg": "#15803D",
-        "correct_text": "#FFFFFF",
-        "badge_bg": "#283347",
+        "background": "#171614",
+        "surface": "#23211E",
+        "border": "#3A3631",
+        "title": "#FFFFFF",
+        "question": "#FFFFFF",
+        "text": "#F5F2EC",
+        "muted": "#ABA398",
+        "accent": "#E0A443",
+        "urgent": "#D94E3B",
+        "correct_bg": "#E0A443",
+        "correct_text": "#171614",
+        "correct_check": "#171614",
+        "badge_bg": "#322E29",
     },
-    "forest_brass": {
-        "mode": "dark",
-        "background": "#13201B",
-        "surface": "#1C2F28",
-        "border": "#2D473D",
-        "text": "#F3F5F2",
-        "muted": "#9BB2A7",
-        "accent": "#D4A24C",
-        "urgent": "#DC4C3E",
-        "correct_bg": "#2E7D32",
-        "correct_text": "#FFFFFF",
-        "badge_bg": "#263F36",
-    },
-    "burgundy_ivory": {
-        "mode": "dark",
-        "background": "#24141A",
-        "surface": "#331D25",
-        "border": "#4D2E39",
-        "text": "#FAF5F7",
-        "muted": "#C4A5B0",
-        "accent": "#E8B86D",
-        "urgent": "#F43F5E",
-        "correct_bg": "#1F7A53",
-        "correct_text": "#FFFFFF",
-        "badge_bg": "#452732",
-    },
-    "espresso_ochre": {
-        "mode": "dark",
-        "background": "#1C1714",
-        "surface": "#2A231E",
-        "border": "#40362F",
-        "text": "#F7F4F0",
-        "muted": "#B5A89E",
-        "accent": "#E09132",
-        "urgent": "#DC2626",
-        "correct_bg": "#2A7B4F",
-        "correct_text": "#FFFFFF",
-        "badge_bg": "#3A3029",
-    },
-    # Light mode (tạp chí / gallery — sạch, tránh kem-cam AI)
-    "paper_cobalt": {
+    "light": {
         "mode": "light",
-        "background": "#F5F7FA",
+        "background": "#F6F5F2",
         "surface": "#FFFFFF",
-        "border": "#D8E0EB",
-        "text": "#101828",
-        "muted": "#526071",
-        "accent": "#1D4ED8",
-        "urgent": "#C81E1E",
-        "correct_bg": "#15803D",
+        "border": "#DDD9D0",
+        "title": "#121110",
+        "question": "#121110",
+        "text": "#1E1D1B",
+        "muted": "#6E6A63",
+        "accent": "#B5781E",
+        "urgent": "#C1392B",
+        "correct_bg": "#181715",
         "correct_text": "#FFFFFF",
-        "badge_bg": "#E8EEF6",
-    },
-    "sage_slate": {
-        "mode": "light",
-        "background": "#EDF2EE",
-        "surface": "#FFFFFF",
-        "border": "#CBD7CE",
-        "text": "#16221C",
-        "muted": "#53665C",
-        "accent": "#1F6E58",
-        "urgent": "#C2410C",
-        "correct_bg": "#166534",
-        "correct_text": "#FFFFFF",
-        "badge_bg": "#DCE6DF",
-    },
-    "chalk_vermilion": {
-        "mode": "light",
-        "background": "#F7F7F5",
-        "surface": "#FFFFFF",
-        "border": "#DDDCD7",
-        "text": "#141413",
-        "muted": "#63625D",
-        "accent": "#C93B2B",
-        "urgent": "#991B1B",
-        "correct_bg": "#1D6F42",
-        "correct_text": "#FFFFFF",
-        "badge_bg": "#ECEBE6",
-    },
-    "ice_navy": {
-        "mode": "light",
-        "background": "#EEF4FA",
-        "surface": "#FFFFFF",
-        "border": "#C8DAEC",
-        "text": "#0F1E36",
-        "muted": "#4E6480",
-        "accent": "#0B4F8A",
-        "urgent": "#C81E1E",
-        "correct_bg": "#157A4B",
-        "correct_text": "#FFFFFF",
-        "badge_bg": "#DCE9F5",
+        "correct_check": "#E5B352",
+        "badge_bg": "#ECEAE4",
     },
 }
 
@@ -218,21 +133,9 @@ class Quiz(Short):
     think_seconds: float = Field(default=5, ge=1, le=30)
     reveal_seconds: Seconds = 3
     theme_mode: Literal["dark", "light"] = "dark"
-    color_preset: QuizPreset = "auto"
-    accent: Hex | None = None
-    background: Hex | None = None
 
     def resolved_palette(self) -> dict[str, str]:
-        preset_key = self.color_preset
-        if preset_key == "auto":
-            preset_key = "paper_cobalt" if self.theme_mode == "light" else "obsidian_cobalt"
-        palette = dict(QUIZ_PRESETS[preset_key])
-        if self.background:
-            palette["background"] = self.background
-        if self.accent:
-            palette["accent"] = self.accent
-        palette["preset"] = preset_key
-        return palette
+        return dict(QUIZ_MODES[self.theme_mode])
 
 
 def timeline_for(story, moves=None):
@@ -435,7 +338,8 @@ async def render_short(mode, payload, cfg, job_id, progress_cb):
                 story.sfx_volume,
                 dramatic_brilliant=getattr(story, "dramatic_brilliant", False),
             )
-        work, video, track, credit, cmd = story_encoder(cfg, job_id, frames, effects)
+        default_group = "chess" if isinstance(story, ChessReplay) else "trivia"
+        work, video, track, credit, cmd = story_encoder(cfg, job_id, frames, effects, default_group=default_group)
         proc = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.PIPE)
         try:
             for f in range(frames):

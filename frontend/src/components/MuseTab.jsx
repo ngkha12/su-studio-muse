@@ -14,22 +14,22 @@ const formats = [
   ['reddit_login', 'Phiên Reddit', null, 'Muse dùng mode login để kiểm tra phiên. Đặt renew thành true để đăng nhập lại trên máy.'],
 ];
 
-const quizPresets = {
-  auto: 'Tự động theo chế độ',
-  obsidian_cobalt: 'Dark · Obsidian Cobalt',
-  forest_brass: 'Dark · Forest Brass',
-  burgundy_ivory: 'Dark · Burgundy Ivory',
-  espresso_ochre: 'Dark · Espresso Ochre',
-  paper_cobalt: 'Light · Paper Cobalt',
-  sage_slate: 'Light · Sage Slate',
-  chalk_vermilion: 'Light · Chalk Vermilion',
-  ice_navy: 'Light · Ice Navy',
+const racePresets = {
+  modern: 'Hiện đại (Đen · Đỏ)',
+  classy: 'Classy (Kem · Đen)',
+  playful: 'Vui nhộn (Nhiều màu)',
 };
 
 const tracks = {
-  five_armies: 'Five Armies · Hùng tráng',
-  impact_prelude: 'Impact Prelude · Khám phá',
-  interloper: 'Interloper · Hồi hộp',
+  five_armies: ['cinematic', 'Cinematic · Five Armies'],
+  impact_prelude: ['cinematic', 'Cinematic · Impact Prelude'],
+  interloper: ['cinematic', 'Cinematic · Interloper'],
+  measured_paces: ['chess', 'Chess · Measured Paces'],
+  the_escalation: ['chess', 'Chess · The Escalation'],
+  constance: ['chess', 'Chess · Constance'],
+  lobby_time: ['trivia', 'Trivia · Lobby Time'],
+  cipher: ['trivia', 'Trivia · Cipher'],
+  funkorama: ['trivia', 'Trivia · Funkorama'],
 };
 
 export default function MuseTab({ health, onDone, onRefreshHealth }) {
@@ -169,17 +169,24 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
               </label>)}
           </fieldset>}
           {quiz && <fieldset disabled={busy} className="mt-4 flex flex-wrap gap-3 items-center text-sm">
-            <label htmlFor="quiz-theme" className="text-zinc-400">Giao diện</label>
+            <label htmlFor="quiz-theme" className="text-zinc-400">Chế độ</label>
             <select id="quiz-theme" className="bg-zinc-900 rounded-lg px-3 py-2" value={base.theme_mode || 'dark'}
               onChange={e => editField('theme_mode', e.target.value)}>
               <option value="dark">Dark mode</option>
               <option value="light">Light mode</option>
             </select>
-            <label htmlFor="quiz-preset" className="text-zinc-400">Bảng màu</label>
-            <select id="quiz-preset" className="bg-zinc-900 rounded-lg px-3 py-2" value={base.color_preset || 'auto'}
-              onChange={e => editField('color_preset', e.target.value)}>
-              {Object.entries(quizPresets).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </fieldset>}
+          {base?.mode === 'data_story' && <fieldset disabled={busy} className="mt-4 flex flex-wrap gap-3 items-center text-sm">
+            <label htmlFor="race-style" className="text-zinc-400">Phong cách</label>
+            <select id="race-style" className="bg-zinc-900 rounded-lg px-3 py-2" value={base.style_preset || 'modern'}
+              onChange={e => editField('style_preset', e.target.value)}>
+              {Object.entries(racePresets).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
             </select>
+            {[['show_source', 'Hiện nguồn'], ['show_music', 'Hiện nhạc']].map(([name, caption]) =>
+              <label key={name} className="inline-flex items-center gap-2">
+                <input type="checkbox" className="accent-lime-400" checked={base[name] !== false}
+                  onChange={e => editField(name, e.target.checked)}/>{caption}
+              </label>)}
           </fieldset>}
           {(chess || quiz) && <fieldset disabled={busy} className="mt-4 flex flex-wrap gap-4 items-center text-sm">
             {(chess ? [['move_seconds', 'Mỗi lượt', 1.2, 0.4], ['hold_end', 'Giữ cuối', 2, 0]]
@@ -192,16 +199,18 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
             </label>)}
           </fieldset>}
           {(base?.mode === 'data_story' || chess || quiz) && <div className="mt-4 flex flex-wrap gap-3 items-center text-sm">
-            <label htmlFor="score" className="text-zinc-400">Nhạc phim</label>
-            <select id="score" value={track || "cinematic"} disabled={busy}
+            <label htmlFor="score" className="text-zinc-400">Nhạc nền</label>
+            <select id="score" value={track || (chess ? 'chess' : quiz ? 'trivia' : 'cinematic')} disabled={busy}
               className="bg-zinc-900 rounded-lg px-3 py-2" onChange={e => editField('bgm_track', e.target.value)}>
-              <option value="cinematic">Ngẫu nhiên</option>
-              {Object.entries(tracks).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-              {track && ![...Object.keys(tracks),'none','cinematic'].includes(track) && <option>{track}</option>}
+              <option value="chess">Nhóm Chess (ngẫu nhiên)</option>
+              <option value="trivia">Nhóm Trivia (ngẫu nhiên)</option>
+              <option value="cinematic">Nhóm Cinematic (ngẫu nhiên)</option>
+              {Object.entries(tracks).map(([id, [, name]]) => <option key={id} value={id}>{name}</option>)}
+              {track && ![...Object.keys(tracks), 'none', 'cinematic', 'chess', 'trivia'].includes(track) && <option>{track}</option>}
               <option value="none">Tắt nhạc</option>
             </select>
-            {Object.hasOwn(tracks,track) && <audio className="h-9 w-60" aria-label="Nghe thử nhạc phim" controls
-              preload="none" src={'/media/assets/bgm/cinematic/'+track+'.mp3'} />}
+            {Object.hasOwn(tracks, track) && <audio className="h-9 w-60" aria-label="Nghe thử nhạc nền" controls
+              preload="none" src={'/media/assets/bgm/' + tracks[track][0] + '/' + track + '.mp3'} />}
           </div>}
           {error && <p role="alert" className="whitespace-pre-wrap break-words mt-3 text-rose-300 text-sm">{error}</p>}
           <div className="mt-5 flex flex-wrap gap-5 items-center justify-between">

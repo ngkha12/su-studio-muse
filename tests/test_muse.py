@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from backend import cli_pipeline as cli, reddit
 from backend.config import BASE_DIR
 from backend.main import serve_media
-from backend.data_story import DataStory, SCORES
+from backend.data_story import BGM_GROUPS, RACE_STYLE_PRESETS, SCORE_DIR, SCORES, DataStory, _resolve_icon_kind
 
 
 def example(name):
@@ -24,24 +24,36 @@ class RaceTest(unittest.TestCase):
         pct = DataStory(**example("browser_story"))
         self.assertEqual((pct.unit, pct.top_n), ("%", 5))
         self.assertEqual((pct.theme.radius, pct.show_rank, pct.compact, pct.transition_fraction), (0, False, False, 1.0))
+        self.assertEqual(pct.resolved_theme()["background"], "#FFFFFF")
         absolute = DataStory(**example("race_absolute"))
         self.assertEqual((absolute.top_n, len(absolute.series), absolute.duration), (20, 24, 12))
-        self.assertEqual((absolute.decimals, absolute.theme.background, absolute.theme.radius), (0, "#FFFFFF", 0))
+        self.assertEqual((absolute.decimals, absolute.resolved_theme()["background"], absolute.theme.radius), (0, "#FFFFFF", 0))
+        self.assertEqual(absolute.style_preset, "playful")
         countries = DataStory(**example("race_countries"))
         self.assertEqual((countries.subtitle, countries.scope), ("Tổng số đầu đạn & kho dự trữ ước tính",) * 2)
+        self.assertEqual((countries.style_preset, countries.time_step), ("classy", 1))
         self.assertEqual(countries.series[0].icon, "flag:ru")
-        # Hỗ trợ cả emoji cờ quốc gia lẫn tên ngắn
-        emoji_story = DataStory(**(example("race_countries") | {
+        # Hỗ trợ tắt nguồn & tắt nhạc, simple-icons, @iconify-json/logos và Google S2 favicon theo tên miền
+        mixed = DataStory(**(example("race_countries") | {
+            "source_label": "",
+            "show_source": False,
+            "show_music": False,
+            "time_step": 5,
             "series": [
-                {"name": "Nga", "icon": "🇷🇺", "color": "#D52B1E", "values": [100, 145]},
-                {"name": "Việt Nam", "icon": "🇻🇳", "color": "#DA251D", "values": [80, 120]},
+                {"name": "YouTube", "icon": "si:youtube", "color": "#DC2626", "values": [100, 145]},
+                {"name": "Python", "icon": "logo:python", "color": "#D6B46C", "values": [80, 120]},
+                {"name": "OpenAI", "icon": "domain:openai.com", "color": "#181818", "values": [50, 190]},
+                {"name": "Nga", "icon": "🇷🇺", "color": "#B91C1C", "values": [90, 130]},
             ],
-            "periods": ["2024", "2025"],
+            "periods": ["2015", "2025"],
             "notes": {},
         }))
-        self.assertEqual((emoji_story.decimals, emoji_story.compact), (0, False))
+        self.assertEqual((mixed.show_source, mixed.show_music, mixed.time_step), (False, False, 5))
+        self.assertEqual(_resolve_icon_kind("shopee.vn"), "domain:shopee.vn")
+        self.assertEqual(set(RACE_STYLE_PRESETS), {"modern", "classy", "playful"})
+        self.assertEqual(set(BGM_GROUPS), {"cinematic", "chess", "trivia"})
         for track in SCORES:
-            self.assertTrue((BASE_DIR / "assets/bgm/cinematic" / f"{track}.mp3").is_file())
+            self.assertTrue((BASE_DIR / "assets/bgm" / SCORE_DIR[track] / f"{track}.mp3").is_file())
 
     def test_reject_invalid_story(self):
         for override in [

@@ -9,11 +9,13 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@iconify-json/logos": "^1.2.21",
     "chess.js": "1.4.0",
     "lucide-react": "^0.475.0",
     "racing-bars": "0.5.1",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "simple-icons": "^16.41.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.0",

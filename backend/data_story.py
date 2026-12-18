@@ -1,11 +1,16 @@
-"""Render RacingBars under a frame-stepped Playwright clock, with Su Studio's BGM."""
+"""Render RacingBars under a frame-stepped Playwright clock, with Su Studio's BGM & multi-source icons."""
 
 import asyncio
+import base64
+import json
 import random
+import re
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
 
+import httpx
 from playwright.async_api import async_playwright
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -14,8 +19,29 @@ from .models import RenderConfig
 from .renderer import _extract_standard_wav, _pick_bgm_track
 
 FPS = 30
-SCORES = {"impact_prelude": "Impact Prelude", "interloper": "Interloper", "five_armies": "Five Armies"}
+# Toàn bộ 9 bản nhạc Kevin MacLeod CC BY 4.0 chia theo 3 nhóm mood (cinematic, chess, trivia).
+BGM_GROUPS: dict[str, dict[str, str]] = {
+    "cinematic": {
+        "impact_prelude": "Impact Prelude",
+        "interloper": "Interloper",
+        "five_armies": "Five Armies",
+    },
+    "chess": {
+        "measured_paces": "Measured Paces",
+        "the_escalation": "The Escalation",
+        "constance": "Constance",
+    },
+    "trivia": {
+        "lobby_time": "Lobby Time",
+        "cipher": "Cipher",
+        "funkorama": "Funkorama",
+    },
+}
+SCORES: dict[str, str] = {k: v for group in BGM_GROUPS.values() for k, v in group.items()}
+SCORE_DIR: dict[str, str] = {k: folder for folder, group in BGM_GROUPS.items() for k in group}
+
 Hex = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
+DOMAIN_RE = re.compile(r"^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$")
 FLAG_CODES = frozenset({
     "ru", "vn", "cn", "us", "jp", "kr", "gb", "fr", "de", "it", "es", "in", "br", "ca", "au", "nz",
     "ua", "pl", "id", "nl", "be", "at", "ie", "th", "sg", "my", "ph", "se", "fi", "dk", "no", "ch",
@@ -23,44 +49,179 @@ FLAG_CODES = frozenset({
     "tw", "hk", "kp", "eu",
 })
 
+# 3 preset phong cách Data Race (human editorial: không tím, không navy, không xanh lá alien).
+RACE_STYLE_PRESETS: dict[str, dict[str, str]] = {
+    "modern": {
+        "header_bg": "#181818",
+        "header_text": "#FFFFFF",
+        "header_muted": "#B8B8B8",
+        "background": "#FFFFFF",
+        "text": "#141414",
+        "muted": "#6E6E6E",
+        "grid": "#EAEAEA",
+        "footer_bg": "#141414",
+        "footer_text": "#FFFFFF",
+        "footer_muted": "#A3A3A3",
+        "accent": "#DC2626",
+    },
+    "classy": {
+        "header_bg": "#161615",
+        "header_text": "#F5F1E8",
+        "header_muted": "#B8B2A6",
+        "background": "#FFFFFF",
+        "text": "#161615",
+        "muted": "#6E6A63",
+        "grid": "#EAE7E0",
+        "footer_bg": "#161615",
+        "footer_text": "#F5F1E8",
+        "footer_muted": "#ABA498",
+        "accent": "#D6B46C",
+    },
+    "playful": {
+        "header_bg": "#E5532D",
+        "header_text": "#FFFFFF",
+        "header_muted": "#FFE8DF",
+        "background": "#FFFFFF",
+        "text": "#1C1917",
+        "muted": "#6B6661",
+        "grid": "#EDEAE4",
+        "footer_bg": "#F4B41A",
+        "footer_text": "#1C1917",
+        "footer_muted": "#4A3F23",
+        "accent": "#FFD166",
+    },
+}
+
+
+@lru_cache(maxsize=1)
+def _simple_icons_meta() -> dict[str, str]:
+    path = BASE_DIR / "frontend/node_modules/simple-icons/data/simple-icons.json"
+    if not path.is_file():
+        return {}
+    items = json.loads(path.read_text(encoding="utf-8"))
+    return {item["slug"]: item.get("hex", "181818") for item in items if "slug" in item}
+
+
+@lru_cache(maxsize=1)
+def _iconify_logos_data() -> dict:
+    path = BASE_DIR / "frontend/node_modules/@iconify-json/logos/icons.json"
+    if not path.is_file():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _svg_data_uri(svg: str) -> str:
+    return "data:image/svg+xml;base64," + base64.b64encode(svg.encode("utf-8")).decode("ascii")
+
 
 def _resolve_icon_kind(icon: str) -> str:
-    """Xác định loại icon hợp lệ: cờ quốc gia (flag:<code> hoặc emoji cờ), file ảnh cục bộ, hoặc emoji."""
+    """Kiểm tra & phân loại icon hợp lệ: flag:, si:, logo:, domain:, file cục bộ hoặc emoji."""
     s = icon.strip()
-    if s.lower().startswith("flag:"):
-        code = s[5:].lower()
+    low = s.lower()
+    if low.startswith("flag:"):
+        code = low[5:]
         if code in FLAG_CODES:
             return f"flag:{code}"
         raise ValueError(f"Không hỗ trợ mã cờ {icon}. Hỗ trợ: {', '.join(sorted(FLAG_CODES))}.")
-    if len(s) == 2 and s.lower() in FLAG_CODES:
-        return f"flag:{s.lower()}"
+    if low.startswith("si:"):
+        slug = low[3:]
+        if not re.fullmatch(r"[a-z0-9-]+", slug):
+            raise ValueError(f"Slug simple-icons không hợp lệ: {icon}.")
+        svg_path = BASE_DIR / "frontend/node_modules/simple-icons/icons" / f"{slug}.svg"
+        if not svg_path.is_file():
+            raise ValueError(f"Không tìm thấy simple-icons '{slug}'.")
+        return f"si:{slug}"
+    if low.startswith("logo:"):
+        name = low[5:]
+        data = _iconify_logos_data()
+        icons = data.get("icons", {})
+        aliases = data.get("aliases", {})
+        if name not in icons and name not in aliases:
+            raise ValueError(f"Không tìm thấy @iconify-json/logos '{name}'.")
+        return f"logo:{name}"
+    if low.startswith("domain:"):
+        host = low[7:].strip("/")
+        if not DOMAIN_RE.fullmatch(host):
+            raise ValueError(f"Tên miền favicon không hợp lệ: {icon}.")
+        return f"domain:{host}"
+    if DOMAIN_RE.fullmatch(low):
+        return f"domain:{low}"
+    if len(s) == 2 and low in FLAG_CODES:
+        return f"flag:{low}"
     if len(s) == 2 and all(0x1F1E6 <= ord(ch) <= 0x1F1FF for ch in s):
         code = "".join(chr(ord(ch) - 0x1F1E6 + 97) for ch in s)
         return f"flag:{code}" if code in FLAG_CODES else f"emoji:{s}"
     if (ASSETS_DIR / "browser-logos" / f"{s}.png").is_file():
-        return f"logo:{s}"
-    if (ASSETS_DIR / "icons" / f"{s}.png").is_file() or (ASSETS_DIR / "icons" / f"{s}.svg").is_file():
-        return f"asset:{s}"
-    # Cho phép 1–4 ký tự Unicode emoji (không chứa ASCII chữ/số/đường dẫn)
+        return f"browser:{s}"
+    for ext in (".png", ".svg"):
+        if (ASSETS_DIR / "icons" / f"{s}{ext}").is_file():
+            return f"asset:{s}{ext}"
     if s and len(s) <= 8 and all(ord(ch) > 127 or ch in "\u200d\ufe0f" for ch in s):
         return f"emoji:{s}"
     raise ValueError(f"Không tìm thấy icon {icon}.")
 
 
+async def _build_icon_sources(series_list: list["Series"]) -> dict[str, str]:
+    """Tạo sẵn data-URI hoặc đường dẫn cục bộ cho simple-icons, @iconify-json/logos và Google S2 favicon."""
+    sources: dict[str, str] = {}
+    domains: dict[str, list[str]] = {}
+    for s in series_list:
+        if not s.icon:
+            continue
+        kind = _resolve_icon_kind(s.icon)
+        if kind.startswith("si:"):
+            slug = kind[3:]
+            svg_path = BASE_DIR / "frontend/node_modules/simple-icons/icons" / f"{slug}.svg"
+            hex_color = _simple_icons_meta().get(slug, "181818")
+            raw_svg = svg_path.read_text(encoding="utf-8")
+            colored = raw_svg.replace("<svg ", f'<svg fill="#{hex_color}" ', 1)
+            sources[s.name] = _svg_data_uri(colored)
+        elif kind.startswith("logo:"):
+            name = kind[5:]
+            data = _iconify_logos_data()
+            icons = data.get("icons", {})
+            aliases = data.get("aliases", {})
+            if name not in icons and name in aliases:
+                name = aliases[name].get("parent", name)
+            entry = icons[name]
+            w = entry.get("width", data.get("width", 256))
+            h = entry.get("height", data.get("height", 256))
+            svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}">{entry["body"]}</svg>'
+            sources[s.name] = _svg_data_uri(svg)
+        elif kind.startswith("domain:"):
+            domains.setdefault(kind[7:], []).append(s.name)
+        elif kind.startswith("browser:"):
+            sources[s.name] = f"../assets/browser-logos/{kind[8:]}.png"
+        elif kind.startswith("asset:"):
+            sources[s.name] = f"../assets/icons/{kind[6:]}"
+
+    if domains:
+        async with httpx.AsyncClient(follow_redirects=True, timeout=15) as client:
+            for host, names in domains.items():
+                url = f"https://www.google.com/s2/favicons?domain={host}&sz=128"
+                res = await client.get(url)
+                res.raise_for_status()
+                mime = res.headers.get("content-type", "image/png").split(";")[0].strip()
+                uri = f"data:{mime};base64," + base64.b64encode(res.content).decode("ascii")
+                for n in names:
+                    sources[n] = uri
+    return sources
+
+
 class Theme(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    # Màu từng section (màu phẳng, Muse tùy chỉnh độc lập từng vùng)
-    header_bg: Hex = "#111827"
-    header_text: Hex = "#FFFFFF"
-    header_muted: Hex = "#CBD5E1"
-    background: Hex = "#FFFFFF"
-    text: Hex = "#0F172A"
-    accent: Hex = "#2563EB"
-    muted: Hex = "#64748B"
-    grid: Hex = "#E2E8F0"
-    footer_bg: Hex = "#0F172A"
-    footer_text: Hex = "#FFFFFF"
-    footer_muted: Hex = "#94A3B8"
+    # Để None để tự lấy theo style_preset; truyền hex nếu Muse muốn ghi đè riêng từng section.
+    header_bg: Hex | None = None
+    header_text: Hex | None = None
+    header_muted: Hex | None = None
+    background: Hex | None = None
+    text: Hex | None = None
+    accent: Hex | None = None
+    muted: Hex | None = None
+    grid: Hex | None = None
+    footer_bg: Hex | None = None
+    footer_text: Hex | None = None
+    footer_muted: Hex | None = None
     label_size: int = Field(default=38, ge=22, le=55)
     bar_ratio: float = Field(default=0.78, ge=0.35, le=1)
     radius: int = Field(default=0, ge=0, le=32)
@@ -71,7 +232,7 @@ class Series(BaseModel):
     name: str = Field(min_length=1, max_length=24, pattern=r"^[\w .+-]+$")
     color: Hex
     values: list[float] = Field(min_length=2, max_length=200)
-    icon: str | None = Field(default=None, max_length=32)
+    icon: str | None = Field(default=None, max_length=64)
 
 
 class DataStory(BaseModel):
@@ -79,8 +240,12 @@ class DataStory(BaseModel):
     title: str = Field(min_length=1, max_length=70)
     scope: str = Field(default="", max_length=65)
     subtitle: str = Field(default="", max_length=65)
-    source_label: str = Field(min_length=1, max_length=60)
+    source_label: str = Field(default="", max_length=60)
     source_url: str = ""
+    show_source: bool = True
+    show_music: bool = True
+    style_preset: Literal["modern", "classy", "playful"] = "modern"
+    time_step: int | None = Field(default=None, ge=1, le=1000)
     data_mode: Literal["percent", "absolute"] = "percent"
     unit: str = Field(default="", max_length=24)
     top_n: int = Field(default=20, ge=1, le=24)
@@ -102,14 +267,23 @@ class DataStory(BaseModel):
     duration: float = Field(default=18, ge=4, le=180)
     notes: dict[str, str] = Field(default_factory=dict)
 
+    def resolved_theme(self) -> dict:
+        base = dict(RACE_STYLE_PRESETS[self.style_preset])
+        raw = self.theme.model_dump()
+        for k, v in raw.items():
+            if v is not None:
+                base[k] = v
+        return base
+
     @model_validator(mode="after")
     def validate_story(self):
-        # Cho phép Muse dùng subtitle hoặc scope (đồng bộ cả hai để tương thích ngược)
         header_sub = (self.subtitle or self.scope).strip()
         if not header_sub:
             raise ValueError("Cần subtitle (hoặc scope) hiển thị ở phần đầu.")
         self.subtitle = header_sub
         self.scope = header_sub
+        if self.show_source and not self.source_label:
+            raise ValueError("Cần source_label khi show_source=true (hoặc đặt show_source=false).")
         if self.decimals is None:
             self.decimals = 1 if self.data_mode == "percent" else 0
         dates = []
@@ -150,18 +324,25 @@ class DataStory(BaseModel):
         return self
 
 
-def story_encoder(cfg: RenderConfig, job_id: str, frames: int, effects: Path | None = None):
-    """JPEG stream to vertical MP4 with the shared score and optional timed cues."""
+def story_encoder(
+    cfg: RenderConfig,
+    job_id: str,
+    frames: int,
+    effects: Path | None = None,
+    default_group: str = "cinematic",
+):
+    """JPEG stream to vertical MP4 with mood-grouped CC BY 4.0 score and optional timed cues."""
     work = JOBS_DIR / job_id
     work.mkdir(parents=True, exist_ok=True)
     video = OUTPUTS_DIR / f"su_studio_{job_id}.mp4"
     track, credit = None, ""
     if cfg.bgm_enabled and cfg.bgm_volume:
-        key = cfg.bgm_file or "cinematic"
-        if key == "cinematic":
-            key = random.choice(list(SCORES))
+        key = cfg.bgm_file or default_group
+        if key in BGM_GROUPS:
+            key = random.choice(list(BGM_GROUPS[key]))
         if key in SCORES:
-            track = ASSETS_DIR / "bgm" / "cinematic" / f"{key}.mp3"
+            folder = SCORE_DIR[key]
+            track = ASSETS_DIR / "bgm" / folder / f"{key}.mp3"
             credit = (
                 f"{SCORES[key]} — Kevin MacLeod (incompetech.com) · CC BY 4.0 "
                 "https://creativecommons.org/licenses/by/4.0/ · Trích đoạn, chỉnh âm lượng"
@@ -223,9 +404,13 @@ async def render_data_story(payload: dict, cfg: RenderConfig, job_id: str, progr
     story = DataStory.model_validate(payload)
     if not (BASE_DIR / "frontend/node_modules/racing-bars/racing-bars.umd.js").exists():
         raise ValueError("Cài RacingBars bằng npm ci --prefix frontend.")
+    icon_sources = await _build_icon_sources(story.series) if story.show_icons else {}
     frames = round(story.duration * FPS)
-    work, video, track, credit, cmd = story_encoder(cfg, job_id, frames)
-    timeline = []
+    work, video, track, credit, cmd = story_encoder(cfg, job_id, frames, default_group="cinematic")
+    story_data = story.model_dump()
+    story_data["theme"] = story.resolved_theme()
+    story_data["icon_sources"] = icon_sources
+
     async with async_playwright() as pw:
         browser = await pw.chromium.launch()
         page = await browser.new_page(viewport={"width": 1080, "height": 1920})
@@ -233,7 +418,7 @@ async def render_data_story(payload: dict, cfg: RenderConfig, job_id: str, progr
         await page.clock.install(time=now)
         await page.clock.pause_at(now + timedelta(seconds=2))
         await page.goto(Path(__file__).with_name("race.html").as_uri())
-        # Điều khiển đồng hồ D3 liên tục từng frame qua các chặng (N - 1 chuyển tiếp mượt, không đứng hình snapshot).
+
         n_periods = len(story.periods)
         n_segs = n_periods - 1
         active_dur = max(0.2, story.duration - story.hold_end)
@@ -249,12 +434,10 @@ async def render_data_story(payload: dict, cfg: RenderConfig, job_id: str, progr
             seg_starts.append(seg_starts[-1] + length)
         timeline = [{"period": story.periods[i], "start": round(seg_starts[i], 3)} for i in range(n_periods)]
 
-        await page.evaluate(
-            "args=>mount(...args)", [story.model_dump(), 1000, SCORES.get(track.stem, "") if credit else ""]
-        )
+        music_label = SCORES.get(track.stem, "") if (credit and story.show_music) else ""
+        await page.evaluate("args=>mount(...args)", [story_data, 1000, music_label])
         proc = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.PIPE)
         try:
-            # Kích hoạt ngay chặng 0 -> 1 tại t=1000ms (progress=0.0) để video chuyển động mượt ngay từ đầu.
             await page.clock.run_for(1000)
             elapsed_ms = 1000
             seg = 0
@@ -290,6 +473,7 @@ async def render_data_story(payload: dict, cfg: RenderConfig, job_id: str, progr
         "source": "data_story",
         "action": "auto_produce",
         **story.model_dump(),
+        "theme": story.resolved_theme(),
         "engine": "racing-bars",
         "timeline": timeline,
         "bgm_track": track.stem if track else None,

@@ -4,6 +4,7 @@
   "scope": "Lượt tìm kiếm theo tháng",
   "source_label": "Số liệu giả lập để thử bố cục",
   "data_mode": "absolute",
+  "style_preset": "playful",
   "unit": "lượt",
   "top_n": 20,
   "scale_mode": "auto",
@@ -25,18 +26,6 @@
   ],
   "hold_end": 1.75,
   "theme": {
-    "header_bg": "#0F2942",
-    "header_text": "#FFFFFF",
-    "header_muted": "#BAE6FD",
-    "background": "#FFFFFF",
-    "accent": "#0EA5E9",
-    "text": "#0F172A",
-    "muted": "#64748B",
-    "grid": "#E2E8F0",
-    "footer_bg": "#0B1D30",
-    "footer_text": "#FFFFFF",
-    "footer_muted": "#94A3B8",
-    "radius": 0,
     "bar_ratio": 0.84
   },
   "periods": [

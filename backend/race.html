@@ -11,41 +11,47 @@ body{
   font-family:Vietnam,sans-serif;
   background:var(--background);color:var(--text);
 }
-/* PHẦN 1: HEADER MÀU RIÊNG — SUBTITLE NẰM TRÊN CÙNG + MỐC THỜI GIAN */
+/* PHẦN 1: HEADER MÀU — COMMENT NẰM TRÊN CÙNG + SUBTITLE + MỐC THỜI GIAN (KHÓA CỨNG CHIỀU CAO) */
 header{
-  flex:0 0 auto;
+  flex:0 0 auto;overflow:hidden;position:relative;z-index:2;
   background:var(--header_bg);color:var(--header_text);
-  padding:74px 64px 28px;
-  display:flex;align-items:center;justify-content:space-between;gap:28px;
+  padding:66px 64px 26px;
+  display:flex;flex-direction:column;gap:14px;
 }
-.header-left{display:flex;align-items:center;gap:20px;min-width:0;flex:1}
-.header-bar{width:9px;height:62px;background:var(--accent);flex-shrink:0}
-.header-copy{min-width:0;flex:1}
+#note{
+  font-size:32px;line-height:1.25;letter-spacing:-.02em;
+  color:var(--header_text);overflow:hidden;
+}
+.header-row{display:flex;align-items:center;justify-content:space-between;gap:24px}
+.header-left{display:flex;align-items:center;gap:16px;min-width:0;flex:1}
+.header-bar{width:8px;height:44px;background:var(--accent);flex-shrink:0}
 #subtitle{
-  font-size:36px;line-height:1.2;letter-spacing:-.02em;
-  color:var(--header_text);max-height:92px;overflow:hidden;
-}
-#unit-line{
-  font-size:24px;line-height:1.2;margin-top:6px;
-  color:var(--header_muted);white-space:nowrap;
+  font-size:30px;line-height:1.2;letter-spacing:-.015em;
+  color:var(--header_muted);overflow:hidden;
 }
 #year{
   flex-shrink:0;text-align:right;
   font-family:VietnamBlack,Vietnam,sans-serif;
-  font-size:66px;line-height:1;letter-spacing:-.04em;
+  font-size:64px;line-height:1;letter-spacing:-.04em;
   color:var(--accent);font-variant-numeric:tabular-nums;
   max-width:340px;white-space:nowrap;
 }
 
-/* PHẦN 2: NỘI DUNG BIỂU ĐỒ — NỀN TRẮNG MẶC ĐỊNH, BAR VUÔNG VỨC, ICON + TÊN */
+/* PHẦN 2: NỘI DUNG BIỂU ĐỒ NỀN TRẮNG — ĐƠN VỊ NẰM TRONG LÃNH THỔ CHART, BAR VUÔNG VỨC */
 main{
-  flex:1 1 auto;min-height:0;
+  flex:1 1 auto;min-height:0;overflow:hidden;
   background:var(--background);
-  padding:28px 54px 18px;
-  display:flex;align-items:center;justify-content:center;
-  position:relative;overflow:hidden;
+  padding:18px 54px 16px;
+  display:flex;flex-direction:column;position:relative;
 }
-#race{width:100%;height:100%;display:flex;align-items:center;justify-content:center}
+#chart-unit{
+  flex:0 0 auto;text-align:right;
+  font-size:23px;line-height:1.2;
+  color:var(--muted);
+  margin:0 0 4px;
+}
+#chart-unit:empty{display:none}
+#race{flex:1 1 auto;min-height:0;width:100%;display:flex;align-items:center;justify-content:center}
 #race svg{overflow:visible}
 #race .domain,#race .controls,#race .overlays,#race .dateCounterText{display:none}
 #race .tick line{stroke:var(--grid);stroke-width:2}
@@ -73,11 +79,11 @@ main{
 #timeline{flex:0 0 8px;width:100%;background:var(--grid);overflow:hidden;position:relative;z-index:2}
 #timeline div{background:var(--accent);height:100%;width:100%;transform-origin:left;transform:scaleX(0)}
 
-/* PHẦN 3: FOOTER MÀU RIÊNG — TITLE LỚN DƯỚI CÙNG + GHI CHÚ + NGUỒN CUỐI CÙNG */
+/* PHẦN 3: FOOTER MÀU — TITLE DƯỚI CÙNG + NGUỒN/NHẠC (KHÓA CỨNG CHIỀU CAO, TẮT ĐƯỢC NGUỒN & NHẠC) */
 footer{
-  flex:0 0 auto;position:relative;z-index:2;
+  flex:0 0 auto;overflow:hidden;position:relative;z-index:2;
   background:var(--footer_bg);color:var(--footer_text);
-  padding:32px 64px 50px;
+  padding:30px 64px 48px;
   display:flex;flex-direction:column;gap:14px;
 }
 h1{
@@ -86,42 +92,39 @@ h1{
   font-size:66px;line-height:1.12;letter-spacing:-.04em;
   color:var(--footer_text);max-height:152px;text-wrap:balance;
 }
-#note{
-  font-size:31px;line-height:1.28;letter-spacing:-.4px;
-  color:var(--footer_muted);min-height:0;max-height:86px;text-wrap:balance;
-}
-#note:empty{display:none}
 .footer-meta{
-  margin-top:4px;display:flex;flex-direction:column;gap:6px;
-  border-top:1px solid #FFFFFF1F;padding-top:14px;
+  display:flex;flex-direction:column;gap:6px;
+  border-top:1px solid #0000001F;padding-top:12px;
 }
+.footer-meta.dark-rule{border-top-color:#FFFFFF22}
+.footer-meta.hidden{display:none}
 #source{color:var(--footer_muted);font-size:25px;white-space:nowrap;overflow:hidden}
-#music{color:var(--footer_muted);opacity:.78;font-size:20px;white-space:nowrap;overflow:hidden}
+#source:empty{display:none}
+#music{color:var(--footer_muted);opacity:.82;font-size:20px;white-space:nowrap;overflow:hidden}
 #music:empty{display:none}
 
-/* CHẾ ĐỘ NHIỀU ỨNG VIÊN (TOP 10–24) */
-.dense header{padding:62px 60px 22px}
-.dense #subtitle{font-size:32px;max-height:80px}
-.dense #year{font-size:56px}
-.dense main{padding:18px 46px 12px}
-.dense footer{padding:24px 60px 42px;gap:10px}
+.dense header{padding:54px 60px 20px;gap:10px}
+.dense #note{font-size:28px}
+.dense #subtitle{font-size:26px}
+.dense #year{font-size:54px}
+.dense main{padding:12px 46px 10px}
+.dense footer{padding:24px 60px 40px;gap:10px}
 .dense h1{font-size:54px;max-height:122px}
-.dense #note{font-size:27px;max-height:70px}
-.dense .footer-meta{padding-top:10px}
 </style>
 
 <header>
-  <div class="header-left">
-    <div class="header-bar"></div>
-    <div class="header-copy">
+  <div id="note"></div>
+  <div class="header-row">
+    <div class="header-left">
+      <div class="header-bar"></div>
       <div id="subtitle"></div>
-      <div id="unit-line"></div>
     </div>
+    <div id="year"></div>
   </div>
-  <div id="year"></div>
 </header>
 
 <main>
+  <div id="chart-unit"></div>
   <div id="race"></div>
 </main>
 
@@ -129,7 +132,6 @@ h1{
 
 <footer>
   <h1></h1>
-  <div id="note"></div>
   <div class="footer-meta">
     <div id="source"></div>
     <div id="music"></div>
@@ -162,13 +164,50 @@ function squeeze(label, width) {
   }
 }
 
+function isDarkHex(hex) {
+  const n = parseInt(String(hex || '#111111').slice(1), 16);
+  const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  return 0.299 * r + 0.587 * g + 0.114 * b < 140;
+}
+
+// Tính nhãn thời gian theo bước nhảy đơn vị (time_step: 1, 2, 5, 10, 100...)
+function steppedTimeLabel(story, seg, frac) {
+  const step = story.time_step;
+  const p0 = story.periods[seg];
+  const p1 = story.periods[seg + 1];
+  if (!step || !p0 || !p1) {
+    const displayPeriod = frac >= 0.5 ? seg + 1 : seg;
+    const d = story.periods[displayPeriod];
+    return story.date_labels[d] || d;
+  }
+  if (p0.length === 4 && p1.length === 4) {
+    const y0 = Number(p0), y1 = Number(p1);
+    if (frac >= 0.999) return String(y1);
+    const live = y0 + (y1 - y0) * frac;
+    const snapped = y0 + Math.floor((live - y0) / step) * step;
+    return String(Math.min(y1, Math.max(y0, snapped)));
+  }
+  if (p0.length === 7 && p1.length === 7) {
+    const [y0, m0] = p0.split('-').map(Number);
+    const [y1, m1] = p1.split('-').map(Number);
+    const t0 = y0 * 12 + (m0 - 1), t1 = y1 * 12 + (m1 - 1);
+    const t = frac >= 0.999 ? t1 : Math.min(t1, t0 + Math.floor(((t1 - t0) * frac) / step) * step);
+    const yy = Math.floor(t / 12), mm = String((t % 12) + 1).padStart(2, '0');
+    return `${yy}-${mm}`;
+  }
+  const d0 = Date.parse(p0 + 'T00:00:00Z'), d1 = Date.parse(p1 + 'T00:00:00Z');
+  const dayMs = 86400000;
+  const days = Math.round((d1 - d0) / dayMs);
+  const offset = frac >= 0.999 ? days : Math.min(days, Math.floor((days * frac) / step) * step);
+  return new Date(d0 + offset * dayMs).toISOString().slice(0, 10);
+}
+
 async function mount(story, tickDuration, music) {
   await Promise.all(['Vietnam', 'VietnamBlack'].map((f) => document.fonts.load('40px ' + f)));
   const topN = Math.min(story.top_n, story.series.length);
   const dense = topN > 9;
   document.body.classList.toggle('dense', dense);
 
-  // Áp bảng màu section & style vuông vức (radius=0 mặc định)
   for (const [key, value] of Object.entries({
     ...story.theme,
     radius: story.theme.radius + 'px',
@@ -177,30 +216,58 @@ async function mount(story, tickDuration, music) {
     document.body.style.setProperty('--' + key, value);
   }
 
-  // Đặt text Header (Mốc thời gian + Subtitle trên cùng) và Footer (Title dưới cùng + Nguồn cuối cùng)
-  fit('#year', story.date_labels[story.periods[0]] || story.periods[0], 340, 84);
-  const sub = story.subtitle || story.scope || '';
-  fit('#subtitle', sub, 600, dense ? 84 : 96);
-  const unitEl = get('#unit-line');
-  if (story.unit) {
-    unitEl.textContent = 'Đơn vị: ' + story.unit;
-    unitEl.style.display = '';
+  // Tính chiều cao cực đại cho #note & #year trên toàn bộ ván rồi KHÓA CỨNG Header + Footer để không bao giờ nhảy!
+  const allNotes = Object.values(story.notes || {}).filter(Boolean);
+  const noteEl = get('#note');
+  const noteMaxH = dense ? 74 : 88;
+  if (allNotes.length) {
+    let worstNoteH = 0;
+    for (const txt of allNotes) {
+      fit('#note', txt, 952, noteMaxH);
+      worstNoteH = Math.max(worstNoteH, noteEl.getBoundingClientRect().height);
+    }
+    noteEl.style.height = Math.ceil(worstNoteH) + 'px';
+    const firstNoteKey = story.periods.find((d) => Object.hasOwn(story.notes, d));
+    fit('#note', firstNoteKey ? story.notes[firstNoteKey] : '', 952, noteMaxH);
   } else {
-    unitEl.style.display = 'none';
+    noteEl.style.display = 'none';
   }
-  fit('h1', story.title, 952, dense ? 122 : 152);
-  const firstNoteKey = story.periods.find((d) => Object.hasOwn(story.notes, d));
-  if (firstNoteKey) fit('#note', story.notes[firstNoteKey] || '', 952, dense ? 70 : 86);
-  else get('#note').textContent = '';
-  fit('#source', 'Nguồn: ' + story.source_label, 952, 42);
-  if (music) fit('#music', 'Nhạc: ' + music + ' · Kevin MacLeod (incompetech.com) · CC BY 4.0', 952, 34);
-  else get('#music').textContent = '';
 
-  // Đo chính xác vùng content trắng sau khi Header & Footer đã bố cục xong
-  const mainRect = get('main').getBoundingClientRect();
-  const mainStyle = getComputedStyle(get('main'));
-  const chartW = Math.floor(mainRect.width - parseFloat(mainStyle.paddingLeft) - parseFloat(mainStyle.paddingRight));
-  const chartH = Math.floor(mainRect.height - parseFloat(mainStyle.paddingTop) - parseFloat(mainStyle.paddingBottom));
+  const allLabels = story.periods.map((d) => story.date_labels[d] || d);
+  const longestYear = allLabels.reduce((a, b) => (b.length > a.length ? b : a), allLabels[0]);
+  fit('#year', longestYear, 340, 80);
+  const yearRect = get('#year').getBoundingClientRect();
+  get('#year').style.minWidth = Math.ceil(yearRect.width) + 'px';
+  fit('#year', allLabels[0], 340, 80);
+
+  const sub = story.subtitle || story.scope || '';
+  fit('#subtitle', sub, 600, dense ? 68 : 78);
+
+  // Đơn vị nằm ngay trong lãnh thổ của chart
+  get('#chart-unit').textContent = story.unit ? 'Đơn vị: ' + story.unit : '';
+
+  // Footer: Title dưới cùng + Nguồn/Nhạc (ẩn sạch nếu show_source/show_music = false)
+  fit('h1', story.title, 952, dense ? 122 : 152);
+  const showSource = story.show_source !== false && Boolean(story.source_label);
+  const showMusic = story.show_music !== false && Boolean(music);
+  const metaEl = get('.footer-meta');
+  metaEl.classList.toggle('dark-rule', isDarkHex(story.theme.footer_bg));
+  if (showSource) fit('#source', 'Nguồn: ' + story.source_label, 952, 40);
+  else get('#source').textContent = '';
+  if (showMusic) fit('#music', 'Nhạc: ' + music + ' · Kevin MacLeod (incompetech.com) · CC BY 4.0', 952, 32);
+  else get('#music').textContent = '';
+  metaEl.classList.toggle('hidden', !showSource && !showMusic);
+
+  // KHÓA CỨNG chiều cao tuyệt đối cho cả Header & Footer sau khi đã tính toán cục bộ xong!
+  const headerEl = get('header');
+  const footerEl = get('footer');
+  headerEl.style.height = Math.ceil(headerEl.getBoundingClientRect().height) + 'px';
+  footerEl.style.height = Math.ceil(footerEl.getBoundingClientRect().height) + 'px';
+
+  // Đo chính xác vùng chart trắng còn lại sau khi đã khóa cứng Header & Footer
+  const raceRect = get('#race').getBoundingClientRect();
+  const chartW = Math.floor(raceRect.width);
+  const chartH = Math.floor(raceRect.height);
 
   const step = (chartH - 58) / topN;
   const dy = -step * 0.08;
@@ -208,6 +275,7 @@ async function mount(story, tickDuration, music) {
   document.body.style.setProperty('--size', size + 'px');
   document.body.style.setProperty('--dy', dy + 'px');
 
+  const iconSources = story.icon_sources || {};
   const withIcons = story.show_icons && story.series.some((s) => s.icon);
   const hasFlag = withIcons && story.series.some((s) => resolveFlagCode(s.icon));
   const iconH = Math.min(54, step * 0.72);
@@ -215,12 +283,9 @@ async function mount(story, tickDuration, music) {
   const rankW = story.show_rank ? 50 : 0;
   const iconColW = withIcons ? iconW + 14 : 0;
 
-  // Đo độ rộng tên thật để cột [Icon + Tên] sát gọn, chừa tối đa chiều ngang cho bar chart
   const maxNameLen = Math.max(...story.series.map((s) => s.name.length));
   const nameColW = Math.min(248, Math.max(122, Math.round(maxNameLen * size * 0.59 + 18)));
-  const totalLeft = rankW + iconColW + nameColW + 12;
 
-  // Tính bề rộng cột số liệu bên phải (ưu tiên số nguyên hàng đơn vị đầy đủ)
   const maxVal = Math.max(...story.series.flatMap((s) => s.values), 1);
   const format = (value, axis = false) => {
     const rounded = story.decimals === 0 && !axis ? Math.round(value) : Number(value);
@@ -250,7 +315,7 @@ async function mount(story, tickDuration, music) {
     marginLeft: rankW + iconColW,
     labelsWidth: nameColW + 12,
     marginRight,
-    marginTop: 34,
+    marginTop: 32,
     labelsPosition: 'outside',
     injectStyles: false,
     showIcons: false,
@@ -277,25 +342,19 @@ async function mount(story, tickDuration, music) {
     if (axis) axis.style.display = 'none';
   }
 
-  // Tạo map giá trị gốc để nội suy mượt đến từng hàng đơn vị trên mọi khung hình
   const seriesByName = new Map(story.series.map((s) => [s.name, s]));
 
-  // Tạo icon (Cờ quốc gia SVG vector sắc nét, logo cục bộ PNG/SVG, hoặc emoji)
+  // Icon đa nguồn: cờ vector, simple-icons, @iconify-json/logos, Google S2 favicon, ảnh cục bộ hoặc emoji
   const icons = new Map();
   if (withIcons) {
     for (const s of story.series) {
       if (!s.icon) continue;
       const flagCode = resolveFlagCode(s.icon);
+      const resolvedSrc = iconSources[s.name];
       let node;
-      if (flagCode) {
+      if (flagCode || resolvedSrc) {
         node = document.createElementNS(svg.namespaceURI, 'image');
-        node.setAttribute('href', buildFlagSvg(flagCode));
-        node.setAttribute('width', iconW);
-        node.setAttribute('height', iconH);
-        node.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-      } else if (/^[\w-]+$/.test(s.icon)) {
-        node = document.createElementNS(svg.namespaceURI, 'image');
-        node.setAttribute('href', '../assets/browser-logos/' + s.icon + '.png');
+        node.setAttribute('href', flagCode ? buildFlagSvg(flagCode) : resolvedSrc);
         node.setAttribute('width', iconW);
         node.setAttribute('height', iconH);
         node.setAttribute('preserveAspectRatio', 'xMidYMid meet');
@@ -324,7 +383,8 @@ async function mount(story, tickDuration, music) {
   }
 
   const nameX = rankW + iconColW;
-  let previousPeriod = -1;
+  let previousNotePeriod = -1;
+  let previousYearText = '';
 
   window.frame = (elapsed, total, seg, frac) => {
     const rows = [...svg.querySelectorAll('.label')].sort((a, b) => a.__data__.rank - b.__data__.rank);
@@ -358,7 +418,6 @@ async function mount(story, tickDuration, music) {
       bar.style.opacity = (opacity.get(name) ?? 0) * (focus ? 1 : 0.42);
     }
 
-    // Số liệu chạy liên tục từng hàng đơn vị theo nội suy mượt của frame hiện tại!
     for (const label of svg.querySelectorAll('.valueLabel')) {
       const name = label.__data__.name;
       const s = seriesByName.get(name);
@@ -370,7 +429,6 @@ async function mount(story, tickDuration, music) {
       squeeze(label, marginRight - 14);
     }
 
-    // Tránh đè số trục X khi trục đang co dãn liên tục
     const ticks = [...svg.querySelectorAll('.tick text')].sort((a, b) => a.__data__ - b.__data__);
     let right = -Infinity;
     for (const tick of ticks) {
@@ -382,18 +440,22 @@ async function mount(story, tickDuration, music) {
       if (show) right = rect.right;
     }
 
-    // Cập nhật mốc thời gian & ghi chú theo tiến độ liên tục
-    const displayPeriod = frac >= 0.99 ? seg + 1 : frac >= 0.5 ? seg + 1 : seg;
-    if (displayPeriod !== previousPeriod) {
-      const date = story.periods[displayPeriod];
-      fit('#year', story.date_labels[date] || date, 340, 84);
+    // Nhãn thời gian theo bước nhảy time_step (hoặc mốc gốc)
+    const yearText = steppedTimeLabel(story, seg, frac);
+    if (yearText !== previousYearText) {
+      fit('#year', yearText, 340, 80);
+      previousYearText = yearText;
+    }
+
+    // Cập nhật bình luận ở Header (chiều cao đã khóa cứng nên header không bao giờ nhảy!)
+    const displayPeriod = frac >= 0.5 ? seg + 1 : seg;
+    if (allNotes.length && displayPeriod !== previousNotePeriod) {
       const noteKey = story.periods
         .slice(0, displayPeriod + 1)
         .reverse()
         .find((d) => Object.hasOwn(story.notes, d));
-      if (noteKey) fit('#note', story.notes[noteKey] || '', 952, dense ? 70 : 86);
-      else get('#note').textContent = '';
-      previousPeriod = displayPeriod;
+      fit('#note', noteKey ? story.notes[noteKey] : '', 952, noteMaxH);
+      previousNotePeriod = displayPeriod;
     }
 
     get('#timeline div').style.transform = 'scaleX(' + (total > 0 ? elapsed / total : 1) + ')';

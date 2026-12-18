@@ -131,7 +131,7 @@ function piece(type, side, x, y, lift = 0) {
 
 const cell = 117,
   left = 72,
-  topBoard = 462;
+  topBoard = 422;
 function squareXY(square) {
   const x = square.charCodeAt(0) - 97,
     y = 8 - Number(square[1]);
@@ -165,7 +165,7 @@ function badge(label, x, y, scale, aura = 0) {
     disk(0, 0, 44, glow);
     g.restore();
   }
-  disk(0, 0, 34, '#102321');
+  disk(0, 0, 34, '#141413');
   disk(0, 0, 31, fill);
   g.fillStyle = white;
   if (symbol === 'book') {
@@ -187,15 +187,15 @@ function badge(label, x, y, scale, aura = 0) {
 // Icon kết thúc ván cờ trên ô Vua: Chiếu hết (#), Đầu hàng (cờ trắng), Chiến thắng (vương miện), Hòa (½).
 function outcomeBadge(kind, x, y, scale) {
   const fills = {
-    mate: '#D62839',
-    resign: '#475569',
-    win: '#5B9A32',
-    draw: '#64748B',
+    mate: '#B82E3A',
+    resign: '#57534E',
+    win: '#C89B3C',
+    draw: '#6B655E',
   };
   g.save();
   g.translate(x, y);
   g.scale(scale, scale);
-  disk(0, 0, 34, '#102321');
+  disk(0, 0, 34, '#141413');
   disk(0, 0, 31, fills[kind]);
   if (kind === 'mate') {
     // Biểu tượng chiếu hết "#" sắc nét chuẩn Chess.com
@@ -300,25 +300,25 @@ function drawBrilliantFX(f, m) {
 function pauseCard(f, m, pauseColor, remaining, urgent) {
   const enter = ease((f - m.pause_start) / 8);
   const dy = -12 * (1 - enter);
-  const y0 = 138 + dy;
+  const y0 = 116 + dy;
   const showRing = m.pause_show_countdown !== false;
   const secLeft = Math.max(1, Math.ceil((m.start - f) / fps));
   const beat = Math.sin((1 - ((m.start - f) % fps) / fps) * Math.PI);
 
   g.save();
   g.globalAlpha = 0.25 + 0.75 * enter;
-  box(72, y0, 936, 198, '#17312E', 22);
+  box(72, y0, 936, 198, '#201F1D', 20);
   g.strokeStyle = pauseColor + '88';
   g.lineWidth = 2.5;
   g.beginPath();
-  g.roundRect(72, y0, 936, 198, 22);
+  g.roundRect(72, y0, 936, 198, 20);
   g.stroke();
 
   if (showRing) {
     const cx = 154,
       cy = y0 + 99,
       r = 48;
-    disk(cx, cy, r + 4, '#102321');
+    disk(cx, cy, r + 4, '#141413');
     g.lineWidth = 8;
     g.strokeStyle = '#FFFFFF22';
     g.beginPath();
@@ -367,13 +367,13 @@ function replay(f, idx) {
   const t = clamp((f - m.start) / (m.land - m.start)),
     u = t * t * (3 - 2 * t);
   const { accent, light_square, dark_square } = story;
-  const muted = '#ACBFB9',
-    dark = '#102321',
+  const muted = '#A6A198',
+    dark = '#141413',
     flip = story.orientation === 'black';
   const pauseSpan = pausing ? Math.max(1, m.start - m.pause_start) : 1;
   const pauseRemaining = pausing ? clamp((m.start - f) / pauseSpan) : 0;
   const pauseUrgent = pausing && pauseRemaining < 0.34;
-  const pauseColor = pauseUrgent ? '#FF7E6B' : m.pause_accent || '#FFB84D';
+  const pauseColor = pauseUrgent ? '#D9534F' : m.pause_accent || accent;
   const showBadge = story.show_badges && landed && m.label;
   const dramatic = !!(story.dramatic_brilliant !== false && showBadge && m.label === 'brilliant');
 
@@ -387,8 +387,8 @@ function replay(f, idx) {
     const enter = ease((f - m.start) / 8);
     g.save();
     g.globalAlpha = 0.2 + 0.8 * enter;
-    box(72, 166 + 10 * (1 - enter), 8, 134, dramatic ? '#53F1DC' : accent, 4);
-    fit(note, 102, 233 + 10 * (1 - enter), 904, 176, 46, white);
+    box(72, 148 + 10 * (1 - enter), 7, 130, dramatic ? '#53F1DC' : accent, 3.5);
+    fit(note, 100, 213 + 10 * (1 - enter), 906, 172, 46, white);
     g.restore();
   }
 
@@ -396,7 +396,7 @@ function replay(f, idx) {
   function player(color, y) {
     const active = (started || pausing) && color === m.color;
     disk(94, y, 20, color === 'w' ? white : muted);
-    if (color === 'b') disk(94, y, 15, '#131922');
+    if (color === 'b') disk(94, y, 15, '#1C1917');
     fit(names[color], 136, y, 540, 68, 36, active ? white : muted);
     if (story.show_move_notation && started && color === m.color) {
       text(m.number + (color === 'w' ? '. ' : '... ') + m.san, 1006, y, 42, accent, 'right', 'Heavy');
@@ -404,8 +404,8 @@ function replay(f, idx) {
       text(color === 'w' ? 'LƯỢT TRẮNG' : 'LƯỢT ĐEN', 1006, y, 32, pauseColor, 'right', 'Heavy');
     }
   }
-  player(flip ? 'w' : 'b', 414);
-  player(flip ? 'b' : 'w', 1478);
+  player(flip ? 'w' : 'b', 376);
+  player(flip ? 'b' : 'w', 1438);
 
   // Hiệu ứng rung cực nhẹ (micro impact) trong 5 frame đầu khi nổ Brilliant dramatic
   const df = f - m.land;
@@ -426,19 +426,19 @@ function replay(f, idx) {
 
   for (let i = 0; i < 8; i++) {
     const file = String.fromCharCode(97 + i);
-    text(file, squareXY(file + '1')[0] + cell / 2, 1422, 22, muted, 'center');
+    text(file, squareXY(file + '1')[0] + cell / 2, 1382, 22, muted, 'center');
     text(i + 1, 47, squareXY('a' + (i + 1))[1] + cell / 2, 22, muted, 'center');
     for (let j = 0; j < 8; j++) {
       const sq = file + (8 - j),
         [x, y] = squareXY(sq);
       box(x, y, cell, cell, (i + j) % 2 ? dark_square : light_square);
       if (started && (sq === m.from || sq === m.to)) {
-        const hl = dramatic && sq === m.to ? '#26E6D0CC' : accent + (sq === m.from ? '90' : 'DD');
+        const hl = dramatic && sq === m.to ? '#26E6D0CC' : accent + (sq === m.from ? '68' : 'AA');
         box(x, y, cell, cell, hl);
       } else if (!started && prev && (sq === prev.from || sq === prev.to)) {
-        box(x, y, cell, cell, accent + (sq === prev.from ? '55' : '88'));
+        box(x, y, cell, cell, accent + (sq === prev.from ? '44' : '70'));
       }
-      if (checkedKing && sq === checkedKing.square) box(x, y, cell, cell, '#E05252');
+      if (checkedKing && sq === checkedKing.square) box(x, y, cell, cell, '#B83B3B');
     }
   }
 
@@ -508,17 +508,14 @@ function replay(f, idx) {
   }
   g.restore();
 
-  // VÙNG DƯỚI CÙNG: Tên ván cờ + Biến thể khai cuộc (Opening) + Thanh tiến độ mảnh
+  // VÙNG DƯỚI BÀN CỜ (dịch lên trên, bỏ hẳn thanh tiến độ dưới cùng): Tên ván cờ + Biến thể khai cuộc
   const displayOpening = story.show_opening && cues.some((c) => c.opening);
   const opening = landed ? m.opening : cues[idx - 1]?.opening;
   if (displayOpening && opening) {
-    fit(story.title, 72, 1600, 936, 118, 60, white, 'left', 'Heavy');
-    text(opening.eco, 74, 1712, 34, accent, 'left', 'Heavy');
-    fit(opening.name, 174, 1712, 834, 68, 36, muted);
+    fit(story.title, 72, 1552, 936, 118, 60, white, 'left', 'Heavy');
+    text(opening.eco, 74, 1656, 34, accent, 'left', 'Heavy');
+    fit(opening.name, 174, 1656, 834, 68, 36, muted);
   } else {
-    fit(story.title, 72, 1650, 936, 152, 64, white, 'left', 'Heavy');
+    fit(story.title, 72, 1588, 936, 152, 64, white, 'left', 'Heavy');
   }
-
-  box(72, 1796, 936, 8, '#FFFFFF24', 4);
-  box(72, 1796, (936 * (f + 1)) / cues.at(-1).end, 8, pausing ? pauseColor : dramatic ? '#53F1DC' : accent, 4);
 }

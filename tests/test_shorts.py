@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from backend.cli_pipeline import _resolve_execution_mode
 from backend.config import BASE_DIR
-from backend.shorts import QUIZ_PRESETS, ChessReplay, Quiz, load_game, timeline_for
+from backend.shorts import QUIZ_MODES, ChessReplay, Quiz, load_game, timeline_for
 
 
 def sample(mode):
@@ -28,20 +28,15 @@ class ShortTests(unittest.TestCase):
     def test_quiz_validation(self):
         q = sample("quiz")["questions"][0]
         for change in ({"options": ["A"]}, {"answer": "E"}, {"options": ["A", "a", "B"]},
-                       {"think_seconds": 0}, {"answer": 0}, {"theme_mode": "neon"}, {"color_preset": "invalid"}):
+                       {"think_seconds": 0}, {"answer": 0}, {"theme_mode": "neon"}):
             with self.subTest(change=change), self.assertRaises(ValidationError):
                 Quiz(title="Q", questions=[q | change])
         with self.assertRaises(ValueError):
             timeline_for(Quiz(title="Q", questions=[q] * 30))
-        # Kiểm tra light/dark mode và 8 preset màu + ghi đè thủ công
-        dark_auto = Quiz(title="Q", questions=[q], theme_mode="dark").resolved_palette()
-        light_auto = Quiz(title="Q", questions=[q], theme_mode="light").resolved_palette()
-        self.assertEqual(dark_auto["preset"], "obsidian_cobalt")
-        self.assertEqual(light_auto["preset"], "paper_cobalt")
-        self.assertNotEqual(dark_auto["background"], light_auto["background"])
-        self.assertEqual(len(QUIZ_PRESETS), 8)
-        custom = Quiz(title="Q", questions=[q], theme_mode="light", color_preset="sage_slate", accent="#112233").resolved_palette()
-        self.assertEqual((custom["preset"], custom["accent"]), ("sage_slate", "#112233"))
+        dark = Quiz(title="Q", questions=[q], theme_mode="dark").resolved_palette()
+        light = Quiz(title="Q", questions=[q], theme_mode="light").resolved_palette()
+        self.assertEqual(set(QUIZ_MODES), {"dark", "light"})
+        self.assertNotEqual(dark["background"], light["background"])
 
     def test_chess_inputs(self):
         for data in ({}, {"pgn": "1. e4", "moves": ["e4"]}, {"moves": ["e4"], "orientation": "bad"}, {"moves": ["e4"], "result": "bad"}):

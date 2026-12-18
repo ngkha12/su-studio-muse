@@ -4,7 +4,6 @@
   "think_seconds": 5,
   "reveal_seconds": 3,
   "theme_mode": "dark",
-  "color_preset": "obsidian_cobalt",
   "questions": [
     {
       "question": "Bàn cờ vua có bao nhiêu ô?",
@@ -20,7 +19,7 @@
       "think_seconds": 6
     }
   ],
-  "bgm_track": "impact_prelude",
+  "bgm_track": "lobby_time",
   "bgm_volume": 0.2,
   "sfx_volume": 0.5,
   "send_telegram": false

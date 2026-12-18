@@ -102,22 +102,10 @@
     "2014": "Tỷ lệ của Chrome đã gần chạm 60%."
   },
   "data_mode": "percent",
+  "style_preset": "modern",
+  "time_step": 1,
   "scale_mode": "auto",
   "top_n": 5,
   "show_rank": false,
-  "decimals": 1,
-  "theme": {
-    "header_bg": "#111827",
-    "header_text": "#FFFFFF",
-    "header_muted": "#CBD5E1",
-    "background": "#FFFFFF",
-    "text": "#0F172A",
-    "muted": "#64748B",
-    "grid": "#E2E8F0",
-    "footer_bg": "#0F172A",
-    "footer_text": "#FFFFFF",
-    "footer_muted": "#94A3B8",
-    "accent": "#2563EB",
-    "radius": 0
-  }
+  "decimals": 1
 }

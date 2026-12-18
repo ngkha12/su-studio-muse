@@ -252,10 +252,10 @@ Xem [examples/chess_replay.json](examples/chess_replay.json) (khai cuộc) và [
 | `hold_end` | float | `2.0` | `0..15` giây giữ khung hình cuối sau nước cuối cùng. |
 | `timings` | `dict[int, float]` | `{}` | Ghi đè thời lượng (`0.4..30` giây) cho từng `ply` (`1..len(moves)`). |
 | `notes` | `dict[int, str]` | `{}` | Lời bình hiển thị **phía trên bàn cờ** (dễ đọc ngay tầm mắt) khi nước `ply` diễn ra (mỗi câu tối đa `120` ký tự). |
-| `light_square` | `#RRGGBB` | `"#F1E7D2"` | Màu ô sáng bàn cờ. |
-| `dark_square` | `#RRGGBB` | `"#699488"` | Màu ô tối bàn cờ. |
-| `accent` | `#RRGGBB` | `"#D3F866"` | Màu nhấn (highlight nước đi, thanh tiến độ, nhãn chiếu). |
-| `bgm_track` | string | `"cinematic"` | `"cinematic"` (ngẫu nhiên 3 bản nhạc phim), tên bài cụ thể (`five_armies`, `impact_prelude`, `interloper`, hoặc bài trong `assets/bgm/`), hoặc `"none"` tắt nhạc. |
+| `light_square` | `#RRGGBB` | `"#EFECE6"` | Màu ô sáng bàn cờ (tông kem lì). |
+| `dark_square` | `#RRGGBB` | `"#5A5651"` | Màu ô tối bàn cờ (tông than lì). |
+| `accent` | `#RRGGBB` | `"#D6B46C"` | Màu nhấn (highlight nước đi, mã ECO, thanh nhấn lời bình). |
+| `bgm_track` | string | `"chess"` | `"chess"` (mặc định ngẫu nhiên 3 bài Chess), `"cinematic"`, `"trivia"`, tên bài cụ thể (`measured_paces`, `the_escalation`, `constance`...), hoặc `"none"` tắt nhạc. |
 | `bgm_volume` | float | `0.11` | `0.0..0.45` (đặt `0` hoặc `bgm_track: "none"` để tắt nhạc). |
 | `bgm_start_sec` | float | `0.0` | `0.0..300.0` giây bắt đầu trích đoạn nhạc. |
 | `bgm_fade_out_sec` | float | `2.0` | `0.2..6.0` giây nhỏ dần cuối video. |
@@ -284,7 +284,7 @@ Xem [examples/chess_replay.json](examples/chess_replay.json) (khai cuộc) và [
 
 ## 5. Quiz / Trivia (`mode: "quiz"` hoặc `"trivia"`)
 
-Xem [examples/quiz.json](examples/quiz.json). Video dọc 1080 × 1920, 30 FPS, tối đa `180` giây, hỗ trợ **Dark mode & Light mode** với 8 preset màu biên tập (tránh tông tím-neon hay kem-cam kiểu AI), **đồng hồ mặt tròn chạy trọn 1 chu kỳ 360°** (không dùng thanh ngang, không hiện chữ `"CHỐT ĐÁP ÁN"`), tiếng tick 3 giây cuối + đổi màu đáp án đúng + thẻ lời giải.
+Xem [examples/quiz.json](examples/quiz.json). Video dọc 1080 × 1920, 30 FPS, tối đa `180` giây. Giao diện đã **khóa sẵn 2 bảng màu editorial cố định (`dark` và `light`)** — Muse chỉ chọn `theme_mode`, không chỉnh màu thủ công. Đồng hồ kim mặt tròn chạy trọn 1 chu kỳ 360° (không hiển thị số đếm, không có chữ `"CHỐT ĐÁP ÁN"`), hết giờ đổi màu đáp án đúng và hiện lời giải tối giản trực tiếp trên nền (không lặp chữ cái đáp án).
 
 ```json
 {
@@ -293,8 +293,7 @@ Xem [examples/quiz.json](examples/quiz.json). Video dọc 1080 × 1920, 30 FPS, 
   "think_seconds": 5,
   "reveal_seconds": 3,
   "theme_mode": "dark",
-  "color_preset": "obsidian_cobalt",
-  "bgm_track": "impact_prelude",
+  "bgm_track": "lobby_time",
   "bgm_volume": 0.22,
   "sfx_volume": 0.6,
   "send_telegram": false,
@@ -320,11 +319,8 @@ Xem [examples/quiz.json](examples/quiz.json). Video dọc 1080 × 1920, 30 FPS, 
 | `questions` | `list[Question]` | bắt buộc | `1..40` câu hỏi theo đúng thứ tự Muse đặt |
 | `think_seconds` | float | `5.0` | `1..30` giây cho 1 chu kỳ đồng hồ 360° mặc định mỗi câu |
 | `reveal_seconds` | float | `3.0` | `0.4..30` giây hiện đáp án & lời giải mặc định mỗi câu |
-| `theme_mode` | enum | `"dark"` | `"dark"` \| `"light"` (chọn nhanh chế độ sáng/tối) |
-| `color_preset` | enum | `"auto"` | `"auto"` (`obsidian_cobalt` khi `dark`, `paper_cobalt` khi `light`), hoặc 1 trong 8 preset: **Dark:** `obsidian_cobalt`, `forest_brass`, `burgundy_ivory`, `espresso_ochre`; **Light:** `paper_cobalt`, `sage_slate`, `chalk_vermilion`, `ice_navy` |
-| `accent` | `#RRGGBB` \| `null` | `null` | Ghi đè màu nhấn của preset (nếu muốn tùy chỉnh riêng) |
-| `background` | `#RRGGBB` \| `null` | `null` | Ghi đè màu nền của preset (nếu muốn tùy chỉnh riêng) |
-| `bgm_track`, `bgm_volume`, `bgm_start_sec`, `bgm_fade_out_sec` | như Chess | `"cinematic"`, `0.11` | Nhạc nền (tắt bằng `"none"` hoặc `0`) |
+| `theme_mode` | enum | `"dark"` | `"dark"` (than ấm `#171614` + vàng đồng `#E0A443`) \| `"light"` (giấy trắng `#F6F5F2` + mực đen `#181715` + đồng `#B5781E`) |
+| `bgm_track`, `bgm_volume`, `bgm_start_sec`, `bgm_fade_out_sec` | như Chess | `"trivia"`, `0.11` | Mặc định chọn ngẫu nhiên 3 bài nhóm `trivia` (`lobby_time`, `cipher`, `funkorama`); tắt bằng `"none"` hoặc `0` |
 | `sfx_volume` | float | `0.45` | `0.0..1.0` (tiếng tick 3 giây cuối + chuông hiện đáp án) |
 | `custom_caption`, `source_url`, `send_telegram`, `publish_note` | như Chess | — | Metadata & Telegram |
 
@@ -345,12 +341,12 @@ Xem [examples/quiz.json](examples/quiz.json). Video dọc 1080 × 1920, 30 FPS, 
 
 ## 6. Data Story · Bar Chart Race (`mode: "data_story"`)
 
-Chạy thư viện **RacingBars 0.5.1** theo đồng hồ Playwright **chạy liên tục từng khung hình (`30 FPS`)** — thanh biểu đồ và trục X co dãn mượt liên tục không đứng hình snapshot, số liệu nội suy tăng/giảm từng hàng đơn vị theo mỗi frame (`tabular-nums`). Bố cục 3 phần chia màu phẳng (không gradient) do Muse tùy chỉnh độc lập:
-- **Header màu riêng (`header_bg`, `header_text`, `header_muted`)**: đặt **Subtitle** ở trên cùng + đơn vị + mốc thời gian chạy trực tiếp.
-- **Nội dung nền trắng mặc định (`background: "#FFFFFF"`)**: thanh bar **vuông vức** (`radius: 0`), **không số thứ tự** (`show_rank: false`), ưu tiên cột **[Icon / Cờ] + Tên** sát nhau (vd cờ Nga + Nga).
-- **Footer màu riêng (`footer_bg`, `footer_text`, `footer_muted`)**: đặt **Title** lớn ở dưới cùng, ghi chú mốc (`notes`) và **Nguồn (`source_label`)** nằm cuối cùng.
+Chạy thư viện **RacingBars 0.5.1** theo đồng hồ Playwright **chạy liên tục từng khung hình (`30 FPS`)** — thanh biểu đồ và trục X co dãn mượt liên tục không đứng hình snapshot, số liệu nội suy tăng/giảm từng hàng đơn vị theo mỗi frame (`tabular-nums`). Bố cục 3 phần chia màu phẳng với **2 thanh Header & Footer khóa cứng chiều cao tối đa ngay khi khởi tạo** (tuyệt đối không nhảy bố cục khi đổi comment/mốc):
+- **Header màu riêng**: đặt **Comment (`notes`) ở trên cùng**, bên dưới là **Subtitle** + mốc thời gian (hỗ trợ bước nhảy `time_step`).
+- **Nội dung nền trắng mặc định (`background: "#FFFFFF"`)**: **đơn vị (`unit`) đặt ngay trong lãnh thổ của chart**, thanh bar **vuông vức** (`radius: 0`), **không số thứ tự** (`show_rank: false`), ưu tiên cột **[Icon / Cờ / Logo] + Tên** sát nhau.
+- **Footer màu riêng**: đặt **Title** lớn ở dưới cùng, dòng **Nguồn** và **Nhạc** có thể tắt độc lập (`show_source`, `show_music`).
 
-Xem [examples/browser_story.json](examples/browser_story.json) (mẫu `%`), [examples/race_countries.json](examples/race_countries.json) (mẫu cờ quốc gia + số nguyên hàng đơn vị) và [examples/race_absolute.json](examples/race_absolute.json) (mẫu số tuyệt đối Top 20 co giãn trục).
+Xem [examples/browser_story.json](examples/browser_story.json) (mẫu `modern` `%`), [examples/race_countries.json](examples/race_countries.json) (mẫu `classy` kem-đen cờ quốc gia + số nguyên hàng đơn vị) và [examples/race_absolute.json](examples/race_absolute.json) (mẫu `playful` Top 20 co giãn trục).
 
 **Đầy đủ 100% tham số `DataStory`:**
 
@@ -358,11 +354,15 @@ Xem [examples/browser_story.json](examples/browser_story.json) (mẫu `%`), [exa
 |---|---|---|---|
 | `mode` | string | bắt buộc | `"data_story"` |
 | `title` | string | bắt buộc | `1..70` ký tự — hiển thị lớn ở **Footer (dưới cùng)** |
-| `subtitle` (hoặc `scope`) | string | bắt buộc 1 trong 2 | `1..65` ký tự — hiển thị ở **Header (trên cùng)** (dùng `subtitle` hoặc `scope` đều được, tự đồng bộ cả hai) |
-| `source_label` | string | bắt buộc | `1..60` ký tự — tên nguồn hiển thị ở dòng cuối cùng của Footer |
+| `subtitle` (hoặc `scope`) | string | bắt buộc 1 trong 2 | `1..65` ký tự — hiển thị ở **Header** (dùng `subtitle` hoặc `scope` đều được) |
+| `source_label` | string | `""` | `0..60` ký tự (bắt buộc nếu `show_source: true`; có thể để trống khi `show_source: false`) |
 | `source_url` | string | `""` | Link nguồn lưu vào manifest |
+| `show_source` | bool | `true` | Đặt `false` để tắt dòng nguồn trên video |
+| `show_music` | bool | `true` | Đặt `false` để tắt dòng credit nhạc trên video |
+| `style_preset` | enum | `"modern"` | `"modern"` (hiện đại: đen-trắng-đỏ), `"classy"` (kem-đen + vàng đồng), `"playful"` (vui nhộn: san hô-vàng cúc nhiều màu). Có thể ghi đè từng màu qua `theme.*`. |
+| `time_step` | int \| `null` | `null` | `1..1000` — chế độ bước nhảy đơn vị thời gian hiển thị (vd `1`, `2`, `5`, `10`, `100` năm/tháng/ngày tùy định dạng `periods`). Để `null` để hiện đúng nhãn mốc `periods`/`date_labels`. |
 | `data_mode` | enum | `"percent"` | `"percent"` (giá trị `0..100`, `unit` tự là `"%"`, không chấp nhận `unit` khác) \| `"absolute"` (số không âm `0..1e15`, **không** dùng `unit: "%"`) |
-| `unit` | string | `""` (`"%"` nếu `percent`) | Tối đa `24` ký tự (vd `"lượt"`, `"đơn vị"`, `"tỷ USD"`) |
+| `unit` | string | `""` (`"%"` nếu `percent`) | Tối đa `24` ký tự — hiển thị ngay trong vùng chart (vd `"lượt"`, `"đầu đạn"`, `"tỷ USD"`) |
 | `periods` | `list[str]` | bắt buộc | `2..200` mốc **tăng dần, không trùng**, định dạng `YYYY`, `YYYY-MM` hoặc `YYYY-MM-DD` |
 | `series` | `list[Series]` | bắt buộc | `2..100` ứng viên, tên `name` duy nhất |
 | `top_n` | int | `20` | `1..24` số hàng hiển thị (tự giới hạn theo số ứng viên; từ 10 hàng trở lên tự thu gọn chữ) |
@@ -371,16 +371,16 @@ Xem [examples/browser_story.json](examples/browser_story.json) (mẫu `%`), [exa
 | `compact` | bool | `false` | `false` giữ đủ số hàng đơn vị (vd `145.823`); `true` rút gọn K/M/B |
 | `show_grid` | bool | `true` | Hiện lưới trục dọc |
 | `show_rank` | bool | `false` | Bỏ số thứ tự mặc định (đặt `true` nếu muốn bật lại) |
-| `show_icons` | bool | `true` | Hiện cờ/icon ngay trước tên ứng viên |
+| `show_icons` | bool | `true` | Hiện cờ/logo/icon ngay trước tên ứng viên |
 | `show_values` | bool | `true` | Hiện số liệu chạy liên tục bên cạnh thanh |
 | `highlight` | `list[str]` | `[]` | Danh sách `name` cần nhấn nổi bật — **mọi tên phải khớp chính xác trong `series`** |
 | `date_labels` | `dict[str, str]` | `{}` | Đổi nhãn hiển thị cho mốc — **mọi key phải nằm trong `periods`** |
-| `notes` | `dict[str, str]` | `{}` | Nhận xét gắn theo mốc ở Footer (giữ đến mốc có nhận xét tiếp theo; đặt `""` để xóa) — **mọi key phải nằm trong `periods`** |
+| `notes` | `dict[str, str]` | `{}` | Bình luận gắn theo mốc hiển thị **trên cùng ở Header** (giữ đến mốc tiếp theo; đặt `""` để xóa) — **mọi key phải nằm trong `periods`** |
 | `duration` | float | `18.0` | `4..180` giây (gồm cả `hold_end`; phải đủ ít nhất `0.2s` cho mỗi mốc). Bị ghi đè nếu truyền `period_seconds`. |
 | `period_seconds` | `list[float]` \| `null` | `null` | Nếu truyền: độ dài bằng `len(periods)`, mỗi phần tử `0.2..60` giây; tổng `sum(period_seconds) + hold_end` phải trong `4..180` giây. |
 | `transition_fraction` | float | `1.0` | `0.15..1.0` (`1.0` chạy liên tục không dừng snapshot giữa các mốc) |
 | `hold_end` | float | `1.0` | `0..15` giây giữ khung hình cuối |
-| `theme` | `Theme` | mặc định bên dưới | Object màu phẳng cho từng section (`extra="forbid"`) |
+| `theme` | `Theme` | lấy theo `style_preset` | Object màu phẳng ghi đè riêng từng section (`extra="forbid"`) |
 | `bgm_track`, `bgm_volume`, `bgm_start_sec`, `bgm_fade_out_sec` | như Chess | `"cinematic"`, `0.11` | Nhạc nền |
 | `custom_caption`, `send_telegram`, `publish_note` | như Chess | — | Metadata & Telegram |
 
@@ -388,16 +388,19 @@ Xem [examples/browser_story.json](examples/browser_story.json) (mẫu `%`), [exa
 - `name`: string `1..24` ký tự, khớp regex `^[\w .+-]+$`, không trùng nhau.
 - `color`: màu `#RRGGBB` (bắt buộc).
 - `values`: mảng số dài **đúng bằng `len(periods)`**, giá trị `0..1e15` (và `<= 100` nếu `data_mode == "percent"`).
-- `icon`: `null` hoặc 1 trong 3 định dạng sau (tối đa `32` ký tự):
-  1. **Cờ quốc gia vector sắc nét** (tích hợp sẵn 52 cờ, vẽ SVG đồng nhất macOS & Linux): truyền `"flag:<code>"` (vd `"flag:ru"`, `"flag:vn"`, `"flag:us"`, `"flag:cn"`), mã 2 chữ (`"ru"`, `"vn"`), hoặc **emoji cờ** (`"🇷🇺"`, `"🇻🇳"`, `"🇺🇸"`). Danh sách 52 mã hỗ trợ: `ae`, `ar`, `at`, `au`, `be`, `br`, `ca`, `ch`, `cl`, `cn`, `co`, `cz`, `de`, `dk`, `eg`, `es`, `eu`, `fi`, `fr`, `gb`, `gr`, `hk`, `id`, `ie`, `il`, `in`, `ir`, `it`, `jp`, `kp`, `kr`, `mx`, `my`, `ng`, `nl`, `no`, `nz`, `ph`, `pk`, `pl`, `pt`, `ru`, `sa`, `se`, `sg`, `th`, `tr`, `tw`, `ua`, `us`, `vn`, `za`.
-  2. **Logo cục bộ** trong `assets/browser-logos/` (`chrome`, `firefox`, `internet-explorer_9-11`, `opera`, `safari`) hoặc `assets/icons/<name>.(png|svg)`.
-  3. **Emoji bất kỳ** (vd `"🚀"`, `"⚡"`, `"📱"`).
+- `icon`: `null` hoặc 1 trong **6 nguồn icon** sau (tối đa `64` ký tự):
+  1. **Cờ quốc gia vector (52 cờ offline):** `"flag:<code>"` (vd `"flag:ru"`, `"flag:vn"`), mã 2 chữ (`"ru"`), hoặc emoji cờ (`"🇷🇺"`, `"🇻🇳"`). Danh sách 52 mã: `ae`, `ar`, `at`, `au`, `be`, `br`, `ca`, `ch`, `cl`, `cn`, `co`, `cz`, `de`, `dk`, `eg`, `es`, `eu`, `fi`, `fr`, `gb`, `gr`, `hk`, `id`, `ie`, `il`, `in`, `ir`, `it`, `jp`, `kp`, `kr`, `mx`, `my`, `ng`, `nl`, `no`, `nz`, `ph`, `pk`, `pl`, `pt`, `ru`, `sa`, `se`, `sg`, `th`, `tr`, `tw`, `ua`, `us`, `vn`, `za`.
+  2. **`simple-icons` (3.400+ icon thương hiệu offline, tự tô màu thương hiệu chuẩn):** `"si:<slug>"`, vd `"si:youtube"`, `"si:tiktok"`, `"si:apple"`, `"si:nvidia"`, `"si:tesla"`, `"si:spotify"`.
+  3. **`@iconify-json/logos` (2.300+ logo màu đầy đủ offline):** `"logo:<name>"`, vd `"logo:python"`, `"logo:react"`, `"logo:google-chrome"`, `"logo:docker-icon"`, `"logo:figma"`, `"logo:aws"`.
+  4. **Logo theo tên miền qua Google S2 Favicon (`128px`):** `"domain:<host>"` hoặc truyền thẳng tên miền, vd `"domain:openai.com"` hoặc `"shopee.vn"`, `"vnexpress.net"`.
+  5. **Logo cục bộ** trong `assets/browser-logos/` (`chrome`, `firefox`, `internet-explorer_9-11`, `opera`, `safari`) hoặc `assets/icons/<name>.(png|svg)`.
+  6. **Emoji bất kỳ** (vd `"🚀"`, `"⚡"`, `"📱"`).
 
-**Cấu trúc `Theme` (`extra="forbid"` — toàn bộ màu phẳng dạng `#RRGGBB`, Muse tự chỉnh từng section):**
-- **Header:** `header_bg` (`#111827`), `header_text` (`#FFFFFF`), `header_muted` (`#CBD5E1`).
-- **Nội dung (Chart):** `background` (`#FFFFFF` — nền trắng mặc định), `text` (`#0F172A`), `muted` (`#64748B`), `grid` (`#E2E8F0`).
-- **Footer:** `footer_bg` (`#0F172A`), `footer_text` (`#FFFFFF`), `footer_muted` (`#94A3B8`).
-- **Nhấn & Hình học thanh:** `accent` (`#2563EB`), `label_size` (`38`, `22..55`), `bar_ratio` (`0.78`, `0.35..1.0`), `radius` (`0` vuông vức mặc định, `0..32`).
+**Cấu trúc `Theme` (`extra="forbid"` — mặc định lấy từ `style_preset`, chỉ truyền nếu muốn ghi đè riêng):**
+- **Header:** `header_bg`, `header_text`, `header_muted`.
+- **Nội dung (Chart):** `background` (`#FFFFFF`), `text`, `muted`, `grid`.
+- **Footer:** `footer_bg`, `footer_text`, `footer_muted`.
+- **Nhấn & Hình học thanh:** `accent`, `label_size` (`38`, `22..55`), `bar_ratio` (`0.78`, `0.35..1.0`), `radius` (`0` vuông vức mặc định, `0..32`).
 
 - **Manifest trả về:** toàn bộ cấu hình + `engine: "racing-bars"`, `timeline[]` (`{period, start}`), `bgm_track`, `bgm_volume`, `bgm_start_sec`, `bgm_fade_out_sec`, `music_credit`, `caption`, `duration`, `size_mb`.
 
@@ -604,11 +607,11 @@ Xem [examples/reddit_scrape.json](examples/reddit_scrape.json):
 - **`vn_nature`**: `halong_bay_drone`, `ninh_binh_trangan_4k`, `sapa_above_clouds_drone`
 
 ### 9.5. Kho Nhạc Nền (`bgm_track`)
-- **3 bản nhạc phim CC BY 4.0** (Kevin MacLeod — [incompetech.com](https://incompetech.com/), đặt trong `assets/bgm/cinematic/`; khi đăng video nhớ giữ dòng `music_credit` đã tự nối vào `caption`):
-  - `five_armies` — [Five Armies](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100875) (dàn nhạc, cao trào)
-  - `impact_prelude` — [Impact Prelude](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100617) (khám phá, tiết tấu đều)
-  - `interloper` — [Interloper](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100401) (hồi hộp, tăng tốc)
-  - Dùng `"cinematic"` để chọn ngẫu nhiên 1 trong 3 bài trên (mặc định của `data_story`, `chess_replay`, `quiz`).
+- **9 bản nhạc CC BY 4.0 chia theo 3 nhóm mood** (Kevin MacLeod — [incompetech.com](https://incompetech.com/); khi đăng video nhớ giữ dòng `music_credit` tự nối vào `caption`):
+  - **Nhóm `"chess"` (`assets/bgm/chess/`, mặc định cho `chess_replay`):** `measured_paces` (Measured Paces — tối giản trí tuệ), `the_escalation` (The Escalation — dồn dập kịch tính), `constance` (Constance — cao trào tàn cuộc).
+  - **Nhóm `"trivia"` (`assets/bgm/trivia/`, mặc định cho `quiz`):** `lobby_time` (Lobby Time — studio sạch sang), `cipher` (Cipher — nhịp đếm suy nghĩ), `funkorama` (Funkorama — vui nhộn phản xạ nhanh).
+  - **Nhóm `"cinematic"` (`assets/bgm/cinematic/`, mặc định cho `data_story`):** `five_armies` (Five Armies — hùng tráng), `impact_prelude` (Impact Prelude — khám phá), `interloper` (Interloper — hồi hộp).
+  - Truyền `"chess"`, `"trivia"` hoặc `"cinematic"` để chọn ngẫu nhiên trong nhóm, hoặc truyền trực tiếp tên từng bài.
 - **8 bản nhạc nền trong `assets/bgm/`** (dùng được cho mọi chế độ):
   - Remix Việt: `em_da_biet_x_khong_sao_ma_em_day_roi_remix`, `roi_em_se_gap_mot_chang_trai_khac_remix`
   - Nhạc nền kể chuyện/hài: `fluffing_a_duck`, `investigations_detective`, `monkeys_spinning_monkeys`, `scheming_weasel`, `sneaky_snitch`, `wii_shop_chill_story`
