@@ -24,23 +24,25 @@ import Office from './Office';
 import { vnDate } from './analytics';
 import { authEnabled, getToken, signIn, signOutUser, watchAuth } from './auth';
 
-async function request(path = '', method = 'GET', body) {
+async function request(path = '', method = 'GET', body, revision) {
   const token = await getToken();
   const res = await fetch('/api/dashboard' + path, {
     method,
     headers: {
+      ...(revision && { 'If-None-Match': revision }),
       'X-Su-Dashboard': '1',
       'Content-Type': 'application/json',
       ...(token && { Authorization: 'Bearer ' + token }),
     },
     body: body && JSON.stringify(body),
   });
+  if (res.status === 304) return null;
   if (!res.headers.get('content-type')?.includes('json'))
     throw Error('Không truy cập được máy chủ dashboard.');
   const result = await res.json();
   if (!res.ok)
     throw Error(typeof result.detail === 'string' ? result.detail : 'Kiểm tra lại thông tin đã nhập.');
-  return result;
+  return { ...result, revision: res.headers.get('ETag') };
 }
 
 function LoginGate({ theme, dark, toggleTheme }) {
@@ -117,7 +119,7 @@ function Connections({ data, run, close, busy, error }) {
             className="btn"
             disabled={busy}
             onClick={() => {
-              if (confirm('Thu hồi quyền và xóa lịch sử kênh này trên máy?'))
+              if (confirm('Thu hồi quyền và xóa lịch sử kênh này khỏi dashboard?'))
                 run(async () => {
                   await request('/tiktok/' + encodeURIComponent(a.id), 'DELETE');
                   return request();
@@ -134,7 +136,9 @@ function Connections({ data, run, close, busy, error }) {
           {error}
         </p>
       )}
-      {data.configured && !edit ? (
+      {data.managed && !data.configured ? (
+        <p>Hãy cấu hình TikTok trong biến môi trường Vercel.</p>
+      ) : data.configured && !edit ? (
         <>
           <p>
             Đăng nhập đúng tài khoản TikTok trước khi cấp quyền. Lặp lại cho từng kênh. Kết nối lại cùng tài
@@ -151,9 +155,11 @@ function Connections({ data, run, close, busy, error }) {
           >
             Tiếp tục với TikTok <ExternalLink />
           </button>
-          <button className="btn" onClick={() => setEdit(true)}>
-            Sửa cấu hình ứng dụng
-          </button>
+          {!data.managed && (
+            <button className="btn" onClick={() => setEdit(true)}>
+              Sửa cấu hình ứng dụng
+            </button>
+          )}
         </>
       ) : (
         <>
@@ -218,6 +224,7 @@ export default function Dashboard() {
   const [error, setError] = useState('');
   const [modal, setModal] = useState(false);
   const running = useRef(false);
+  const revision = useRef(null);
   useEffect(() => watchAuth((u) => setUser(u || null)), []);
   async function run(fn, quiet = false) {
     if (running.current) return;
@@ -225,7 +232,10 @@ export default function Dashboard() {
     if (!quiet) setBusy(true);
     try {
       const result = await fn();
-      if (result) setData(result);
+      if (result) {
+        revision.current = result.revision;
+        setData(result);
+      }
       if (!quiet) setError('');
       return true;
     } catch (e) {
@@ -259,7 +269,7 @@ export default function Dashboard() {
       return result;
     });
     const poll = setInterval(() => {
-      if (!document.hidden) run(() => request(), true);
+      if (!document.hidden) run(() => request('', 'GET', undefined, revision.current), true);
     }, 30000);
     return () => {
       clearInterval(poll);
@@ -345,7 +355,7 @@ export default function Dashboard() {
                   onClick={() => run(() => request('/sync/' + (office ? 'github' : 'tiktok'), 'POST'))}
                 >
                   <RefreshCw className={busy ? 'spin' : ''} />
-                  Đồng bộ
+                  {office && data.managed ? 'Làm mới' : 'Đồng bộ'}
                 </button>
               )}
               {!office && (

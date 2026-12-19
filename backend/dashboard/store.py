@@ -2,13 +2,15 @@
 import json
 import os
 import sqlite3
+import sys
+import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ..config import AUTH_DIR
 
-DB = Path("/tmp/su_dashboard.sqlite") if os.getenv("VERCEL") else AUTH_DIR / "dashboard.sqlite"
+DB = AUTH_DIR / "dashboard.sqlite"
 VN = timezone(timedelta(hours=7))
 STAFF = {
     "threads": ("Muse", "Chief of Staff & Head of Threads Content", "#3a6db5"),
@@ -25,6 +27,8 @@ def today():
 
 @contextmanager
 def db():
+    if os.getenv("VERCEL"):
+        raise RuntimeError("SQLite is local only")
     con = sqlite3.connect(DB)
     con.row_factory = sqlite3.Row
     try:
@@ -35,6 +39,8 @@ def db():
 
 
 def init():
+    if os.getenv("VERCEL"):
+        return
     DB.parent.mkdir(parents=True, exist_ok=True)
     DB.touch(mode=0o600, exist_ok=True)
     DB.chmod(0o600)
@@ -91,3 +97,69 @@ def view(repo):
                 (account["id"], (today() - timedelta(days=96)).isoformat()))]
             accounts.append(account)
         return dict(accounts=accounts, staff=staff, reports=reports, today=today().isoformat())
+
+
+def backend():
+    if os.getenv("VERCEL"):
+        from . import cloud
+        return cloud
+    return sys.modules[__name__]
+
+
+def save_profile(agent, profile):
+    with db() as con:
+        con.execute("BEGIN IMMEDIATE")
+        if profile.code and con.execute("SELECT 1 FROM staff WHERE code=? AND id!=?",
+                                        (profile.code, agent)).fetchone():
+            return False
+        con.execute("UPDATE staff SET name=?,role=?,color=?,code=COALESCE(?,code) WHERE id=?",
+                    (profile.name, profile.role, profile.color, profile.code, agent))
+        return True
+
+
+def mark_read(repo, path, sha):
+    with db() as con:
+        con.execute("""INSERT OR REPLACE INTO report_reads(repo,path,sha)
+                       SELECT repo,path,sha FROM reports WHERE repo=? AND path=? AND sha=?""",
+                    (repo, path, sha))
+
+
+def credentials(account=None):
+    with db() as con:
+        return [json.loads(row[0]) for row in con.execute(
+            "SELECT credentials FROM accounts WHERE ? IS NULL OR id=?", (account, account))]
+
+
+def save_credentials(auth, *, connect=False):
+    with db() as con:
+        if connect:
+            con.execute("""INSERT INTO accounts(id, credentials) VALUES(?,?)
+                           ON CONFLICT(id) DO UPDATE SET credentials=excluded.credentials""",
+                        (auth["open_id"], json.dumps(auth)))
+        else:
+            con.execute("UPDATE accounts SET credentials=? WHERE id=?", (json.dumps(auth), auth["open_id"]))
+
+
+def save_stats(account, user):
+    with db() as con:
+        con.execute("INSERT OR REPLACE INTO history VALUES(?,?,?,?,?)",
+                    (account, today().isoformat(), user["follower_count"],
+                     user["likes_count"], user["video_count"]))
+        con.execute("UPDATE accounts SET name=?,avatar=?,updated=? WHERE id=?",
+                    (user["display_name"], user.get("avatar_url"), time.time(), account))
+
+
+def save_videos(account, items):
+    with db() as con:
+        con.execute("UPDATE accounts SET videos=?,error=NULL WHERE id=?", (json.dumps(items), account))
+
+
+def save_error(account, error):
+    with db() as con:
+        con.execute("UPDATE accounts SET error=? WHERE id=?", (error, account))
+
+
+def remove_account(account):
+    with db() as con:
+        con.execute("DELETE FROM accounts WHERE id=?", (account,))
+        con.execute("DELETE FROM history WHERE account=?", (account,))

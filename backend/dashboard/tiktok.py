@@ -3,7 +3,6 @@ import asyncio
 import base64
 import hashlib
 import hmac
-import json
 import os
 import secrets
 import time
@@ -13,7 +12,7 @@ import httpx
 from fastapi import HTTPException, Request, Response
 
 from ..telegram_notifier import update_env_file
-from .store import db, today
+from .store import backend
 
 API = "https://open.tiktokapis.com/v2/"
 KEY = os.getenv("TIKTOK_CLIENT_KEY", "").strip()
@@ -64,11 +63,11 @@ def _verify_cookie(raw: str | None):
 async def configure(key, secret):
     global KEY, SECRET
     async with lock:
-        with db() as con:
-            if key != KEY and con.execute("SELECT 1 FROM accounts LIMIT 1").fetchone():
-                raise HTTPException(409, "Hãy ngắt kết nối các kênh trước khi thay đổi ứng dụng.")
-        if not os.getenv("VERCEL"):
-            update_env_file({"TIKTOK_CLIENT_KEY": key, "TIKTOK_CLIENT_SECRET": secret})
+        if os.getenv("VERCEL"):
+            raise HTTPException(409, "Cấu hình ứng dụng TikTok được quản lý trong Vercel.")
+        if key != KEY and backend().credentials():
+            raise HTTPException(409, "Hãy ngắt kết nối các kênh trước khi thay đổi ứng dụng.")
+        update_env_file({"TIKTOK_CLIENT_KEY": key, "TIKTOK_CLIENT_SECRET": secret})
         KEY, SECRET = key, secret
         sessions.clear()
 
@@ -130,10 +129,7 @@ async def finish(request: Request, state: str, code: str):
             auth = await token(client, **grant_kwargs)
         except (httpx.HTTPError, KeyError, ValueError, TypeError):
             raise HTTPException(400, "Không lấy được quyền TikTok. Kiểm tra ba quyền và Redirect URI.") from None
-        with db() as con:
-            con.execute("""INSERT INTO accounts(id, credentials) VALUES(?,?)
-                           ON CONFLICT(id) DO UPDATE SET credentials=excluded.credentials""",
-                        (auth["open_id"], json.dumps(auth)))
+        await asyncio.to_thread(backend().save_credentials, auth, connect=True)
         await collect(client, auth)
 
 
@@ -146,8 +142,7 @@ async def fresh_token(client, auth):
     if new["open_id"] != auth["open_id"]:
         raise ValueError("Account changed")
     # Commit rotating credentials even if the subsequent video fetch fails.
-    with db() as con:
-        con.execute("UPDATE accounts SET credentials=? WHERE id=?", (json.dumps(new), auth["open_id"]))
+    await asyncio.to_thread(backend().save_credentials, new)
     return new["access_token"]
 
 
@@ -185,44 +180,33 @@ async def collect(client, auth):
                                      params={"fields": fields}))["user"]
         if user["open_id"] != account:
             raise ValueError("Account changed")
-        with db() as con:
-            con.execute("INSERT OR REPLACE INTO history VALUES(?,?,?,?,?)",
-                        (account, today().isoformat(), user["follower_count"],
-                         user["likes_count"], user["video_count"]))
-            con.execute("UPDATE accounts SET name=?,avatar=?,updated=? WHERE id=?",
-                        (user["display_name"], user.get("avatar_url"), time.time(), account))
+        await asyncio.to_thread(backend().save_stats, account, user)
         error = "Đã lấy số liệu kênh, chưa cập nhật được danh sách video."
         items = await videos(client, headers)
-        with db() as con:
-            con.execute("UPDATE accounts SET videos=?,error=NULL WHERE id=?", (json.dumps(items), account))
+        await asyncio.to_thread(backend().save_videos, account, items)
     except (httpx.HTTPError, KeyError, ValueError, TypeError):
-        with db() as con:
-            con.execute("UPDATE accounts SET error=? WHERE id=?", (error, account))
+        await asyncio.to_thread(backend().save_error, account, error)
 
 
 async def sync():
     if not configured():
         return
     async with lock, httpx.AsyncClient(timeout=25) as client:
-        with db() as con:
-            accounts = [json.loads(row[0]) for row in con.execute("SELECT credentials FROM accounts")]
+        accounts = await asyncio.to_thread(backend().credentials)
         for auth in accounts:
             await collect(client, auth)
 
 
 async def disconnect(account: str):
     async with lock, httpx.AsyncClient(timeout=25) as client:
-        with db() as con:
-            row = con.execute("SELECT credentials FROM accounts WHERE id=?", (account,)).fetchone()
+        row = await asyncio.to_thread(backend().credentials, account)
         if not row:
             raise HTTPException(404, "Không tìm thấy kênh.")
         try:
-            access = await fresh_token(client, json.loads(row[0]))
+            access = await fresh_token(client, row[0])
             response = await client.post(API + "oauth/revoke/",
                                          data=dict(client_key=KEY, client_secret=SECRET, token=access))
             response.raise_for_status()
         except (httpx.HTTPError, KeyError, ValueError, TypeError):
             raise HTTPException(409, "Không thu hồi được quyền. Kết nối lại rồi thử lại.") from None
-        with db() as con:
-            con.execute("DELETE FROM accounts WHERE id=?", (account,))
-            con.execute("DELETE FROM history WHERE account=?", (account,))
+        await asyncio.to_thread(backend().remove_account, account)

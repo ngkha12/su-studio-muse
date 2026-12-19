@@ -4,6 +4,32 @@ Mở Su Studio như thường lệ, chọn **Dashboard** hoặc truy cập [TikT
 
 Nút mặt trăng hoặc mặt trời trên thanh điều hướng đổi giao diện sáng và tối cho cả hai tab. Lần đầu mở, dashboard theo giao diện của hệ điều hành. Trình duyệt ghi nhớ lựa chọn của bạn.
 
+## Dashboard trên Vercel
+
+[Office](https://su-stu.vercel.app/dashboard#office) dùng Cloud Firestore của dự án `su-stu`, database `(default)` ở Singapore. Tài liệu `studio/dashboard` giữ hồ sơ Muse và mốc cập nhật. Các collection bên dưới giữ báo cáo, mã phiên bản đã đọc, tài khoản TikTok, lịch sử ngày và dữ liệu video. Bản local dùng SQLite riêng. Deploy không chạy lại bước nhập dữ liệu.
+
+- Backend kiểm tra Firebase Auth và cần `FIREBASE_API_KEY`, `FIREBASE_ALLOWED_EMAIL` và `MUSE_REPORTS_REPO`. File `firestore.rules` khóa toàn bộ truy cập từ client trong database này.
+- Backend dùng OIDC của Vercel và Google Workload Identity Federation. Provider `su-vercel/providers/su-dashboard` chỉ nhận production của dự án này. Quyền `roles/datastore.user` giới hạn theo database. Nếu chuyển dự án cần cấu hình lại IAM, `FIREBASE_PROJECT_ID` và `FIRESTORE_PROVIDER`.
+- Repo riêng lưu bản gốc. Workflow [Deliver Muse reports to Firebase](https://github.com/ngkha12/su-studio-reports/actions/workflows/deliver.yml) gửi báo cáo sau khi workflow nhận báo cáo thành công. Sao chép [deliver.yml](integrations/muse/deliver.yml) vào `.github/workflows/` của repo đó khi cài đặt lại. Đặt cùng một secret ngẫu nhiên `MUSE_ARCHIVE_KEY` trong GitHub Actions của repo riêng và Vercel Production. Khóa này chỉ dùng để gửi báo cáo. Production không cần token đọc repo.
+- Khi một lượt gửi lỗi, chạy **Run workflow** trên nhánh main của workflow gửi để đồng bộ lại kho. Cùng đường dẫn và Git blob ID sẽ giữ trạng thái đã đọc. Thay đổi nội dung sẽ đánh dấu chưa đọc. Nút **Làm mới** tải lại dữ liệu Firestore.
+- Cấu hình `TIKTOK_CLIENT_KEY` và `TIKTOK_CLIENT_SECRET` ở Vercel. Khi dashboard hoạt động, server kiểm tra đến hạn đồng bộ mỗi giờ. Cần kết nối lại nếu không còn phiên từ lần triển khai trước.
+
+### Nhập lần đầu từ một bản sao SQLite
+
+Lệnh bên dưới dành cho database mới, cần gcloud có quyền ghi. Lệnh chỉ đọc bản sao, tạo dữ liệu trong một batch và từ chối ghi đè nếu đã có dashboard. Với lượng dữ liệu vượt giới hạn một batch của Firestore, cần tách đợt nhập trước khi thực hiện. Bảo vệ bản sao vì có thể chứa phiên OAuth. Bảo vệ chống xóa database vẫn cần đi kèm sao lưu dữ liệu.
+
+```sh
+python -m pip install -r backend/requirements.txt
+python -m backend.dashboard.migrate /path/to/dashboard.sqlite.bak --repo ngkha12/su-studio-reports --project su-stu
+```
+
+Kiểm thử khi Firestore Emulator đang chạy tại cổng 8789.
+
+```sh
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8789 python -m unittest discover -s tests -p 'test_dashboard*.py'
+node --test tests/dashboard.test.mjs
+```
+
 ## Thiết lập TikTok trên máy Mac
 
 1. Đăng nhập [TikTok for Developers](https://developers.tiktok.com/apps/) và tạo app trong **Manage apps → Connect an app**. Chọn nền tảng **Desktop** cho bản Studio chạy cục bộ. Cung cấp thông tin và website chính thức của bạn nếu cổng đăng ký yêu cầu. [Hướng dẫn đăng ký ứng dụng](https://developers.tiktok.com/docs/en/getting-started-create-an-app).

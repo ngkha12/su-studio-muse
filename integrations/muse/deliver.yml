@@ -1,0 +1,63 @@
+name: Deliver Muse reports to Firebase
+on:
+  workflow_run:
+    workflows: ["Muse work report"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["reports/**/*.json"]
+
+permissions:
+  contents: read
+
+jobs:
+  deliver:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Send archived blobs and verify Git IDs
+        env:
+          MUSE_ARCHIVE_KEY: ${{ secrets.MUSE_ARCHIVE_KEY }}
+          REPORT_RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess, time, urllib.request
+          from urllib.error import URLError
+
+          run = os.environ.get("REPORT_RUN")
+          url = "https://su-stu.vercel.app/api/dashboard/archive"
+          tree = subprocess.check_output(["git", "ls-tree", "-r", "HEAD", "reports/"]).decode()
+          count = 0
+          for row in tree.splitlines():
+              meta, path = row.split("\t", 1)
+              if not re.fullmatch(r"reports/\d{4}/\d{2}/[A-Za-z0-9_-]{1,128}\.json", path):
+                  continue
+              if run and not path.endswith("-" + run + ".json"):
+                  continue
+              sha = meta.split()[-1]
+              raw = subprocess.check_output(["git", "cat-file", "blob", sha])
+              req = urllib.request.Request(url, data=raw, headers={
+                  "Authorization": "Bearer " + os.environ["MUSE_ARCHIVE_KEY"],
+                  "Content-Type": "application/json", "X-Report-Path": path})
+              for attempt in range(4):
+                  try:
+                      with urllib.request.urlopen(req, timeout=45) as res:
+                          if json.load(res)["sha"] != sha:
+                              raise RuntimeError("Unexpected Git ID")
+                      count += 1
+                      break
+                  except (URLError, TimeoutError):
+                      if attempt == 3:
+                          raise
+                      time.sleep(2 ** attempt)
+          if run and not count:
+              raise RuntimeError("Missing report for completed run")
+          print(f"Verified {count} report(s)")
+          PY

@@ -1,11 +1,16 @@
 import asyncio
+import hashlib
+import json
 import logging
 import os
+import re
+import secrets
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Literal
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -18,8 +23,8 @@ FIREBASE_ALLOWED_EMAIL = os.getenv("FIREBASE_ALLOWED_EMAIL", "").strip()
 async def _verify_firebase(request: Request):
     # Khi chạy production có cấu hình FIREBASE_API_KEY, xác thực ID token trực tiếp với Firebase Auth.
     api_key = FIREBASE_API_KEY or os.getenv("FIREBASE_API_KEY", "").strip()
-    if not api_key:
-        return
+    if not api_key or not (FIREBASE_ALLOWED_EMAIL or os.getenv("FIREBASE_ALLOWED_EMAIL", "").strip()):
+        raise HTTPException(503, "Thiếu cấu hình xác thực dashboard.")
     auth = request.headers.get("authorization", "")
     if not auth.startswith("Bearer "):
         raise HTTPException(401, "Vui lòng đăng nhập.")
@@ -77,6 +82,9 @@ async def poll(action, interval):
 @asynccontextmanager
 async def lifespan(app):
     store.init()
+    if os.getenv("VERCEL"):
+        yield
+        return
     tasks = [asyncio.create_task(poll(github.pull, 300)), asyncio.create_task(poll(tiktok.sync, 3600))]
     try:
         yield
@@ -89,16 +97,31 @@ async def lifespan(app):
 router = APIRouter(prefix="/api/dashboard", dependencies=[Depends(local_only)], lifespan=lifespan)
 
 
-@router.get("")
 async def overview():
-    if os.getenv("VERCEL") and github.REPO and github.status["updated"] is None:
-        await github.pull()
-    return {**store.view(github.REPO), "github": github.status, "configured": tiktok.configured()}
+    data = await asyncio.to_thread(store.backend().view, github.REPO)
+    data.setdefault("github", github.status.copy())
+    return {**data, "configured": tiktok.configured(), "managed": bool(os.getenv("VERCEL"))}
+
+
+@router.get("")
+async def dashboard(request: Request, response: Response, tasks: BackgroundTasks):
+    if os.getenv("VERCEL"):
+        version, due = await asyncio.to_thread(store.backend().revision, tiktok.configured())
+        if due:
+            tasks.add_task(tiktok.sync)
+        etag = f'"{version}-{store.today()}-{github.REPO}-{tiktok.configured()}"'
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers={"Cache-Control": "no-store", "ETag": etag})
+        response.headers["ETag"] = etag
+    return await overview()
 
 
 @router.post("/sync/{source}")
 async def sync(source: Literal["github", "tiktok"]):
-    await (github.pull() if source == "github" else tiktok.sync())
+    if source == "tiktok":
+        await tiktok.sync()
+    elif not os.getenv("VERCEL"):
+        await github.pull()
     return await overview()
 
 
@@ -109,10 +132,7 @@ class ReportRef(BaseModel):
 
 @router.post("/reports/read")
 async def mark_read(ref: ReportRef):
-    with store.db() as con:
-        con.execute("""INSERT OR REPLACE INTO report_reads(repo,path,sha)
-                       SELECT repo,path,sha FROM reports WHERE repo=? AND path=? AND sha=?""",
-                    (github.REPO, ref.path, ref.sha))
+    await asyncio.to_thread(store.backend().mark_read, github.REPO, ref.path, ref.sha)
     return await overview()
 
 
@@ -128,17 +148,8 @@ class Profile(BaseModel):
 async def edit(agent: str, profile: Profile):
     if agent not in store.STAFF:
         raise HTTPException(404, "Không tìm thấy Muse.")
-    with store.db() as con:
-        code = profile.code
-        if code:
-            conflict = con.execute("SELECT 1 FROM staff WHERE code=? AND id!=?", (code, agent)).fetchone()
-            if conflict:
-                raise HTTPException(409, "Mã nhân sự này đã được dùng cho Muse khác.")
-            con.execute("UPDATE staff SET name=?, role=?, color=?, code=? WHERE id=?",
-                        (profile.name, profile.role, profile.color, code, agent))
-        else:
-            con.execute("UPDATE staff SET name=?, role=?, color=? WHERE id=?",
-                        (profile.name, profile.role, profile.color, agent))
+    if not await asyncio.to_thread(store.backend().save_profile, agent, profile):
+        raise HTTPException(409, "Mã nhân sự này đã được dùng cho Muse khác.")
     return await overview()
 
 
@@ -178,3 +189,33 @@ async def callback(request: Request, state: str = "", code: str = ""):
 
 router.add_api_route("/tiktok/start", tiktok.authorize, methods=["POST"])
 router.add_api_route("/tiktok/{account}", tiktok.disconnect, methods=["DELETE"])
+
+# A separate write-only API for the private archive workflow. Never accepts
+# this credential for human dashboard requests or returns report contents.
+@login.post("/api/dashboard/archive", include_in_schema=False)
+async def archive(request: Request):
+    key = os.getenv("MUSE_ARCHIVE_KEY", "").strip()
+    auth = request.headers.get("authorization", "")
+    if (not os.getenv("VERCEL") or not key or not github.REPO
+            or not secrets.compare_digest(auth.encode(), ("Bearer " + key).encode())):
+        raise HTTPException(403, "Không có quyền gửi báo cáo.")
+    path = request.headers.get("x-report-path", "")
+    if not re.fullmatch(r"reports/[0-9]{4}/[0-9]{2}/[A-Za-z0-9_-]{1,128}\.json", path):
+        raise HTTPException(422, "Đường dẫn không hợp lệ.")
+    raw = await request.body()
+    if len(raw) > 524288:
+        raise HTTPException(413, "Báo cáo vượt quá 512 KiB.")
+    try:
+        report = json.loads(raw)
+        stamp = datetime.fromisoformat(report["received_at"]).timestamp()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", report["agent"]):
+            raise ValueError()
+        if not any(isinstance(report.get(k), str) and report[k].strip() for k in ("summary", "content")):
+            raise ValueError()
+        payload = json.dumps(report, allow_nan=False, ensure_ascii=False)
+    except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
+        raise HTTPException(422, "Báo cáo không hợp lệ.") from None
+    # Git blob identifier is identical to the original SQLite cache key.
+    sha = hashlib.sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
+    await asyncio.to_thread(store.backend().save_report, github.REPO, path, sha, stamp, payload)
+    return {"sha": sha}
