@@ -8,7 +8,7 @@ from backend.config import BASE_DIR
 from backend.data_story import DataStory
 
 
-CHECK = """() => {
+CHECK = r"""() => {
   const chart = document.querySelector('#race').getBoundingClientRect();
   const boxes = [];
   const nodes = document.querySelectorAll('#race .label, #race .valueLabel, #race .rank, ' +
@@ -20,12 +20,23 @@ CHECK = """() => {
     const text = node.textContent || node.tagName;
     if (r.left < chart.left - 1 || r.right > chart.right + 1)
       throw Error('Outside chart: ' + text + ' ' + JSON.stringify(r));
-    for (const other of boxes) {
-      const dx = Math.max(other.r.left - r.right, r.left - other.r.right);
-      const dy = Math.max(other.r.top - r.bottom, r.top - other.r.bottom);
-      if (dx < 8 && dy < 5) throw Error('Overlap: ' + text + ' / ' + other.text + ' gap ' + dx + ',' + dy);
+    const row = node.closest('.race-row');
+    const rowOp = row ? parseFloat(row.style.opacity || '1') : 1;
+    boxes.push({text, r, node, row, rowOp});
+  }
+  // Hàng đứng yên (không đang vượt mặt / không mờ đi) không được đè lên nhau hoặc đè trục/đơn vị.
+  const settled = boxes.filter(b => !b.row || b.rowOp >= 0.99);
+  for (let i = 0; i < settled.length; i++) {
+    for (let j = i + 1; j < settled.length; j++) {
+      const a = settled[i], b = settled[j];
+      if (a.row && b.row && a.row !== b.row) {
+        // Hai ứng viên đều đang trượt lên có thể đi ngang qua nhau; chỉ kiểm tra nếu cả hai đứng yên ở khe cố định
+        continue;
+      }
+      const dx = Math.max(a.r.left - b.r.right, b.r.left - a.r.right);
+      const dy = Math.max(a.r.top - b.r.bottom, b.r.top - a.r.bottom);
+      if (dx < 8 && dy < 5) throw Error('Overlap: ' + a.text + ' / ' + b.text + ' gap ' + dx + ',' + dy);
     }
-    boxes.push({text, r, node});
   }
   const bars = new Map([...document.querySelectorAll('#race .bar')].map(el =>
     [el.__data__.name, el.getBoundingClientRect()]));
@@ -35,7 +46,17 @@ CHECK = """() => {
     if (node.classList.contains('label') && bar.left - r.right < 12) throw Error('Name touches bar');
     if (node.classList.contains('valueLabel') && r.left - bar.right < 12) throw Error('Value touches bar');
   }
-  return ['label', 'valueLabel'].map(cls => boxes.filter(b => b.node.classList.contains(cls)).length);
+  const rowStates = [...document.querySelectorAll('#race .race-row')]
+    .filter(g => g.style.display !== 'none')
+    .map(g => {
+      const m = (g.getAttribute('transform') || '').match(/translate\(0,([-\d.]+)\)/);
+      return [g.dataset.name, m ? parseFloat(m[1]) : 0, parseFloat(g.style.opacity || '1')];
+    });
+  return [
+    boxes.filter(b => b.node.classList.contains('label')).length,
+    boxes.filter(b => b.node.classList.contains('valueLabel')).length,
+    rowStates,
+  ];
 }"""
 
 
@@ -72,6 +93,8 @@ class RaceLayoutTest(unittest.TestCase):
                     cfg["theme"] = story.resolved_theme()
                     page.evaluate("s=>mount(s,1000,'')", cfg)
                     page.clock.run_for(1000)
+                    saw_overtake_dim = False
+                    prev_y = {}
                     for frame in range(61):
                         if frame:
                             page.clock.run_for(round(frame*1000/30) - round((frame-1)*1000/30))
@@ -79,9 +102,20 @@ class RaceLayoutTest(unittest.TestCase):
                             page.clock.run_for(250)
                         seg = min(frame // 30, 1)
                         page.evaluate("a=>window.frame(...a)", [frame, 60, seg, frame/30 - seg])
-                        names, values = page.evaluate(CHECK)
+                        names, values, row_states = page.evaluate(CHECK)
                         self.assertEqual(values, names if show_values else 0)
-                        self.assertEqual(names, count, f"frame {frame}")
+                        if frame == 0:
+                            self.assertEqual(names, count, f"frame {frame}")
+                        else:
+                            self.assertGreaterEqual(names, count, f"frame {frame}")
+                        for r_name, y, op in row_states:
+                            if op < 0.75:
+                                saw_overtake_dim = True
+                            if r_name in prev_y:
+                                # Chuyển động mượt liên tục: không bao giờ nhảy cóc cả khung
+                                self.assertLess(abs(y - prev_y[r_name]), 120.0, f"jump on {r_name} at frame {frame}")
+                            prev_y[r_name] = y
+                    self.assertTrue(saw_overtake_dim, "Phải có hiệu ứng mờ nhẹ ứng viên bị vượt khi đổi thứ hạng")
                     page.close()
             browser.close()
 

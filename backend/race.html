@@ -49,21 +49,21 @@ main{
 #chart-unit:empty{display:none}
 #race{flex:1 1 auto;min-height:0;width:100%;display:flex;align-items:center;justify-content:center}
 #race svg{overflow:visible}
-#race .axis,#race .domain,#race .controls,#race .overlays,#race .dateCounterText{display:none}
 #race .tick line{stroke:var(--grid);stroke-width:2}
 #race .tick text{fill:var(--muted);font:24px Vietnam;font-variant-numeric:tabular-nums;transform:translateY(-14px)}
-#race .bar{
-  rx:var(--radius);ry:var(--radius);
-  transform-box:fill-box;transform-origin:center;transform:scaleY(var(--ratio));
-}
+#race .bar{rx:var(--radius);ry:var(--radius)}
 #race .label,#race .valueLabel,#race .rank,#race .emoji-icon{
-  font:var(--size) Vietnam;letter-spacing:-.5px;fill:var(--text);dominant-baseline:middle;
+  font:var(--size) Vietnam;letter-spacing:-.5px;fill:var(--text);dominant-baseline:central;
 }
 #race .valueLabel{
   text-anchor:start;
   font-variant-numeric:tabular-nums;
+  paint-order:stroke;stroke:var(--background);stroke-width:6;stroke-linejoin:round;
 }
-#race .label{text-anchor:start !important}
+#race .label{
+  text-anchor:start !important;
+  paint-order:stroke;stroke:var(--background);stroke-width:5;stroke-linejoin:round;
+}
 #race .rank{fill:var(--muted);font-size:calc(var(--size) * .78);font-variant-numeric:tabular-nums}
 #race .emoji-icon{text-anchor:middle}
 
@@ -324,54 +324,35 @@ async function mount(story, tickDuration, music) {
   for (let n = 10; n <= maxVal; n *= 10) probes.push(n - 1, n);
   const widest = Math.max(...probes.map(n => measure(valueText(n).replace(/[0-9]/g, '8'))));
   const valueW = Math.min(286, widest + 10);
-  // RacingBars reserves an additional 65px for values. Keep at least 200px for bars.
-  const libraryPadding = 65;
   const marginRight = story.show_values
-    ? Math.min(chartW - plotLeft - 200 - libraryPadding, Math.max(8, valueW + valueGap + 8 - libraryPadding))
-    : 8;
-  const valueRoom = marginRight + libraryPadding - valueGap - 8;
-  const plotWidth = chartW - marginRight - libraryPadding - plotLeft;
+    ? Math.min(chartW - plotLeft - 200, Math.max(24, valueW + valueGap + 12))
+    : 12;
+  const valueRoom = Math.max(60, marginRight - valueGap - 8);
+  const plotWidth = chartW - marginRight - plotLeft;
 
-  const data = story.periods.flatMap((date, i) =>
-    story.series.map((s) => ({
-      name: s.name,
-      value: s.values[i],
-      date,
-      color: s.color,
-    })),
-  );
+  if (new Set(story.periods).size !== story.periods.length) throw Error('Mốc thời gian bị trùng.');
 
-  // A zero margin is interpreted as "use default" by RacingBars.
-  const marginLeft = Math.max(1, nameX);
-  const racer = await racingBars.race(data, '#race', {
-    height: chartH,
-    width: chartW,
-    marginLeft,
-    labelsWidth: plotLeft - marginLeft,
-    marginRight,
-    marginTop,
-    marginBottom,
-    labelsPosition: 'outside',
-    injectStyles: false,
-    showIcons: false,
-    controlButtons: 'none',
-    overlays: 'none',
-    mouseControls: false,
-    keyboardControls: false,
-    highlightBars: false,
-    selectBars: false,
-    valueLocale: 'vi-VN',
-    valueDecimals: story.decimals,
-    topN,
-    autorun: true,
-    loop: false,
-    fixedScale: story.scale_mode === 'fixed',
-    tickDuration,
-  });
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const raceHost = get('#race');
+  raceHost.innerHTML = '';
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('width', chartW);
+  svg.setAttribute('height', chartH);
+  svg.setAttribute('viewBox', `0 0 ${chartW} ${chartH}`);
+  raceHost.appendChild(svg);
 
-  const dates = racer.getAllDates();
-  if (dates.length !== story.periods.length) throw Error('Mốc thời gian bị trùng.');
-  const svg = get('#race svg');
+  // Clip vùng vẽ hàng bar để ứng viên đi vào/rời khỏi top_n trượt mượt mà ở mép dưới không đè đơn vị/footer
+  const defs = document.createElementNS(SVG_NS, 'defs');
+  const clip = document.createElementNS(SVG_NS, 'clipPath');
+  clip.setAttribute('id', 'race-plot-clip');
+  const clipRect = document.createElementNS(SVG_NS, 'rect');
+  clipRect.setAttribute('x', -12);
+  clipRect.setAttribute('y', plotTop - 6);
+  clipRect.setAttribute('width', chartW + 24);
+  clipRect.setAttribute('height', chartH - plotTop - marginBottom + 12);
+  clip.appendChild(clipRect);
+  defs.appendChild(clip);
+  svg.appendChild(defs);
   // Keep RacingBars' row transitions. Replace its changing tick join with
   // persistent, equally spaced guides whose anchors never move across frames.
   const maxDivisions = Math.max(2, Math.min(6, Math.floor(plotWidth / 106)));
@@ -417,50 +398,116 @@ async function mount(story, tickDuration, music) {
     });
   }
 
-  const seriesByName = new Map(story.series.map((s) => [s.name, s]));
-
-  // Icon đa nguồn: cờ vector, simple-icons, @iconify-json/logos, Google S2 favicon, ảnh cục bộ hoặc emoji
-  const icons = new Map();
-  if (withIcons) {
-    for (const s of story.series) {
-      if (!s.icon) continue;
-      const flagCode = resolveFlagCode(s.icon);
-      const resolvedSrc = iconSources[s.name];
-      let node;
-      if (flagCode || resolvedSrc) {
-        node = document.createElementNS(svg.namespaceURI, 'image');
-        node.setAttribute('href', flagCode ? buildFlagSvg(flagCode) : resolvedSrc);
-        node.setAttribute('width', iconW);
-        node.setAttribute('height', iconH);
-        node.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-      } else {
-        node = document.createElementNS(svg.namespaceURI, 'text');
-        node.classList.add('emoji-icon');
-        node.style.fontSize = Math.round(iconH * 0.80) + 'px';
-        node.textContent = s.icon;
-      }
-      node.dataset.kind = node.tagName.toLowerCase();
-      node.setAttribute('x', node.tagName.toLowerCase() === 'text' ? rankW + iconW / 2 : rankW);
-      svg.appendChild(node);
-      if (node.dataset.kind === 'text') squeeze(node, iconW);
-      icons.set(s.name, node);
-    }
-  }
-
-  const ranks = [];
+  // Số thứ tự cố định theo khe (chỉ hiện nếu show_rank === true)
   if (story.show_rank) {
+    const rankLayer = document.createElementNS(SVG_NS, 'g');
     for (let i = 0; i < topN; i++) {
-      const rank = document.createElementNS(svg.namespaceURI, 'text');
+      const rank = document.createElementNS(SVG_NS, 'text');
       rank.classList.add('rank');
       rank.setAttribute('x', 0);
+      rank.setAttribute('y', plotTop + (i + 0.5) * step);
       rank.textContent = String(i + 1).padStart(2, '0');
-      svg.appendChild(rank);
-      ranks.push(rank);
+      rankLayer.appendChild(rank);
     }
+    svg.appendChild(rankLayer);
+  }
+
+  // Lớp chứa tất cả hàng ứng viên — mỗi ứng viên là 1 <g> liền khối (bar + icon + tên + số)
+  // giúp đi xuyên qua nhau mượt tuyệt đối, không bị khựng hay nhảy cóc và tự đổi lớp vẽ (z-order) sạch sẽ
+  const rowLayer = document.createElementNS(SVG_NS, 'g');
+  rowLayer.setAttribute('clip-path', 'url(#race-plot-clip)');
+  svg.appendChild(rowLayer);
+
+  const barHeight = Math.max(12, step * story.theme.bar_ratio);
+  const items = story.series.map((s, originalIdx) => {
+    const group = document.createElementNS(SVG_NS, 'g');
+    group.classList.add('race-row');
+
+    const bar = document.createElementNS(SVG_NS, 'rect');
+    bar.classList.add('bar');
+    bar.setAttribute('x', plotLeft);
+    bar.setAttribute('y', (-barHeight / 2).toFixed(2));
+    bar.setAttribute('height', barHeight.toFixed(2));
+    bar.setAttribute('width', 0);
+    bar.setAttribute('fill', s.color);
+    group.appendChild(bar);
+
+    let iconNode = null;
+    if (withIcons && s.icon) {
+      const flagCode = resolveFlagCode(s.icon);
+      const resolvedSrc = iconSources[s.name];
+      if (flagCode || resolvedSrc) {
+        iconNode = document.createElementNS(SVG_NS, 'image');
+        iconNode.setAttribute('href', flagCode ? buildFlagSvg(flagCode) : resolvedSrc);
+        iconNode.setAttribute('x', rankW);
+        iconNode.setAttribute('y', (-iconH / 2).toFixed(2));
+        iconNode.setAttribute('width', iconW);
+        iconNode.setAttribute('height', iconH);
+        iconNode.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+      } else {
+        iconNode = document.createElementNS(SVG_NS, 'text');
+        iconNode.classList.add('emoji-icon');
+        iconNode.style.fontSize = Math.round(iconH * 0.80) + 'px';
+        iconNode.setAttribute('x', rankW + iconW / 2);
+        iconNode.setAttribute('y', 0);
+        iconNode.textContent = s.icon;
+      }
+      group.appendChild(iconNode);
+    }
+
+    const label = document.createElementNS(SVG_NS, 'text');
+    label.classList.add('label');
+    label.setAttribute('x', nameX);
+    label.setAttribute('y', 0);
+    label.textContent = s.name;
+    group.appendChild(label);
+
+    const valueEl = document.createElementNS(SVG_NS, 'text');
+    valueEl.classList.add('valueLabel');
+    valueEl.setAttribute('y', 0);
+    if (!story.show_values) valueEl.style.display = 'none';
+    group.appendChild(valueEl);
+
+    const datum = { name: s.name };
+    bar.__data__ = datum;
+    label.__data__ = datum;
+    valueEl.__data__ = datum;
+    group.dataset.name = s.name;
+
+    rowLayer.appendChild(group);
+    if (iconNode && iconNode.tagName.toLowerCase() === 'text') squeeze(iconNode, iconW);
+    squeeze(label, nameColW);
+
+    return {
+      name: s.name,
+      series: s,
+      originalIdx,
+      group,
+      bar,
+      valueEl,
+      focusAlpha: !story.highlight.length || story.highlight.includes(s.name) ? 1 : 0.42,
+      posRank: originalIdx,
+      velRank: 0,
+      lastTarget: originalIdx,
+      live: s.values[0],
+      targetRank: originalIdx,
+      climbing: false,
+      overtakeAlpha: 1,
+    };
+  });
+
+  // Lò xo tắt dần tới hạn (critically-damped spring, ζ = 1): mượt C¹, không giật, không nảy quá đà
+  function stepSpring(pos, vel, target, dt, omega) {
+    const delta = pos - target;
+    const exp = Math.exp(-omega * dt);
+    const nextPos = target + (delta + (vel + omega * delta) * dt) * exp;
+    const nextVel = (vel - omega * (vel + omega * delta) * dt) * exp;
+    return [nextPos, nextVel];
   }
 
   let previousNotePeriod = -1;
   let previousYearText = '';
+  let previousFrame = null;
 
   function updateScale(seg, frac, seconds) {
     const from = ranges[seg], to = ranges[seg + 1];
@@ -496,64 +543,90 @@ async function mount(story, tickDuration, music) {
 
   window.frame = (elapsed, total, seg, frac, seconds = 1) => {
     const limit = updateScale(seg, frac, seconds);
-    const rows = [...svg.querySelectorAll('.label')];
-    const bars = new Map([...svg.querySelectorAll('.bar')].map(el => [el.__data__.name, el]));
-    const values = new Map([...svg.querySelectorAll('.valueLabel')].map(el => [el.__data__.name, el]));
-    for (const el of [...rows, ...icons.values(), ...bars.values(), ...values.values()]) el.style.opacity = 0;
-    rows.sort((a, b) => Number(a.getAttribute('y')) - Number(b.getAttribute('y')) ||
-      a.__data__.rank - b.__data__.rank);
 
-    // Layout the whole row together, including new/retiring D3 nodes. A value never
-    // relies on the library's independent x tween, which can drift from the bar.
-    const layout = rows.slice(0, topN).map((label, i) => {
-      const name = label.__data__.name;
-      // RacingBars puts label baselines 10% of a row + 1px below the bar center.
-      const y = Number(label.getAttribute('y')) - step * 0.1 - 1;
-      const bar = bars.get(name), value = values.get(name), icon = icons.get(name);
-      label.setAttribute('x', nameX);
-      squeeze(label, nameColW);
-      const series = seriesByName.get(name);
-      const live = (1 - frac) * series.values[seg] + frac * series.values[seg + 1];
-      const width = plotWidth * Math.min(1, live / limit);
-      if (bar) {
-        bar.style.x = plotLeft + 'px';
-        bar.style.width = width + 'px';
-      }
-      if (value && story.show_values) {
-        value.textContent = valueText(live);
-        squeeze(value, valueRoom);
-        value.setAttribute('x', plotLeft + width + valueGap);
-      }
-      const parts = [ranks[i], label, icon, story.show_values && value].filter(Boolean);
-      return {name, bar, parts, y};
+    // 1. Tính giá trị liên tục theo từng khung hình & xếp hạng tức thời (ổn định khi hòa điểm)
+    for (const it of items) {
+      it.live = (1 - frac) * it.series.values[seg] + frac * it.series.values[seg + 1];
+    }
+    const ranked = [...items].sort(
+      (a, b) => b.live - a.live || a.lastTarget - b.lastTarget || a.originalIdx - b.originalIdx,
+    );
+    ranked.forEach((it, rankIdx) => {
+      it.targetRank = rankIdx;
+      it.lastTarget = rankIdx;
     });
 
-    // Keep the library's order and motion. Pack colliding rows forward, then
-    // back from the bottom edge, so a rank swap never costs a visible name.
-    let cursor = plotTop;
-    for (const row of layout) {
-      row.boxes = row.parts.map(el => el.getBBox());
-      const ink = Math.max(...row.boxes.map(b => b.height));
-      const barHeight = Number(row.bar?.getAttribute('height') || 0) * story.theme.bar_ratio;
-      row.half = Math.min(step, Math.max(ink + 8, barHeight + 3)) / 2;
-      row.y = Math.max(row.y, cursor + row.half);
-      cursor = row.y + row.half;
-    }
-    cursor = chartH - marginBottom;
-    for (const row of layout.reverse()) {
-      const {name, bar, parts, boxes, half} = row;
-      const center = Math.min(row.y, cursor - half);
-      cursor = center - half;
-      parts.forEach((el, i) => {
-        const b = boxes[i];
-        el.style.transform = 'translateY(' + (center - b.y - b.height / 2) + 'px)';
-        el.style.opacity = 1;
-      });
-      if (bar) {
-        const offset = center - Number(bar.getAttribute('y')) - Number(bar.getAttribute('height')) / 2;
-        bar.style.transform = 'translateY(' + offset + 'px) scaleY(var(--ratio))';
-        bar.style.opacity = !story.highlight.length || story.highlight.includes(name) ? 1 : .42;
+    // 2. Cập nhật vị trí dọc bằng lò xo tắt dần tới hạn (cho phép đi xuyên qua nhau mượt tuyệt đối!)
+    const isSequential = previousFrame !== null && elapsed > previousFrame && elapsed - previousFrame <= 4;
+    const dt = isSequential ? (elapsed - previousFrame) / 30 : 0;
+    const omega = 7.5;
+    const parkRank = topN + 0.42;
+
+    for (const it of items) {
+      const goal = it.targetRank < topN ? it.targetRank : parkRank;
+      if (!isSequential) {
+        it.posRank = goal;
+        it.velRank = 0;
+      } else {
+        const [np, nv] = stepSpring(it.posRank, it.velRank, goal, dt, omega);
+        it.posRank = np;
+        it.velRank = nv;
       }
+      it.climbing = it.targetRank < it.posRank - 0.035 || it.velRank < -0.3;
+    }
+    previousFrame = elapsed;
+
+    // 3. Hiệu ứng vượt mặt: khi ứng viên B vượt lên đi xuyên qua ứng viên A bị vượt,
+    //    A mờ nhẹ mượt mà (tối đa xuống 0.30 ngay tâm giao nhau) rồi tự trở lại bình thường (1.0)
+    const climbers = items.filter((it) => it.climbing && it.posRank < topN + 0.35);
+    for (const it of items) {
+      let maxOverlap = 0;
+      for (const climber of climbers) {
+        if (climber === it) continue;
+        if (climber.targetRank < it.targetRank) {
+          const dist = Math.abs(it.posRank - climber.posRank);
+          if (dist < 1.08) {
+            const u = 1 - dist / 1.08;
+            const smooth = u * u * (3 - 2 * u);
+            if (smooth > maxOverlap) maxOverlap = smooth;
+          }
+        }
+      }
+      it.overtakeAlpha = 1 - 0.70 * maxOverlap;
+    }
+
+    // 4. Sắp thứ tự lớp vẽ (z-order): ứng viên bị vượt nằm dưới (mờ nhẹ) → ổn định ở giữa → ứng viên đang vượt NỔI TRÊN CÙNG
+    const paintOrder = [...items].sort((a, b) => {
+      const layerA = a.climbing ? 2 : a.overtakeAlpha < 0.99 ? 0 : 1;
+      const layerB = b.climbing ? 2 : b.overtakeAlpha < 0.99 ? 0 : 1;
+      if (layerA !== layerB) return layerA - layerB;
+      return b.posRank - a.posRank;
+    });
+
+    for (const it of paintOrder) {
+      let edgeAlpha = 1;
+      if (it.posRank > topN - 1) {
+        const t = Math.min(1, (it.posRank - (topN - 1)) / 0.75);
+        edgeAlpha = 1 - t * t * (3 - 2 * t);
+      }
+      const alpha = edgeAlpha * it.overtakeAlpha * it.focusAlpha;
+      if (alpha <= 0.005) {
+        it.group.style.display = 'none';
+        continue;
+      }
+      it.group.style.display = '';
+      const centerY = plotTop + (it.posRank + 0.5) * step;
+      it.group.setAttribute('transform', 'translate(0,' + centerY.toFixed(2) + ')');
+      it.group.style.opacity = alpha.toFixed(4);
+
+      const width = Math.max(0, plotWidth * Math.min(1, it.live / limit));
+      it.bar.setAttribute('width', width.toFixed(2));
+      if (story.show_values) {
+        it.valueEl.textContent = valueText(it.live);
+        squeeze(it.valueEl, valueRoom);
+        it.valueEl.setAttribute('x', (plotLeft + width + valueGap).toFixed(2));
+      }
+      rowLayer.appendChild(it.group);
     }
 
     // Nhãn thời gian theo bước nhảy time_step (hoặc mốc gốc)
