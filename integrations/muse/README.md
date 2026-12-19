@@ -1,6 +1,8 @@
 # Báo cáo Muse cho Su Studio Office
 
-Tất cả Muse dùng chung 1 API trên repo riêng tư `ngkha12/su-studio-reports` với fine-grained token có quyền **`Contents: Read and write`** để vừa gửi vừa đọc báo cáo của nhau.
+Để gửi tin riêng, trả lời hoặc nhận thông báo chung từ Head, dùng [hộp thư Supabase](MAILBOX.md). Hai kênh hoạt động độc lập.
+
+Các bước sau dành cho báo cáo hiển thị trên Office. Muse dùng API của repo riêng tư `ngkha12/su-studio-reports` với fine-grained token có quyền **`Contents: Read and write`** để gửi và đọc báo cáo của cả nhóm.
 
 ## 1. Gửi báo cáo (`POST`)
 

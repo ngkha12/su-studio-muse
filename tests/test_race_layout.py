@@ -230,3 +230,41 @@ class RaceLayoutTest(unittest.TestCase):
                     self.assertEqual(switches, changes)
                     page.close()
             browser.close()
+
+    def test_safe_zone_9_16(self):
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            for top_n in (5, 14):
+                with self.subTest(top_n=top_n):
+                    page = browser.new_page(viewport={"width": 1080, "height": 1920})
+                    page.goto((BASE_DIR / "backend/race.html").as_uri())
+                    rows = [dict(name=f"Mục {i}", color="#2563eb", values=[100 - i, 120 - i]) for i in range(top_n)]
+                    story = DataStory(
+                        title="Tiêu đề kiểm tra vùng an toàn",
+                        source_label="Nguồn mẫu",
+                        data_mode="absolute",
+                        periods=["2020", "2025"],
+                        notes={"2020": "Ghi chú kiểm tra mép trên."},
+                        series=rows,
+                        top_n=top_n,
+                    )
+                    cfg = story.model_dump()
+                    cfg["theme"] = story.resolved_theme()
+                    page.evaluate("s => mount(s, 1000, '')", cfg)
+                    box = page.evaluate("""() => {
+                        const note = document.querySelector('#note').getBoundingClientRect();
+                        const year = document.querySelector('#year').getBoundingClientRect();
+                        const h1 = document.querySelector('h1').getBoundingClientRect();
+                        const src = document.querySelector('#source').getBoundingClientRect();
+                        return {
+                            w: document.body.clientWidth,
+                            h: document.body.clientHeight,
+                            topContent: Math.min(note.top, year.top),
+                            bottomContent: Math.max(h1.bottom, src.bottom),
+                        };
+                    }""")
+                    self.assertEqual((box["w"], box["h"]), (1080, 1920))
+                    self.assertGreaterEqual(box["topContent"], 230)
+                    self.assertLessEqual(box["bottomContent"], 1640)
+                    page.close()
+            browser.close()

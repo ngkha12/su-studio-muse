@@ -129,36 +129,37 @@ function quiz(f, idx) {
 
   box(0, 0, 1080, 1920, pal.background);
 
-  // Header editorial tương phản cao (tiêu đề sáng/đậm rõ ràng, không chìm)
-  fit(story.title, 72, 150, 770, 92, 46, pal.title, 'left', 'Heavy');
-  text(idx + 1 + ' / ' + questions.length, 1008, 150, 34, pal.muted, 'right');
+  // Vùng an toàn TikTok 9:16 (1080×1920): chừa trống >= 230px phía trên và >= 350px phía dưới.
+  // Header editorial tương phản cao (mép trên >= 232px, không bị dính thanh điều hướng TikTok)
+  fit(story.title, 72, 276, 770, 88, 46, pal.title, 'left', 'Heavy');
+  text(idx + 1 + ' / ' + questions.length, 1008, 276, 34, pal.muted, 'right');
   const span = 936 / questions.length;
   questions.forEach((_, i) => {
     const active = i === idx;
     const fill = i < idx || (active && shown) ? pal.accent : active ? pal.title : pal.border;
-    box(72 + i * span, 218, span - 8, 6, fill, 3);
+    box(72 + i * span, 334, span - 8, 6, fill, 3);
   });
 
-  // Câu hỏi nổi bật, cỡ lớn, tương phản tuyệt đối
-  fit(q.question, 72, 424 + 16 * (1 - ease(elapsed / 8)), 936, 310, 78, pal.question, 'left', 'Heavy');
+  // Câu hỏi nổi bật, cỡ lớn, tương phản tuyệt đối (y = 362..610)
+  fit(q.question, 72, 486 + 16 * (1 - ease(elapsed / 8)), 936, 248, 72, pal.question, 'left', 'Heavy');
 
-  // 2–5 phương án sạch, có độ tương phản rõ khi mở đáp án
-  const row = 716 / q.options.length,
-    h = Math.min(168, row - 20);
-  const top = 632 + (5 - q.options.length) * 14;
+  // 2–5 phương án sạch, có độ tương phản rõ khi mở đáp án (y = 634..1282)
+  const row = 648 / q.options.length,
+    h = Math.min(152, row - 18);
+  const top = 634 + (5 - q.options.length) * 10;
   q.options.forEach((value, i) => {
     const letter = String.fromCharCode(65 + i);
     const correct = shown && letter === q.answer;
     const enter = ease((elapsed - 1.4 * i) / 7);
-    const y = top + i * Math.min(row, 200) + (1 - enter) * 22;
+    const y = top + i * Math.min(row, 184) + (1 - enter) * 22;
     const pulse = correct ? Math.sin(pop * Math.PI) * 6 : 0;
     g.save();
     g.globalAlpha = (0.3 + 0.7 * enter) * (shown && !correct ? 0.38 : 1);
     box(72 - pulse, y, 936 + 2 * pulse, h, correct ? pal.correct_bg : pal.surface, 16);
     if (!correct) strokeRoundRect(72, y, 936, h, 16, pal.border, 2);
-    disk(146, y + h / 2, 35, correct ? (story.theme_mode === 'light' ? '#FFFFFF22' : '#0000001A') : pal.badge_bg);
-    text(letter, 146, y + h / 2 + 1, 35, correct ? pal.correct_text : pal.text, 'center', 'Heavy');
-    fit(value, 210, y + h / 2, correct ? 662 : 750, h - 22, 48, correct ? pal.correct_text : pal.text);
+    disk(146, y + h / 2, 33, correct ? (story.theme_mode === 'light' ? '#FFFFFF22' : '#0000001A') : pal.badge_bg);
+    text(letter, 146, y + h / 2 + 1, 33, correct ? pal.correct_text : pal.text, 'center', 'Heavy');
+    fit(value, 210, y + h / 2, correct ? 662 : 750, h - 22, 46, correct ? pal.correct_text : pal.text);
     if (correct) {
       g.strokeStyle = pal.correct_check || pal.correct_text;
       g.lineWidth = 9;
@@ -173,16 +174,16 @@ function quiz(f, idx) {
     g.restore();
   });
 
-  // Vùng dưới: Đồng hồ 1 chu kỳ không số đếm, hoặc câu giải thích editorial trực tiếp trên nền (không hộp cliche, không lặp chữ cái đáp án)
+  // Vùng dưới (y <= 1564, chừa >= 356px vùng an toàn đáy TikTok): Đồng hồ 1 chu kỳ hoặc giải thích editorial
   if (!shown) {
-    drawCycleClock(540, 1586, 102, progress, pal, urgent);
+    drawCycleClock(540, 1458, 92, progress, pal, urgent);
   } else {
     const dy = 16 * (1 - pop);
     const explain = q.explanation || q.options[q.answer.charCodeAt(0) - 65];
     g.save();
     g.globalAlpha = 0.2 + 0.8 * pop;
-    box(72, 1482 + dy, 92, 5, pal.accent, 2.5);
-    fit(explain, 72, 1592 + dy, 936, 186, 44, pal.text);
+    box(72, 1344 + dy, 92, 5, pal.accent, 2.5);
+    fit(explain, 72, 1456 + dy, 936, 188, 44, pal.text);
     g.restore();
   }
 }

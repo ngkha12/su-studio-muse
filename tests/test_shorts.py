@@ -88,3 +88,37 @@ class ChessEngineTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(BrowserError):
                 await game(ChessReplay(title="Test", moves=["e5"]))
             await browser.close()
+
+    async def test_quiz_safe_zone_9_16(self):
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch()
+            page = await browser.new_page()
+            await page.goto((BASE_DIR / "backend/shorts.html").as_uri())
+            story = Quiz(**sample("quiz"))
+            cues = timeline_for(story)
+            data = story.model_dump()
+            data["palette"] = story.resolved_palette()
+            await page.evaluate("args => setup(...args)", [data, cues, 30])
+            for frame in (30, cues[0]["reveal"] + 15):
+                result = await page.evaluate("""(f) => {
+                    drawFrame(f);
+                    const ctx = canvas.getContext('2d');
+                    const bg = ctx.getImageData(0, 0, 1, 1).data;
+                    const isCleanBand = (y0, h) => {
+                        const d = ctx.getImageData(0, y0, canvas.width, h).data;
+                        for (let i = 0; i < d.length; i += 4) {
+                            if (d[i] !== bg[0] || d[i+1] !== bg[1] || d[i+2] !== bg[2]) return false;
+                        }
+                        return true;
+                    };
+                    return {
+                        w: canvas.width,
+                        h: canvas.height,
+                        topClean: isCleanBand(0, 228),
+                        bottomClean: isCleanBand(1570, 350),
+                    };
+                }""", frame)
+                self.assertEqual((result["w"], result["h"]), (1080, 1920))
+                self.assertTrue(result["topClean"], f"Top safe zone violated at frame {frame}")
+                self.assertTrue(result["bottomClean"], f"Bottom safe zone violated at frame {frame}")
+            await browser.close()

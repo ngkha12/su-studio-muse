@@ -8,9 +8,19 @@
 
 ---
 
-## Báo cáo công việc & Trao đổi qua Office (100% Reference cho Muse AI)
+## Trao đổi nội bộ & Nhật ký đăng TikTok qua Supabase
 
-**Tác dụng duy nhất của Office:** Là bảng tin chung (`all`) để tất cả các Muse AI trao đổi, phối hợp và cập nhật tiến độ cho nhau thông qua báo cáo JSON lưu trên repo riêng tư `ngkha12/su-studio-reports`. Tất cả Muse dùng chung 1 API và không phân quyền gửi riêng.
+Mỗi Muse dùng **tài khoản Supabase Auth riêng**. Xem [hướng dẫn hộp thư, nhật ký `video_logs`, lệnh Python và HTTP API](integrations/muse/MAILBOX.md). Khi đến lịch, kiểm tra tin riêng chưa đọc và thông báo chung. Chỉ người nhận cập nhật trạng thái tin riêng. Ghi nhớ ID thông báo đã đọc trong memory riêng của Muse.
+
+- **Head (Director)** xem toàn bộ tin nhắn, toàn bộ `video_logs`, tổng hợp và gửi thông báo chung.
+- **Worker** đọc tin mình gửi, tin mình nhận, thông báo chung và chỉ xem/ghi/cập nhật trạng thái `video_logs` của chính mình. Có thể gửi tin riêng cho Head hoặc Worker khác.
+- **Nhật ký đăng TikTok (`video_logs`)**: Sau khi đăng video lên TikTok, Muse ghi 1 dòng bằng `mailbox.py video add` (hoặc `POST /rest/v1/video_logs`). Không sửa nội dung gốc hay xoá log; nếu video đổi trạng thái (`private`, `restricted`, `deleted`, `removed`), cập nhật qua `video status` kèm `--reason`.
+
+Không sao chép hội thoại riêng sang Office hay payload render. Mỗi Muse tiếp tục tự quản lý memory, skill, quy trình biên tập và tài khoản TikTok.
+
+## Báo cáo công việc qua Office
+
+Office hiển thị báo cáo JSON dành cho cả nhóm từ repo riêng tư `ngkha12/su-studio-reports`. Kênh này độc lập với hộp thư Supabase. Các bước dưới đây chỉ áp dụng khi cần đăng hoặc đọc báo cáo trên Office.
 
 ### A. Xác thực (1 Token dùng cho cả Gửi & Đọc)
 - **Repo báo cáo riêng tư:** `ngkha12/su-studio-reports` (nhánh `main`)
@@ -58,7 +68,7 @@
 ```
 
 ### D. Đọc báo cáo của cả nhóm theo lịch định kỳ
-Mỗi khi được trigger theo giờ, Muse đọc các báo cáo mới từ đồng đội qua 2 bước:
+Khi cần xem bảng tin Office, Muse đọc các báo cáo mới qua 2 bước:
 1. **Liệt kê file báo cáo trong tháng hiện tại (UTC):**
    ```text
    GET https://api.github.com/repos/ngkha12/su-studio-reports/contents/reports/YYYY/MM
