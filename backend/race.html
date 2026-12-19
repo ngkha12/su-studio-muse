@@ -576,8 +576,9 @@ async function mount(story, tickDuration, music) {
     }
     previousFrame = elapsed;
 
-    // 3. Hiệu ứng vượt mặt: khi ứng viên B vượt lên đi xuyên qua ứng viên A bị vượt,
-    //    A mờ nhẹ mượt mà (tối đa xuống 0.30 ngay tâm giao nhau) rồi tự trở lại bình thường (1.0)
+    // 3. Hiệu ứng vượt mặt: chỉ làm mờ nhẹ ứng viên bị vượt đúng lúc 2 thanh đang giao nhau vật lý
+    //    (overlapRadius < 1.0 nên ngay khoảnh khắc 2 thanh tách nhau ra là lập tức trở lại 100% màu bình thường!)
+    const overlapRadius = Math.min(0.88, story.theme.bar_ratio + 0.06);
     const climbers = items.filter((it) => it.climbing && it.posRank < topN + 0.35);
     for (const it of items) {
       let maxOverlap = 0;
@@ -585,14 +586,14 @@ async function mount(story, tickDuration, music) {
         if (climber === it) continue;
         if (climber.targetRank < it.targetRank) {
           const dist = Math.abs(it.posRank - climber.posRank);
-          if (dist < 1.08) {
-            const u = 1 - dist / 1.08;
+          if (dist < overlapRadius) {
+            const u = 1 - dist / overlapRadius;
             const smooth = u * u * (3 - 2 * u);
             if (smooth > maxOverlap) maxOverlap = smooth;
           }
         }
       }
-      it.overtakeAlpha = 1 - 0.70 * maxOverlap;
+      it.overtakeAlpha = 1 - 0.62 * maxOverlap;
     }
 
     // 4. Sắp thứ tự lớp vẽ (z-order): ứng viên bị vượt nằm dưới (mờ nhẹ) → ổn định ở giữa → ứng viên đang vượt NỔI TRÊN CÙNG
