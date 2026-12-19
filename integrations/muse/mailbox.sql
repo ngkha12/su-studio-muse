@@ -35,7 +35,7 @@ alter table public.messages enable row level security;
 revoke all on public.agents, public.messages from public, anon, authenticated;
 grant select on public.agents, public.messages to authenticated;
 grant update (last_seen) on public.agents to authenticated;
-grant insert (recipient_id, content, reply_to), update (status) on public.messages to authenticated;
+grant insert (sender_id, recipient_id, content, reply_to, status), update (status) on public.messages to authenticated;
 
 -- A non-exposed helper avoids a recursive policy on the directory. No caller-supplied UID.
 create schema muse_private;
@@ -100,6 +100,7 @@ create policy messages_send on public.messages for insert to authenticated
     with check (
         (select muse_private.my_role()) is not null
         and sender_id = (select auth.uid())
+        and status = 'unread'
         and (recipient_id is not null or (select muse_private.my_role()) = 'director')
         and (reply_to is null or muse_private.valid_reply(reply_to, recipient_id))
     );

@@ -35,7 +35,7 @@ create index video_logs_time on public.video_logs (posted_at desc, id desc);
 alter table public.video_logs enable row level security;
 revoke all on public.video_logs from public, anon, authenticated;
 grant select on public.video_logs to authenticated;
-grant insert (tiktok_account, video_id, topic, caption, content_type, source_url,
+grant insert (agent_id, tiktok_account, video_id, topic, caption, content_type, source_url,
               music_title, duration_seconds, posted_at, status, status_reason)
     on public.video_logs to authenticated;
 grant update (status, status_reason) on public.video_logs to authenticated;
