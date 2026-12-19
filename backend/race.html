@@ -41,7 +41,7 @@ main{
   display:flex;flex-direction:column;position:relative;
 }
 #chart-unit{
-  position:absolute;right:54px;bottom:16px;z-index:4;pointer-events:none;
+  flex:none;align-self:flex-end;pointer-events:none;margin-top:8px;
   font-size:24px;line-height:1.2;letter-spacing:-.01em;
   color:var(--muted);background:var(--background);
   padding:4px 10px;opacity:.94;
@@ -60,14 +60,10 @@ main{
   font:var(--size) Vietnam;letter-spacing:-.5px;fill:var(--text);dominant-baseline:middle;
 }
 #race .valueLabel{
-  transform:translate(12px,var(--dy));
+  text-anchor:start;
   font-variant-numeric:tabular-nums;
-  paint-order:stroke;stroke:var(--background);stroke-width:6;stroke-linejoin:round;
 }
-#race .label{
-  text-anchor:start !important;
-  transform:translate(0px,var(--dy));
-}
+#race .label{text-anchor:start !important}
 #race .rank{fill:var(--muted);font-size:calc(var(--size) * .78);font-variant-numeric:tabular-nums}
 #race .emoji-icon{text-anchor:middle}
 
@@ -101,7 +97,7 @@ h1{
 .dense #note{font-size:28px}
 .dense #year{font-size:58px}
 .dense main{padding:10px 46px 10px}
-.dense #chart-unit{right:46px;bottom:10px;font-size:22px}
+.dense #chart-unit{font-size:22px}
 .dense footer{padding:20px 60px 260px;gap:10px}
 .dense h1{font-size:52px;max-height:118px}
 </style>
@@ -234,7 +230,7 @@ async function mount(story, tickDuration, music) {
     noteEl.style.display = 'none';
   }
 
-  // Đơn vị đặt nổi ở góc dưới phải ngay trong lãnh thổ của chart
+  // Reserve a separate line so even a full-width last bar clears the unit.
   get('#chart-unit').textContent = story.unit ? 'Đơn vị: ' + story.unit : '';
 
   // Footer: CHỈ Title + Nguồn (tắt vĩnh viễn dòng credit nhạc trên video)
@@ -257,22 +253,29 @@ async function mount(story, tickDuration, music) {
   const chartW = Math.floor(raceRect.width);
   const chartH = Math.floor(raceRect.height);
 
-  const step = (chartH - 58) / topN;
-  const dy = -step * 0.08;
-  const size = Math.min(story.theme.label_size, Math.max(20, step * 0.62));
+  // RacingBars 0.5.1 adds 25px above the plot and 5px below by default.
+  const marginTop = 32, plotTop = marginTop + 25, marginBottom = 5;
+  const step = (chartH - plotTop - marginBottom) / topN;
+  const size = Math.min(story.theme.label_size, step * 0.59);
   document.body.style.setProperty('--size', size + 'px');
-  document.body.style.setProperty('--dy', dy + 'px');
 
   const iconSources = story.icon_sources || {};
   const withIcons = story.show_icons && story.series.some((s) => s.icon);
   const hasFlag = withIcons && story.series.some((s) => resolveFlagCode(s.icon));
   const iconH = Math.min(54, step * 0.72);
   const iconW = hasFlag ? Math.round(iconH * 1.45) : Math.round(iconH);
-  const rankW = story.show_rank ? 50 : 0;
-  const iconColW = withIcons ? iconW + 14 : 0;
-
-  const maxNameLen = Math.max(...story.series.map((s) => s.name.length));
-  const nameColW = Math.min(248, Math.max(122, Math.round(maxNameLen * size * 0.59 + 18)));
+  // Measure once after fonts load. Character counts underestimate wide glyphs.
+  const metrics = document.createElement('canvas').getContext('2d');
+  function measure(text, px = size) {
+    metrics.font = px + 'px Vietnam';
+    return Math.ceil(metrics.measureText(text).width);
+  }
+  const rankW = story.show_rank ? measure('88', size * .78) + 16 : 0;
+  const iconColW = withIcons ? iconW + 16 : 0;
+  const nameX = rankW + iconColW;
+  const nameColW = Math.min(276, Math.max(...story.series.map(s => measure(s.name))) + 4);
+  const nameGap = 22, valueGap = 16;
+  const plotLeft = nameX + nameColW + nameGap;
 
   const maxVal = Math.max(...story.series.flatMap((s) => s.values), 1);
   const format = (value, axis = false) => {
@@ -283,10 +286,19 @@ async function mount(story, tickDuration, music) {
       notation: (story.compact || (axis && maxVal >= 1000000)) && Math.abs(rounded) >= 10000 ? 'compact' : 'standard',
     });
   };
-  const sampleValStr = format(maxVal) + (story.data_mode === 'percent' ? '%' : '');
+  const valueText = value => format(value) + (story.data_mode === 'percent' ? '%' : '');
+  // Include compact suffix changes and interpolation just below a power of ten.
+  const probes = [0, maxVal];
+  for (let n = 10; n <= maxVal; n *= 10) probes.push(n - 1, n);
+  const widest = Math.max(...probes.map(n => measure(valueText(n).replace(/[0-9]/g, '8'))));
+  const valueW = Math.min(286, widest + 10);
+  // RacingBars reserves an additional 65px for values. Keep at least 200px for bars.
+  const libraryPadding = 65;
   const marginRight = story.show_values
-    ? Math.min(250, Math.max(128, Math.round(sampleValStr.length * size * 0.62 + 28)))
-    : 24;
+    ? Math.min(chartW - plotLeft - 200 - libraryPadding, Math.max(8, valueW + valueGap + 8 - libraryPadding))
+    : 8;
+  const valueRoom = marginRight + libraryPadding - valueGap - 8;
+  const plotWidth = chartW - marginRight - libraryPadding - plotLeft;
 
   const data = story.periods.flatMap((date, i) =>
     story.series.map((s) => ({
@@ -297,13 +309,16 @@ async function mount(story, tickDuration, music) {
     })),
   );
 
+  // A zero margin is interpreted as "use default" by RacingBars.
+  const marginLeft = Math.max(1, nameX);
   const racer = await racingBars.race(data, '#race', {
     height: chartH,
     width: chartW,
-    marginLeft: rankW + iconColW,
-    labelsWidth: nameColW + 12,
+    marginLeft,
+    labelsWidth: plotLeft - marginLeft,
     marginRight,
-    marginTop: 32,
+    marginTop,
+    marginBottom,
     labelsPosition: 'outside',
     injectStyles: false,
     showIcons: false,
@@ -349,72 +364,91 @@ async function mount(story, tickDuration, music) {
       } else {
         node = document.createElementNS(svg.namespaceURI, 'text');
         node.classList.add('emoji-icon');
-        node.style.fontSize = Math.round(iconH * 0.92) + 'px';
+        node.style.fontSize = Math.round(iconH * 0.80) + 'px';
         node.textContent = s.icon;
       }
       node.dataset.kind = node.tagName.toLowerCase();
       node.setAttribute('x', node.tagName.toLowerCase() === 'text' ? rankW + iconW / 2 : rankW);
       svg.appendChild(node);
+      if (node.dataset.kind === 'text') squeeze(node, iconW);
       icons.set(s.name, node);
     }
   }
 
+  const ranks = [];
   if (story.show_rank) {
     for (let i = 0; i < topN; i++) {
       const rank = document.createElementNS(svg.namespaceURI, 'text');
       rank.classList.add('rank');
       rank.setAttribute('x', 0);
-      rank.setAttribute('y', 56 + step * (i + 0.42));
       rank.textContent = String(i + 1).padStart(2, '0');
       svg.appendChild(rank);
+      ranks.push(rank);
     }
   }
 
-  const nameX = rankW + iconColW;
   let previousNotePeriod = -1;
   let previousYearText = '';
 
   window.frame = (elapsed, total, seg, frac) => {
-    const rows = [...svg.querySelectorAll('.label')].sort((a, b) => a.__data__.rank - b.__data__.rank);
-    const opacity = new Map();
-    const positions = [];
-    for (const icon of icons.values()) icon.style.opacity = 0;
+    const rows = [...svg.querySelectorAll('.label')];
+    const bars = new Map([...svg.querySelectorAll('.bar')].map(el => [el.__data__.name, el]));
+    const values = new Map([...svg.querySelectorAll('.valueLabel')].map(el => [el.__data__.name, el]));
+    for (const el of [...rows, ...icons.values(), ...bars.values(), ...values.values()]) el.style.opacity = 0;
+    rows.sort((a, b) => Number(a.getAttribute('y')) - Number(b.getAttribute('y')) ||
+      a.__data__.rank - b.__data__.rank);
 
-    for (const label of rows) {
-      const y = Number(label.getAttribute('y'));
-      const gap = positions.length ? Math.min(...positions.map((v) => Math.abs(v - y))) : Infinity;
-      const clearance = Math.min(step * 0.85, size * 1.85);
-      const alpha = Math.max(0, Math.min(1, (gap / clearance - 0.5) * 2.1));
-      if (alpha > 0.5) positions.push(y);
+    // Layout the whole row together, including new/retiring D3 nodes. A value never
+    // relies on the library's independent x tween, which can drift from the bar.
+    const layout = rows.slice(0, topN).map((label, i) => {
       const name = label.__data__.name;
-      opacity.set(name, alpha);
+      // RacingBars puts label baselines 10% of a row + 1px below the bar center.
+      const y = Number(label.getAttribute('y')) - step * 0.1 - 1;
+      const bar = bars.get(name), value = values.get(name), icon = icons.get(name);
       label.setAttribute('x', nameX);
-      label.style.opacity = alpha;
-      squeeze(label, nameColW - 6);
-
-      const icon = icons.get(name);
-      if (icon) {
-        if (icon.dataset.kind === 'text') icon.setAttribute('y', y + dy);
-        else icon.setAttribute('y', y + dy - iconH / 2);
-        icon.style.opacity = alpha;
+      squeeze(label, nameColW);
+      // An exiting bar may still carry a previous value under the new scale.
+      // Clamp the rendered width without changing the library's tween input.
+      const width = Math.max(0, Math.min(Number(bar?.getAttribute('width') || 0), plotWidth));
+      if (bar) bar.style.width = width + 'px';
+      if (value && story.show_values) {
+        const series = seriesByName.get(name);
+        const a = series.values[seg], b = series.values[seg + 1];
+        value.textContent = valueText(a + (b - a) * frac);
+        squeeze(value, valueRoom);
+        value.setAttribute('x', plotLeft + width + valueGap);
       }
-    }
+      const parts = [ranks[i], label, icon, story.show_values && value].filter(Boolean);
+      return {name, bar, parts, y};
+    });
 
-    for (const bar of svg.querySelectorAll('.bar')) {
-      const name = bar.__data__.name;
-      const focus = !story.highlight.length || story.highlight.includes(name);
-      bar.style.opacity = (opacity.get(name) ?? 0) * (focus ? 1 : 0.42);
+    // Keep the library's order and motion. Pack colliding rows forward, then
+    // back from the bottom edge, so a rank swap never costs a visible name.
+    const area = svg.getBoundingClientRect();
+    let cursor = plotTop;
+    for (const row of layout) {
+      row.boxes = row.parts.map(el => el.getBBox());
+      const ink = Math.max(...row.boxes.map(b => b.height));
+      const barHeight = Number(row.bar?.getAttribute('height') || 0) * story.theme.bar_ratio;
+      row.half = Math.min(step, Math.max(ink + 8, barHeight + 3)) / 2;
+      row.y = Math.max(row.y, cursor + row.half);
+      cursor = row.y + row.half;
     }
-
-    for (const label of svg.querySelectorAll('.valueLabel')) {
-      const name = label.__data__.name;
-      const s = seriesByName.get(name);
-      const v0 = s ? s.values[seg] : label.__data__.lastValue ?? label.__data__.value;
-      const v1 = s ? s.values[seg + 1] : label.__data__.value;
-      const liveValue = v0 + (v1 - v0) * frac;
-      label.style.opacity = story.show_values ? (opacity.get(name) ?? 0) : 0;
-      label.textContent = format(liveValue) + (story.data_mode === 'percent' ? '%' : '');
-      squeeze(label, marginRight - 14);
+    cursor = chartH - marginBottom;
+    for (const row of layout.reverse()) {
+      const {name, bar, parts, boxes, half} = row;
+      const center = Math.min(row.y, cursor - half);
+      cursor = center - half;
+      parts.forEach((el, i) => {
+        const b = boxes[i];
+        el.style.transform = 'translateY(' + (center - b.y - b.height / 2) + 'px)';
+        el.style.opacity = 1;
+      });
+      if (bar) {
+        const offset = center - Number(bar.getAttribute('y')) - Number(bar.getAttribute('height')) / 2;
+        bar.style.transform = 'translateY(' + offset + 'px) scaleY(var(--ratio))';
+        bar.style.opacity = !story.highlight.length || story.highlight.includes(name) ? 1 : .42;
+      }
     }
 
     const ticks = [...svg.querySelectorAll('.tick text')].sort((a, b) => a.__data__ - b.__data__);
@@ -423,7 +457,7 @@ async function mount(story, tickDuration, music) {
       tick.textContent = format(tick.__data__, true);
       const visible = parseFloat(getComputedStyle(tick.parentNode).opacity) >= 0.55;
       const rect = tick.getBoundingClientRect();
-      const show = visible && rect.left > right + 30;
+      const show = visible && rect.left > right + 30 && rect.left >= area.left && rect.right <= area.right;
       tick.style.visibility = show ? 'visible' : 'hidden';
       if (show) right = rect.right;
     }

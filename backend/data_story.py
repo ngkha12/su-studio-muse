@@ -456,10 +456,11 @@ async def render_data_story(payload: dict, cfg: RenderConfig, job_id: str, progr
             seg = 0
             for f in range(frames):
                 sec = f / FPS
-                if sec >= active_dur:
+                if sec >= active_dur or f == frames - 1:
                     seg = n_segs - 1
                     frac = 1.0
-                    target_ms = (n_segs + 1) * 1000
+                    # Let the last D3 transition retire outgoing rows before freezing the chart.
+                    target_ms = (n_segs + 1) * 1000 + 250
                 else:
                     while seg < n_segs - 1 and sec >= seg_starts[seg + 1]:
                         seg += 1
