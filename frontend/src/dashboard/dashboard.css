@@ -773,12 +773,61 @@
   .floor .room {
     width: 100%;
   }
+  .room.is-fullscreen {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    width: 100vw;
+    height: 100dvh;
+    aspect-ratio: auto;
+    border-radius: 0;
+  }
+  .room:fullscreen,
+  .room:-webkit-full-screen {
+    width: 100vw;
+    height: 100vh;
+    aspect-ratio: auto;
+    border-radius: 0;
+  }
+  .room.is-fullscreen canvas,
+  .room:fullscreen canvas,
+  .room:-webkit-full-screen canvas {
+    touch-action: none;
+  }
   .camera {
     z-index: 2;
     position: absolute;
     right: 13px;
     bottom: 12px;
     gap: 6px;
+  }
+  .camera .icon {
+    background: color-mix(in srgb, var(--panel) 84%, transparent);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    opacity: 0.88;
+    transition:
+      opacity 0.16s,
+      background 0.16s,
+      transform 0.16s;
+  }
+  .camera .icon:hover {
+    opacity: 1;
+    background: var(--panel);
+  }
+  .camera .fs-btn svg {
+    width: 16px;
+    height: 16px;
+    transition: transform 0.16s ease;
+  }
+  .camera .fs-btn:hover svg {
+    transform: scale(1.1);
+  }
+  .room.is-fullscreen .camera,
+  .room:fullscreen .camera,
+  .room:-webkit-full-screen .camera {
+    right: 20px;
+    bottom: 20px;
   }
   .profile-slot {
     position: relative;

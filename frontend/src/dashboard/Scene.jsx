@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { RotateCcw, RotateCw, Crown } from 'lucide-react';
+import { RotateCcw, RotateCw, Crown, Maximize, Minimize } from 'lucide-react';
 import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import Sky from './Sky';
@@ -13,13 +13,13 @@ function build(canvas, staff, onSelect, labels, control, dark) {
   renderer.shadowMap.needsUpdate = true;
   renderer.shadowMap.type = T.PCFShadowMap;
   const scene = new T.Scene();
-  const camera = new T.OrthographicCamera(-10, 10, 7, -7, 0.1, 100);
+  const camera = new T.OrthographicCamera(-10, 10, 7, -7, 0.1, 140);
   // Ban ngày: nắng trắng ấm từ cửa sổ. Ban đêm: ánh trăng lạnh, đèn bàn ấm hơn.
   const light = new T.DirectionalLight(dark ? 0xa9bcff : 0xfff4e2, dark ? 0.85 : 2.25);
-  light.position.set(-6, 10, 6);
+  light.position.set(-8, 14, 9);
   light.castShadow = true;
-  light.shadow.mapSize.set(1536, 1536);
-  Object.assign(light.shadow.camera, { left: -12, right: 12, top: 11, bottom: -11, near: 0.1, far: 35 });
+  light.shadow.mapSize.set(2048, 2048);
+  Object.assign(light.shadow.camera, { left: -24, right: 24, top: 18, bottom: -18, near: 0.1, far: 55 });
   light.shadow.normalBias = 0.035;
   light.shadow.radius = 3;
   const rim = new T.DirectionalLight(dark ? 0x6f86d6 : 0xcfe3ff, dark ? 0.7 : 1);
@@ -47,13 +47,22 @@ function build(canvas, staff, onSelect, labels, control, dark) {
               opacity: 0.2,
               depthWrite: false,
             })
-          : color.startsWith('!')
-            ? new T.MeshBasicMaterial({ color: color.slice(1) })
-            : new T.MeshStandardMaterial({ color, roughness: 0.72 });
+          : color === 'glass'
+            ? new T.MeshStandardMaterial({
+                color: dark ? '#8eb4df' : '#d5e9fb',
+                roughness: 0.18,
+                metalness: 0.12,
+                transparent: true,
+                opacity: dark ? 0.22 : 0.28,
+                depthWrite: false,
+              })
+            : color.startsWith('!')
+              ? new T.MeshBasicMaterial({ color: color.slice(1) })
+              : new T.MeshStandardMaterial({ color, roughness: 0.72 });
       materials.set(color, mat);
     }
     const obj = new T.Mesh(shape, materials.get(color));
-    obj.castShadow = obj.receiveShadow = !obj.material.isMeshBasicMaterial;
+    obj.castShadow = obj.receiveShadow = !obj.material.isMeshBasicMaterial && color !== 'glass';
     obj.position.set(x, y, z);
     parent.add(obj);
     return obj;
@@ -81,28 +90,31 @@ function build(canvas, staff, onSelect, labels, control, dark) {
     skyBlue = '#9cc3e6',
     top = dark ? '#c9d3df' : '#dfe7f0';
   const office = group(scene, 0, 0, 0);
-  // Mở rộng sàn gỗ/gạch phủ kín toàn bộ khung hình ở mọi góc xoay để không lộ mép phòng.
-  for (let i = 0; i < 64; i++)
+  // Mở rộng mặt bằng sàn phủ kín toàn màn hình ở mọi góc xoay & chế độ fullscreen (72m × 38m).
+  for (let i = 0; i < 96; i++)
     box(
       office,
       (dark ? ['#9ea9ba', '#96a2b5'] : ['#e4e8ed', '#dde2e8'])[i % 2],
-      0.75 * i - 23.625,
+      0.75 * i - 35.625,
       0.02,
-      7.2,
+      13.2,
       0.742,
       0.08,
-      25.6,
+      38.4,
     );
   const plaster = dark ? '#b8c1d0' : '#f1f4f8';
-  // Tường sau cao 4.3m (cho phép thấy bầu trời phía trên), kéo dài rộng hai bên và khoét ô cửa sổ xuyên thấu căn thẳng tủ sách phải (x = 4.7, w = 5.16).
-  box(office, plaster, -10.94, 2.13, -5.55, 26.12, 4.3, 0.3, 0.04);
-  box(office, plaster, 15.64, 2.13, -5.55, 16.72, 4.3, 0.3, 0.04);
+  // Tường sau cao 4.3m trải dài 72m (-36..+36), khoét 2 ô cửa sổ xuyên thấu (cửa chính x=4.7 & cửa phòng họp x=20.6).
+  box(office, plaster, -16.94, 2.13, -5.55, 38.12, 4.3, 0.3, 0.04);
   box(office, plaster, 4.7, 0.93, -5.55, 5.16, 1.9, 0.3, 0.02);
   box(office, plaster, 4.7, 4.1, -5.55, 5.16, 0.36, 0.3, 0.02);
-  box(office, ink, 0, 0.23, -5.35, 48, 0.3, 0.14);
-  // Mảng tường ốp nan màu mực bên trái kéo dài tới hết mép trái.
-  box(office, ink, -12.8, 2.19, -5.33, 22.3, 4.23, 0.16);
-  for (let i = 0; i < 68; i++) box(office, '#344a6d', -18.0 + i * 0.24, 2.19, -5.2, 0.165, 4.22, 0.12);
+  box(office, plaster, 12.74, 2.13, -5.55, 10.92, 4.3, 0.3, 0.04);
+  box(office, plaster, 20.6, 0.93, -5.55, 4.8, 1.9, 0.3, 0.02);
+  box(office, plaster, 20.6, 4.1, -5.55, 4.8, 0.36, 0.3, 0.02);
+  box(office, plaster, 29.5, 2.13, -5.55, 13.0, 4.3, 0.3, 0.04);
+  box(office, ink, 0, 0.23, -5.35, 72, 0.3, 0.14);
+  // Mảng tường ốp nan màu mực bên trái kéo dài tới hết cánh trái.
+  box(office, ink, -18.8, 2.19, -5.33, 34.3, 4.23, 0.16);
+  for (let i = 0; i < 118; i++) box(office, '#344a6d', -30.0 + i * 0.24, 2.19, -5.2, 0.165, 4.22, 0.12);
   const clock = group(office, -2.83, 3.02, -5.06);
   ball(clock, sun, 0, 0, 0, 0.76, 0.76, 0.08);
   ball(clock, white, 0, 0, 0.04, 0.7, 0.7, 0.08);
@@ -243,6 +255,264 @@ function build(canvas, staff, onSelect, labels, control, dark) {
   lamp(-10.4, 0.8, 0.95);
   // Kệ sách phụ nối tiếp bên trái
   bookcase(-11.8, -4.66, 5.2);
+
+  // --- MỞ RỘNG MẶT BẰNG STUDIO FULLSCREEN ---
+  // Cửa sổ phòng họp cánh phải (x = 20.6, rộng 4.8)
+  const win2 = group(office, 20.6, 2.9, -5.55);
+  for (const y of [-0.99, 0.99]) box(win2, white, 0, y, 0, 4.8, 0.1, 0.34, 0.02);
+  for (const x of [-2.35, 2.35]) box(win2, white, x, 0, 0, 0.1, 2.04, 0.34, 0.02);
+  for (const x of [-0.78, 0.78]) box(win2, white, x, 0, 0.04, 0.08, 1.94, 0.12, 0.02);
+  box(win2, white, 0, -1.06, 0.14, 5.0, 0.09, 0.38, 0.02);
+
+  // A) Tủ rượu có đèn & ghế bar (x = 15.1, z = -4.55)
+  const wine = group(office, 15.1, 0, -4.55);
+  box(wine, ink, 0, 1.75, -0.05, 3.6, 3.45, 1.0, 0.08);
+  box(wine, navy, 0, 1.85, 0.1, 3.3, 2.95, 0.76, 0.04);
+  box(wine, '!#ffd89a', 0, 3.22, 0.12, 3.16, 0.06, 0.1);
+  box(wine, '!#ffd89a', 0, 2.48, 0.12, 3.16, 0.05, 0.08);
+  box(wine, '!#ffd89a', 0, 1.78, 0.12, 3.16, 0.05, 0.08);
+  for (const sy of [1.1, 1.72, 2.42]) box(wine, sun, 0, sy, 0.18, 3.28, 0.07, 0.72, 0.02);
+  const bottleColors = ['#265c4b', '#8f2532', '#c97b2b', '#22324a', '#7c2d4a', '#3a6db5'];
+  for (let row = 0; row < 2; row++) {
+    for (let b = 0; b < 9; b++) {
+      const bx = -1.32 + b * 0.33;
+      const by = (row === 0 ? 1.8 : 2.5) + 0.2;
+      const col = bottleColors[(b + row * 2) % bottleColors.length];
+      box(wine, col, bx, by, 0.28, 0.16, 0.42, 0.16, 0.04);
+      box(wine, col, bx, by + 0.28, 0.28, 0.07, 0.16, 0.07, 0.02);
+      box(wine, sun, bx, by + 0.36, 0.28, 0.075, 0.05, 0.075, 0.01);
+    }
+  }
+  // Quầy rót rượu & bình decanter + ly
+  box(wine, top, 0, 1.16, 0.35, 3.55, 0.1, 0.92, 0.03);
+  box(wine, '#c97b2b', -0.95, 1.38, 0.35, 0.32, 0.34, 0.32, 0.08);
+  box(wine, sun, -0.95, 1.62, 0.35, 0.12, 0.14, 0.12, 0.03);
+  for (let g = 0; g < 4; g++) {
+    const gx = 0.05 + g * 0.34;
+    box(wine, white, gx, 1.25, 0.42, 0.14, 0.03, 0.14, 0.01);
+    box(wine, white, gx, 1.37, 0.42, 0.04, 0.22, 0.04);
+    ball(wine, 'glass', gx, 1.54, 0.42, 0.11, 0.14, 0.11);
+  }
+  if (dark) {
+    const wineGlow = new T.PointLight(0xffcb80, 6.5, 5.5);
+    wineGlow.position.set(0, 2.5, 1.1);
+    wine.add(wineGlow);
+  }
+  // 2 ghế bar cao trước quầy cà phê & rượu
+  for (const bx of [9.9, 11.4]) {
+    const stool = group(office, bx, 0, -2.55);
+    ball(stool, navy, 0, 0.08, 0, 0.36, 0.06, 0.36);
+    box(stool, metal, 0, 0.54, 0, 0.09, 0.92, 0.09);
+    ball(stool, sun, 0, 0.38, 0, 0.26, 0.035, 0.26);
+    ball(stool, coral, 0, 1.04, 0, 0.42, 0.13, 0.42);
+  }
+
+  // B) Phòng họp kính (Conference Room) cánh phải (x = 16.0, z = 2.8)
+  const meet = group(office, 16.0, 0, 2.8);
+  box(meet, dark ? '#8291aa' : '#cdd8e8', 0, 0.085, 0, 8.2, 0.05, 7.6, 0.03);
+  // Khung vách kính kiến trúc mặt trái & sau (trong suốt, không che tầm nhìn)
+  box(meet, metal, -4.05, 1.85, -3.75, 0.12, 3.6, 0.12);
+  box(meet, metal, -4.05, 1.85, 0.0, 0.12, 3.6, 0.12);
+  box(meet, metal, -4.05, 1.85, 3.75, 0.12, 3.6, 0.12);
+  box(meet, metal, -4.05, 3.62, 0, 0.12, 0.12, 7.6);
+  box(meet, metal, -4.05, 0.14, 0, 0.12, 0.16, 7.6);
+  box(meet, 'glass', -4.05, 1.88, -1.87, 0.05, 3.36, 3.6);
+  box(meet, 'glass', -4.05, 1.88, 1.87, 0.05, 3.36, 3.6);
+  // Bàn họp chữ nhật lớn
+  for (const dx of [-1.85, 1.85])
+    for (const dz of [-0.75, 0.75]) {
+      box(meet, navy, dx, 0.62, dz, 0.16, 1.18, 0.16, 0.03);
+      box(meet, sun, dx, 0.14, dz, 0.18, 0.2, 0.18, 0.03);
+    }
+  box(meet, ink, 0, 1.14, 0, 4.5, 0.12, 2.1, 0.06);
+  box(meet, top, 0, 1.26, 0, 4.7, 0.18, 2.28, 0.09);
+  // Laptop, tài liệu & bình nước giữa bàn họp
+  box(meet, navy, -1.1, 1.38, -0.35, 0.72, 0.04, 0.5, 0.02);
+  box(meet, navy, -1.1, 1.62, -0.58, 0.72, 0.48, 0.04, 0.02).rotation.x = -0.18;
+  box(meet, '!#2c4975', -1.1, 1.62, -0.55, 0.64, 0.4, 0.015);
+  box(meet, white, 0.35, 1.38, 0.25, 0.58, 0.04, 0.42, 0.01);
+  box(meet, coral, 0.95, 1.38, -0.25, 0.48, 0.05, 0.34, 0.01).rotation.y = 0.25;
+  box(meet, skyBlue, 0, 1.56, 0, 0.24, 0.44, 0.24, 0.06);
+  // 6 ghế họp gọn gàng quanh bàn
+  function studioChair(parent, x, z, rotY, seatCol) {
+    const ch = group(parent, x, 0, z);
+    ch.rotation.y = rotY;
+    ball(ch, navy, 0, 0.1, 0, 0.42, 0.07, 0.42);
+    box(ch, metal, 0, 0.42, 0, 0.12, 0.62, 0.12);
+    box(ch, seatCol, 0, 0.78, 0.05, 0.86, 0.18, 0.82, 0.08);
+    box(ch, seatCol, 0, 1.28, -0.34, 0.86, 0.92, 0.16, 0.07);
+  }
+  for (const cx of [-1.25, 0, 1.25]) {
+    studioChair(meet, cx, -1.78, 0, cobalt);
+    studioChair(meet, cx, 1.78, Math.PI, cobalt);
+  }
+  studioChair(meet, -2.95, 0, Math.PI / 2, coral);
+  studioChair(meet, 2.95, 0, -Math.PI / 2, sun);
+  // Bảng trắng / màn hình thuyết trình phòng họp (phía trên bên phải bàn)
+  const board = group(meet, 0.3, 0, -3.35);
+  for (const lx of [-1.6, 1.6]) {
+    box(board, metal, lx, 1.35, 0, 0.1, 2.6, 0.1);
+    box(board, navy, lx, 0.1, 0, 0.16, 0.14, 0.85, 0.04);
+  }
+  box(board, navy, 0, 2.2, 0, 3.45, 1.72, 0.12, 0.05);
+  box(board, '!#f7f9fc', 0, 2.2, 0.07, 3.22, 1.5, 0.03);
+  for (let b = 0; b < 5; b++) {
+    const bh = 0.25 + b * 0.16;
+    box(board, [cobalt, skyBlue, sun, coral, cobalt][b], -1.1 + b * 0.32, 1.75 + bh / 2, 0.1, 0.2, bh, 0.02);
+  }
+  ball(board, coral, 0.92, 2.22, 0.1, 0.42, 0.42, 0.02);
+  ball(board, sun, 1.05, 2.34, 0.11, 0.22, 0.22, 0.02);
+
+  // C) Booth họp cách âm (Acoustic Call / Meeting Booth) góc trái sau (x = -16.8, z = -2.2)
+  const booth = group(office, -16.8, 0, -2.2);
+  box(booth, ink, 0, 0.16, 0, 3.3, 0.22, 2.95, 0.06);
+  box(booth, ink, 0, 3.55, 0, 3.3, 0.26, 2.95, 0.08);
+  box(booth, navy, -1.55, 1.86, 0, 0.22, 3.35, 2.88, 0.05);
+  box(booth, navy, 1.55, 1.86, 0, 0.22, 3.35, 2.88, 0.05);
+  box(booth, navy, 0, 1.86, -1.36, 3.24, 3.35, 0.22, 0.05);
+  // Nan tiêu âm trong booth
+  for (let s = 0; s < 10; s++) box(booth, '#445d85', -1.2 + s * 0.265, 1.85, -1.22, 0.15, 3.1, 0.08);
+  // Cửa kính mặt trước + tay nắm đồng + đèn ON AIR
+  box(booth, 'glass', 0, 1.86, 1.38, 2.88, 3.15, 0.06);
+  box(booth, metal, -0.52, 1.86, 1.4, 0.07, 3.18, 0.09);
+  box(booth, sun, -0.34, 1.72, 1.46, 0.06, 0.55, 0.08, 0.02);
+  box(booth, '!#ff5d5d', 0, 3.56, 1.49, 0.72, 0.16, 0.05, 0.03);
+  // Nội thất trong booth: đèn trần, băng ghế đỏ san hô, bàn nổi & laptop
+  box(booth, '!#ffe7b1', 0, 3.38, 0, 1.4, 0.08, 0.55, 0.03);
+  box(booth, coral, -0.82, 0.58, -0.15, 0.92, 0.74, 1.85, 0.14);
+  box(booth, coral, -1.22, 1.12, -0.15, 0.28, 0.95, 1.85, 0.1);
+  box(booth, top, 0.75, 1.24, -0.1, 1.12, 0.12, 1.75, 0.04);
+  box(booth, navy, 0.75, 1.34, -0.1, 0.55, 0.04, 0.68, 0.02);
+  box(booth, '!#6fb7ff', 0.96, 1.54, -0.1, 0.04, 0.4, 0.62, 0.01);
+  if (dark) {
+    const boothGlow = new T.PointLight(0xffdfb0, 5.5, 4.5);
+    boothGlow.position.set(0, 2.9, 0.1);
+    booth.add(boothGlow);
+  }
+
+  // D) Figure 1:1 (Tượng Mecha / Designer Bot tỷ lệ 1:1 trên bục trưng bày) cánh trái (x = -14.8, z = 3.2)
+  const fig = group(office, -14.8, 0, 3.2);
+  fig.rotation.y = 0.58;
+  // Bục trưng bày tròn 2 tầng có viền phát sáng
+  ball(fig, navy, 0, 0.16, 0, 1.48, 0.2, 1.48);
+  ball(fig, '!#6bd4ff', 0, 0.3, 0, 1.32, 0.06, 1.32);
+  ball(fig, ink, 0, 0.4, 0, 1.26, 0.14, 1.26);
+  ball(fig, sun, 0, 0.49, 0, 1.18, 0.03, 1.18);
+  // Đôi chân & giáp gối
+  for (const side of [-1, 1]) {
+    const sx = side * 0.34;
+    box(fig, navy, sx, 0.62, 0.08, 0.36, 0.22, 0.6, 0.06);
+    box(fig, white, sx, 1.05, 0.02, 0.32, 0.72, 0.34, 0.07);
+    box(fig, coral, sx, 1.38, 0.17, 0.26, 0.22, 0.12, 0.04);
+    box(fig, navy, sx, 1.62, 0, 0.28, 0.42, 0.28, 0.06);
+  }
+  // Thân giáp, lò phản ứng ngực & giáp vai
+  box(fig, ink, 0, 1.88, 0, 0.88, 0.34, 0.48, 0.08);
+  box(fig, white, 0, 2.34, 0, 1.06, 0.72, 0.58, 0.12);
+  box(fig, cobalt, 0, 2.42, 0.26, 0.74, 0.42, 0.12, 0.05);
+  ball(fig, '!#7ae6ff', 0, 2.42, 0.34, 0.16, 0.16, 0.05);
+  // Ba lô phản lực sau lưng
+  box(fig, navy, 0, 2.38, -0.4, 0.76, 0.66, 0.28, 0.08);
+  for (const side of [-1, 1]) {
+    box(fig, cobalt, side * 0.76, 2.52, 0, 0.48, 0.46, 0.52, 0.1);
+    box(fig, sun, side * 0.76, 2.74, 0, 0.5, 0.08, 0.48, 0.03);
+    const armG = group(fig, side * 0.78, 2.28, 0.04);
+    armG.rotation.z = side * 0.12;
+    armG.rotation.x = side === 1 ? -0.35 : -0.1;
+    box(armG, white, 0, -0.34, 0, 0.26, 0.66, 0.26, 0.06);
+    box(armG, coral, 0, -0.68, 0.06, 0.28, 0.24, 0.28, 0.06);
+  }
+  // Đầu mũ giáp + visor phát sáng + ăng-ten chữ V vàng đồng
+  const fHead = group(fig, 0, 2.98, 0.02);
+  box(fHead, white, 0, 0, 0, 0.72, 0.62, 0.68, 0.16);
+  box(fHead, navy, 0, -0.02, 0.24, 0.58, 0.28, 0.24, 0.06);
+  box(fHead, '!#ffe082', 0, -0.02, 0.37, 0.46, 0.11, 0.03, 0.02);
+  box(fHead, coral, 0, 0.32, 0.06, 0.18, 0.16, 0.56, 0.04);
+  for (const side of [-1, 1]) {
+    const vfin = box(fHead, sun, side * 0.28, 0.38, 0.32, 0.52, 0.07, 0.05, 0.02);
+    vfin.rotation.z = side * 0.42;
+  }
+  if (dark) {
+    const figGlow = new T.PointLight(0x7ae6ff, 5.2, 4.8);
+    figGlow.position.set(0, 2.3, 1.0);
+    fig.add(figGlow);
+  }
+
+  // E) Quạt cây đứng (2 chiếc, cánh quay & lắc đầu nhẹ trong render loop)
+  const fans = [];
+  function standingFan(x, z, rotY) {
+    const f = group(office, x, 0, z);
+    f.rotation.y = rotY;
+    ball(f, navy, 0, 0.08, 0, 0.46, 0.08, 0.46);
+    box(f, metal, 0, 0.96, 0, 0.08, 1.72, 0.08);
+    const head = group(f, 0, 1.88, 0);
+    box(head, navy, 0, 0, -0.14, 0.28, 0.26, 0.34, 0.08);
+    // Vành lồng quạt + nan bảo vệ mảnh
+    for (let r = 0; r < 12; r++) {
+      const ang = (r / 12) * Math.PI * 2;
+      box(head, metal, Math.cos(ang) * 0.44, Math.sin(ang) * 0.44, 0.12, 0.05, 0.25, 0.1, 0.02).rotation.z = ang;
+    }
+    const blades = group(head, 0, 0, 0.12);
+    ball(blades, sun, 0, 0, 0.04, 0.11, 0.11, 0.08);
+    for (let b = 0; b < 4; b++) {
+      const blade = box(blades, skyBlue, 0, 0, 0, 0.14, 0.38, 0.025, 0.01);
+      const a = (b * Math.PI) / 2;
+      blade.position.set(Math.cos(a) * 0.2, Math.sin(a) * 0.2, 0);
+      blade.rotation.z = a + Math.PI / 2;
+    }
+    fans.push({ head, blades, baseY: rotY, phase: x * 0.37 });
+  }
+  standingFan(9.1, 0.7, -0.95);
+  standingFan(-9.2, 4.8, 0.75);
+
+  // F) Góc quay studio / Podcast (chân máy Ring Light + camera + xe đẩy) phía trước trái (x = -10.8, z = 8.4)
+  const rig = group(office, -10.8, 0, 8.4);
+  rig.rotation.y = 0.55;
+  for (let l = 0; l < 3; l++) {
+    const a = (l * Math.PI * 2) / 3;
+    const leg = box(rig, metal, Math.cos(a) * 0.34, 0.42, Math.sin(a) * 0.34, 0.06, 0.96, 0.06);
+    leg.rotation.z = Math.cos(a) * 0.35;
+    leg.rotation.x = -Math.sin(a) * 0.35;
+  }
+  box(rig, metal, 0, 1.48, 0, 0.07, 1.5, 0.07);
+  // Đèn vòng Ring Light phát sáng
+  for (let r = 0; r < 14; r++) {
+    const a = (r / 14) * Math.PI * 2;
+    box(rig, '!#fff4d9', Math.cos(a) * 0.44, 2.38 + Math.sin(a) * 0.44, 0, 0.12, 0.21, 0.08, 0.03).rotation.z = a;
+  }
+  box(rig, navy, 0, 2.35, -0.12, 0.32, 0.24, 0.38, 0.05);
+  ball(rig, metal, 0, 2.35, 0.12, 0.11, 0.11, 0.16);
+  // Kệ phụ kiện studio & clapperboard
+  const cart = group(office, -13.2, 0, 8.0);
+  box(cart, ink, 0, 0.58, 0, 1.55, 1.05, 0.95, 0.08);
+  box(cart, top, 0, 1.14, 0, 1.62, 0.1, 1.0, 0.03);
+  box(cart, navy, -0.25, 1.46, 0, 0.62, 0.5, 0.08, 0.02).rotation.y = 0.3;
+  box(cart, white, -0.25, 1.72, 0, 0.62, 0.1, 0.08, 0.01).rotation.y = 0.3;
+  box(cart, coral, 0.42, 1.36, 0.1, 0.3, 0.36, 0.3, 0.06);
+
+  // G) Bàn tròn sáng tạo & khu nghỉ phía trước phải (x = 5.4, z = 8.6)
+  const lounge2 = group(office, 5.4, 0, 8.6);
+  ball(lounge2, dark ? '#8796ad' : '#d2dceb', 0, 0.085, 0, 3.2, 0.04, 3.2);
+  ball(lounge2, navy, 0, 0.14, 0, 0.72, 0.1, 0.72);
+  box(lounge2, metal, 0, 0.64, 0, 0.2, 1.0, 0.2);
+  ball(lounge2, top, 0, 1.16, 0, 1.55, 0.12, 1.55);
+  box(lounge2, cobalt, -0.35, 1.27, 0.2, 0.62, 0.05, 0.45, 0.02).rotation.y = 0.4;
+  box(lounge2, sun, 0.42, 1.34, -0.22, 0.2, 0.24, 0.2, 0.05);
+  box(lounge2, coral, 0.15, 1.34, -0.45, 0.2, 0.24, 0.2, 0.05);
+  studioChair(lounge2, -2.05, -0.2, Math.PI / 2, skyBlue);
+  studioChair(lounge2, 2.05, 0.2, -Math.PI / 2, coral);
+  studioChair(lounge2, 0.1, 2.05, Math.PI, sun);
+
+  // Cây xanh & đèn sàn bổ sung quanh chu vi mở rộng
+  plant(19.6, -3.8, 1.3);
+  plant(21.0, 4.6, 1.22);
+  plant(11.4, 8.4, 1.15);
+  plant(-18.6, 2.4, 1.28);
+  plant(-16.2, 8.8, 1.18);
+  plant(-2.2, 9.6, 1.08);
+  lamp(19.4, -0.6, 0.98);
+  lamp(-15.0, 0.8, 0.96);
+  lamp(10.8, 6.2, 0.94);
   function table(x, z, w, d, angle) {
     const t = group(office, x, 0.055, z);
     t.rotation.y = angle;
@@ -401,6 +671,8 @@ function build(canvas, staff, onSelect, labels, control, dark) {
   };
   let angle = control.current.angle ?? -0.1,
     target = angle,
+    zoom = control.current.fullscreen ? 1.28 : 1.0,
+    targetZoom = zoom,
     dragging,
     didDrag = false,
     width,
@@ -424,13 +696,28 @@ function build(canvas, staff, onSelect, labels, control, dark) {
     if (!e.buttons || !dragging) return;
     const dx = e.clientX - dragging[0];
     if (Math.abs(dx) > 4) didDrag = true;
-    if (didDrag) target = T.MathUtils.clamp(dragging[1] + dx * 0.004, -0.34, 0.34);
+    const maxAngle = control.current.fullscreen ? 0.52 : 0.34;
+    if (didDrag) target = T.MathUtils.clamp(dragging[1] + dx * 0.004, -maxAngle, maxAngle);
   }
+  function onWheel(e) {
+    if (!control.current.fullscreen) return;
+    e.preventDefault();
+    targetZoom = T.MathUtils.clamp(targetZoom + e.deltaY * 0.0012, 0.72, 1.72);
+    dirty = true;
+  }
+  canvas.addEventListener('wheel', onWheel, { passive: false });
   canvas.onpointerup = canvas.onpointerleave = () => {
     dragging = null;
   };
   control.current.rotate = (d) => {
-    target = T.MathUtils.clamp(target + d, -0.34, 0.34);
+    const maxAngle = control.current.fullscreen ? 0.52 : 0.34;
+    target = T.MathUtils.clamp(target + d, -maxAngle, maxAngle);
+  };
+  control.current.setFullscreen = (isFs) => {
+    control.current.fullscreen = isFs;
+    targetZoom = isFs ? 1.28 : 1.0;
+    if (!isFs) target = T.MathUtils.clamp(target, -0.34, 0.34);
+    dirty = true;
   };
   const size = new ResizeObserver(() => {
     dirty = true;
@@ -479,23 +766,31 @@ function build(canvas, staff, onSelect, labels, control, dark) {
     frame = requestAnimationFrame(render);
     if (!visible || !width || !height || t - previous < 33) return;
     const reduce = motion.matches;
-    if (!dirty && angle === target && reduce && previousIndex === control.current.index) return;
-    if (angle !== target) dirty = true;
+    if (!dirty && angle === target && zoom === targetZoom && reduce && previousIndex === control.current.index) return;
+    if (angle !== target || zoom !== targetZoom) dirty = true;
     previousIndex = control.current.index;
     previous = t;
     angle = reduce ? target : T.MathUtils.lerp(angle, target, 0.13);
     if (Math.abs(angle - target) < 0.0001) angle = target;
+    zoom = reduce ? targetZoom : T.MathUtils.lerp(zoom, targetZoom, 0.12);
+    if (Math.abs(zoom - targetZoom) < 0.0005) zoom = targetZoom;
     control.current.angle = angle;
-    const half = Math.max(((9.8 + Math.abs(angle) * 2.2) * height) / width, 6.8 + Math.abs(angle) * 2.2);
+    const half = Math.max(((9.8 + Math.abs(angle) * 2.2) * height) / width, 6.8 + Math.abs(angle) * 2.2) * zoom;
     camera.top = half;
     camera.bottom = -half;
     camera.right = (half * width) / height;
     camera.left = -camera.right;
-    camera.position.set(20 * Math.sin(angle), 17, 20 * Math.cos(angle));
-    camera.lookAt(0, 1.7, 0);
+    camera.position.set(22 * Math.sin(angle), 17.5, 22 * Math.cos(angle));
+    camera.lookAt(0, 1.7, T.MathUtils.clamp((zoom - 1) / 0.28, 0, 1) * 1.1);
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
-    const cameraPitch = -Math.atan2(camera.position.y - 1.7, 20);
+    const cameraPitch = -Math.atan2(camera.position.y - 1.7, 22);
+    if (!reduce) {
+      for (const fan of fans) {
+        fan.blades.rotation.z = t * 0.011 + fan.phase;
+        fan.head.rotation.y = Math.sin(t * 0.00075 + fan.phase) * 0.42;
+      }
+    }
     desks.forEach(({ head, desk, hands, arms, screenPitch }, i) => {
       const active = control.current.index === i;
       const phase = t * 0.001 + i * 1.71;
@@ -533,6 +828,7 @@ function build(canvas, staff, onSelect, labels, control, dark) {
       canvas.onpointerleave =
         null;
     canvas.removeEventListener('pointermove', drag);
+    canvas.removeEventListener('wheel', onWheel);
     geometry.forEach((g) => g.dispose());
     sphere.dispose();
     materials.forEach((m) => m.dispose());
@@ -542,16 +838,68 @@ function build(canvas, staff, onSelect, labels, control, dark) {
 }
 
 export default function Scene({ staff, select, counts, dark }) {
-  const ref = useRef(),
+  const roomRef = useRef(),
+    ref = useRef(),
     labels = useRef([]),
-    control = useRef({});
+    control = useRef({ fullscreen: false });
   const [fallback, setFallback] = useState(false);
   const [focused, setFocused] = useState(null);
+  const [fullscreen, setFullscreen] = useState(false);
   function toggleFocus(i) {
     const next = i === focused ? null : i;
     setFocused(next);
     if (next !== null) select(next);
   }
+  async function toggleFullscreen() {
+    const el = roomRef.current;
+    if (!el) return;
+    const nativeEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (fullscreen || nativeEl) {
+      if (nativeEl) {
+        try {
+          await (document.exitFullscreen?.() || document.webkitExitFullscreen?.());
+        } catch {
+          // Bỏ qua nếu trình duyệt đã tự thoát fullscreen
+        }
+      }
+      setFullscreen(false);
+      return;
+    }
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (req) {
+      try {
+        await req.call(el);
+        setFullscreen(true);
+        return;
+      } catch {
+        // Fallback sang CSS fullscreen nếu trình duyệt chặn Fullscreen API (vd iOS Safari)
+      }
+    }
+    setFullscreen(true);
+  }
+  useEffect(() => {
+    control.current.setFullscreen?.(fullscreen);
+  }, [fullscreen]);
+  useEffect(() => {
+    const syncNative = () => {
+      const active = document.fullscreenElement === roomRef.current || document.webkitFullscreenElement === roomRef.current;
+      if (!active) setFullscreen(false);
+      else setFullscreen(true);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape' && fullscreen && !document.fullscreenElement && !document.webkitFullscreenElement) {
+        setFullscreen(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', syncNative);
+    document.addEventListener('webkitfullscreenchange', syncNative);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncNative);
+      document.removeEventListener('webkitfullscreenchange', syncNative);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [fullscreen]);
   control.current.index = focused;
   control.current.select = toggleFocus;
   const colors = staff.map((p) => p.color).join();
@@ -563,7 +911,12 @@ export default function Scene({ staff, select, counts, dark }) {
     return build(ref.current, staff, (i) => control.current.select(i), labels, control, dark);
   }, [colors, dark]);
   return (
-    <div className={fallback ? 'room fallback' : 'room'}>
+    <div
+      ref={roomRef}
+      className={
+        'room' + (fallback ? ' fallback' : '') + (fullscreen ? ' is-fullscreen' : '')
+      }
+    >
       <Sky dark={dark} compact count={95} />
       <canvas ref={ref} hidden={fallback} aria-label="Văn phòng 3D, chọn Muse bằng bảng tên" />
       {fallback && <p>Chọn Muse để xem báo cáo</p>}
@@ -594,11 +947,21 @@ export default function Scene({ staff, select, counts, dark }) {
               key={step}
               className="icon"
               aria-label={step > 0 ? 'Xoay phải' : 'Xoay trái'}
+              title={step > 0 ? 'Xoay phải' : 'Xoay trái'}
               onClick={() => control.current.rotate(step)}
             >
               <Icon />
             </button>
           ))}
+          <button
+            className="icon fs-btn"
+            aria-label={fullscreen ? 'Thu nhỏ màn hình' : 'Toàn màn hình'}
+            title={fullscreen ? 'Thoát toàn màn hình (Esc)' : 'Toàn màn hình'}
+            aria-pressed={fullscreen}
+            onClick={toggleFullscreen}
+          >
+            {fullscreen ? <Minimize /> : <Maximize />}
+          </button>
         </div>
       )}
     </div>
