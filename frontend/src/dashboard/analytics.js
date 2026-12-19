@@ -34,6 +34,53 @@ export function series(accounts, today, count, metric, lag = 0) {
   });
 }
 
+const vnDay = (sec) =>
+  new Date(sec * 1000).toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
+
+export function totalViews(accounts) {
+  let sum = 0;
+  let found = false;
+  for (const a of accounts) {
+    for (const v of a.videos || []) {
+      const views = Number(v.view_count);
+      if (Number.isFinite(views)) {
+        sum += views;
+        found = true;
+      }
+    }
+  }
+  return found ? sum : null;
+}
+
+export function viewSeries(accounts, today, count) {
+  const dated = [];
+  for (const a of accounts) {
+    for (const v of a.videos || []) {
+      const views = Number(v.view_count);
+      if (!Number.isFinite(views)) continue;
+      const day = v.create_time ? vnDay(v.create_time) : today;
+      dated.push({ day, views });
+    }
+  }
+  if (!dated.length) {
+    return Array.from({ length: count }, (_, i) => ({
+      day: offset(today, i + 1 - count),
+      value: null,
+    }));
+  }
+  dated.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
+  let ptr = 0;
+  let running = 0;
+  return Array.from({ length: count }, (_, i) => {
+    const day = offset(today, i + 1 - count);
+    while (ptr < dated.length && dated[ptr].day <= day) {
+      running += dated[ptr].views;
+      ptr++;
+    }
+    return { day, value: running };
+  });
+}
+
 export function demo(today) {
   const names = [
     'Chuyện trên Threads',

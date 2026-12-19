@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   Users,
   UserPlus,
+  Eye,
   Heart,
   Clapperboard,
   Search,
@@ -15,13 +16,13 @@ import {
   Play,
 } from 'lucide-react';
 import { siThreads, siReddit } from 'simple-icons';
-import { demo, format, signed, vnDate, series } from './analytics';
+import { demo, format, signed, vnDate, series, totalViews, viewSeries } from './analytics';
 
 const palette = ['#bcd5ef', '#f4cfa0', '#eab8ae', '#d3c6ea', '#f2c9dc'];
 const metrics = [
   ['followers', 0, 'Người theo dõi', Users],
   ['followers', 1, 'Follower ròng · 1 ngày', UserPlus],
-  ['followers', 7, 'Follower ròng · 7 ngày', UserPlus],
+  ['views', 0, 'Tổng lượt xem', Eye],
   ['likes', 0, 'Tổng lượt tim', Heart],
 ];
 const columns = {
@@ -266,7 +267,7 @@ export default function TikTok({ data }) {
   const [metric, setMetric] = useState(0);
   const [key, lag, title] = metrics[metric];
   const [range, setRange] = useState(30);
-  const items = series(selected, today, range, key, lag);
+  const items = key === 'views' ? viewSeries(selected, today, range) : series(selected, today, range, key, lag);
 
   const latestTotal =
     series(selected, today, 97, 'followers').findLast((item) => item.value != null)?.day || today;
@@ -289,7 +290,8 @@ export default function TikTok({ data }) {
       )}
       <div className="kpis panel">
         {metrics.map(([k, l, label, Icon], i) => {
-          const value = series(selected, l ? today : latestTotal, 1, k, l)[0].value;
+          const value =
+            k === 'views' ? totalViews(selected) : series(selected, l ? today : latestTotal, 1, k, l)[0].value;
           return (
             <button
               key={i}
@@ -312,7 +314,8 @@ export default function TikTok({ data }) {
             <div>
               <h2>{metric === 0 ? 'Tăng trưởng follower' : title}</h2>
               <p>
-                {chosen?.name || 'Tất cả kênh'} · {lag ? 'Thay đổi ròng' : 'Tổng theo ngày'}
+                {chosen?.name || 'Tất cả kênh'} ·{' '}
+                {key === 'views' ? 'Lũy kế theo ngày đăng' : lag ? 'Thay đổi ròng' : 'Tổng theo ngày'}
               </p>
             </div>
             <div className="switch">
