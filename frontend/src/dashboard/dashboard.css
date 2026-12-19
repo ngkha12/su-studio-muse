@@ -193,9 +193,19 @@
     width: min(1320px, 92%);
     margin: auto;
   }
-  & header {
-    background: var(--panel);
+  & > header {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: rgb(255 255 255 / 88%);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
     border-bottom: 1px solid var(--edge);
+    box-shadow: 0 1px 12px -6px rgb(19 34 53 / 12%);
+  }
+  &[data-theme='dark'] > header {
+    background: rgb(20 29 58 / 86%);
+    box-shadow: 0 1px 14px -6px rgb(0 0 0 / 48%);
   }
   & header .wrap {
     min-height: 72px;
@@ -1255,9 +1265,11 @@
 }
 @media (max-width: 640px) {
   .dash {
-    & header .wrap {
+    & > header .wrap {
       flex-wrap: wrap;
-      padding-top: 14px;
+      min-height: 0;
+      padding-top: 10px;
+      gap: 6px 10px;
     }
     & nav {
       order: 3;
