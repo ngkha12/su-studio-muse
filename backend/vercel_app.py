@@ -2,6 +2,7 @@
 import logging
 
 from fastapi import FastAPI
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from google.api_core.exceptions import GoogleAPICallError
 from google.auth.exceptions import GoogleAuthError
@@ -10,6 +11,7 @@ from backend.dashboard import cloud
 from backend.dashboard.routes import login, router as dashboard_router
 
 app = FastAPI(title="Su Studio Dashboard API")
+app.add_middleware(GZipMiddleware, minimum_size=500)
 app.include_router(dashboard_router)
 app.include_router(login)
 

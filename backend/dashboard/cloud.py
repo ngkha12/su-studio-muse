@@ -2,11 +2,12 @@
 import hashlib
 import json
 import os
+import threading
 import time
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from datetime import timedelta
-from functools import lru_cache
 
 from google.auth import identity_pool
 from google.auth.transport.requests import Request
@@ -20,33 +21,37 @@ PROVIDER = ("//iam.googleapis.com/projects/915062767315/locations/global/"
 
 
 oidc = ContextVar("vercel_oidc", default="")
+_SHARED_CLIENT = None
+_CLIENT_LOCK = threading.Lock()
 
 
 class VercelToken(identity_pool.SubjectTokenSupplier):
-    def __init__(self, token):
-        self.token = token
-
     def get_subject_token(self, context, request):
-        return self.token
+        token = oidc.get()
+        if not token:
+            raise RuntimeError("Missing Vercel workload identity")
+        return token
 
 
 def client():
-    return _client(oidc.get())
-
-
-@lru_cache(maxsize=2)
-def _client(token):
-    if not token:
-        raise RuntimeError("Missing Vercel workload identity")
-    credentials = identity_pool.Credentials(
-        audience=os.getenv("FIRESTORE_PROVIDER", PROVIDER),
-        subject_token_type="urn:ietf:params:oauth:token-type:jwt",
-        token_url="https://sts.googleapis.com/v1/token",
-        subject_token_supplier=VercelToken(token),
-        scopes=["https://www.googleapis.com/auth/cloud-platform"],
-    )
-    credentials.refresh(Request())
-    return firestore.Client(project=PROJECT, credentials=credentials)
+    """Tái sử dụng 1 Firestore client ấm xuyên suốt các request để tránh lặp lại STS + gRPC handshake."""
+    global _SHARED_CLIENT
+    if _SHARED_CLIENT is not None:
+        return _SHARED_CLIENT
+    with _CLIENT_LOCK:
+        if _SHARED_CLIENT is None:
+            if not oidc.get():
+                raise RuntimeError("Missing Vercel workload identity")
+            credentials = identity_pool.Credentials(
+                audience=os.getenv("FIRESTORE_PROVIDER", PROVIDER),
+                subject_token_type="urn:ietf:params:oauth:token-type:jwt",
+                token_url="https://sts.googleapis.com/v1/token",
+                subject_token_supplier=VercelToken(),
+                scopes=["https://www.googleapis.com/auth/cloud-platform"],
+            )
+            credentials.refresh(Request())
+            _SHARED_CLIENT = firestore.Client(project=PROJECT, credentials=credentials)
+    return _SHARED_CLIENT
 
 
 def root():
@@ -63,7 +68,7 @@ def _claim_sync(tx, now):
     return True
 
 
-def revision(check_tiktok=False):
+def revision_meta(check_tiktok=False):
     snap = root().get()
     if not snap.exists:
         raise RuntimeError("Migrate the dashboard before serving traffic")
@@ -71,7 +76,12 @@ def revision(check_tiktok=False):
     now = time.time()
     due = (check_tiktok and meta.get("has_channels", False)
            and now - meta.get("last_check", 0) >= 3600)
-    return snap.update_time.isoformat(), due and _claim_sync(client().transaction(), now)
+    return snap.update_time.isoformat(), due and _claim_sync(client().transaction(), now), meta
+
+
+def revision(check_tiktok=False):
+    version, due, _ = revision_meta(check_tiktok=check_tiktok)
+    return version, due
 
 
 def touch(batch, **fields):
@@ -218,26 +228,60 @@ def remove_account(account):
     batch.commit()
 
 
-def view(repo):
-    meta = root().get().to_dict()
-    staff = [meta["staff"][key] for key in STAFF]
-    items = []
-    for doc in reports(repo).order_by("received", direction="DESCENDING").limit(500).stream():
-        row = doc.to_dict()
-        items.append({**json.loads(row["payload"]), "_meta": {
-            "path": row["path"], "sha": row["sha"], "read": row.get("read_sha") == row["sha"]}})
-    accounts = []
+def view(repo, meta=None):
+    """Đọc song song reports, accounts, videos và history trên Firestore để giảm tối đa thời gian chờ."""
+    db_client = client()
+    root_doc = db_client.document("studio/dashboard")
+    rep_col = root_doc.collection("archives").document(
+        hashlib.sha256(repo.encode()).hexdigest()).collection("reports")
     cutoff = (today() - timedelta(days=96)).isoformat()
     public = ["id", "name", "avatar", "updated", "error"]
-    for doc in root().collection("accounts").select(public + ["chunks"]).stream():
+
+    def _load_meta():
+        return meta if meta is not None else root_doc.get().to_dict()
+
+    def _load_reports():
+        items = []
+        for doc in rep_col.order_by("received", direction="DESCENDING").limit(200).stream():
+            row = doc.to_dict()
+            items.append({**json.loads(row["payload"]), "_meta": {
+                "path": row["path"], "sha": row["sha"], "read": row.get("read_sha") == row["sha"]}})
+        return items
+
+    def _load_accounts_list():
+        return list(root_doc.collection("accounts").select(public + ["chunks"]).stream())
+
+    def _hydrate_account(doc):
         row = doc.to_dict()
         entry = {k: row.get(k) for k in public}
         ref = doc.reference
-        parts = {int(d.id): d.get("data") for d in ref.collection("videos").stream()}
-        entry["videos"] = (json.loads(zlib.decompress(b"".join(parts[i] for i in range(row["chunks"]))))
-                           if row.get("chunks") else [])
-        entry["history"] = [d.to_dict() for d in ref.collection("history").order_by("day")
-                            .start_at({"day": cutoff}).stream()]
-        accounts.append(entry)
+        with ThreadPoolExecutor(max_workers=2) as sub_pool:
+            f_vid = sub_pool.submit(
+                lambda: ({int(d.id): d.get("data") for d in ref.collection("videos").stream()}
+                         if row.get("chunks") else {})
+            )
+            f_his = sub_pool.submit(
+                lambda: [d.to_dict() for d in ref.collection("history").order_by("day")
+                         .start_at({"day": cutoff}).stream()]
+            )
+            parts = f_vid.result()
+            entry["videos"] = (json.loads(zlib.decompress(b"".join(parts[i] for i in range(row["chunks"]))))
+                               if row.get("chunks") else [])
+            entry["history"] = f_his.result()
+        return entry
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        f_meta = pool.submit(_load_meta)
+        f_reports = pool.submit(_load_reports)
+        f_acc_docs = pool.submit(_load_accounts_list)
+        meta_data = f_meta.result()
+        acc_docs = f_acc_docs.result()
+        if acc_docs:
+            accounts = list(pool.map(_hydrate_account, acc_docs))
+        else:
+            accounts = []
+        items = f_reports.result()
+
+    staff = [meta_data["staff"][key] for key in STAFF]
     return dict(accounts=accounts, staff=staff, reports=items, today=today().isoformat(),
-                github=dict(repo=repo, updated=meta.get("synced"), error=None))
+                github=dict(repo=repo, updated=meta_data.get("synced"), error=None))

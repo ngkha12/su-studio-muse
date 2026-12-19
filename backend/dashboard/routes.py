@@ -1,10 +1,12 @@
 import asyncio
+import base64
 import hashlib
 import json
 import logging
 import os
 import re
 import secrets
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Literal
@@ -18,10 +20,22 @@ from . import chat, github, store, tiktok
 
 FIREBASE_API_KEY = os.getenv("FIREBASE_API_KEY", "").strip()
 FIREBASE_ALLOWED_EMAIL = os.getenv("FIREBASE_ALLOWED_EMAIL", "").strip()
+_TOKEN_CACHE: dict[str, tuple[str, float]] = {}
+_OVERVIEW_CACHE: tuple[str, dict] | None = None
+
+
+def _jwt_exp(token: str) -> float:
+    try:
+        part = token.split(".")[1]
+        part += "=" * (-len(part) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(part))
+        return float(payload.get("exp") or 0)
+    except Exception:
+        return 0.0
 
 
 async def _verify_firebase(request: Request):
-    # Khi chạy production có cấu hình FIREBASE_API_KEY, xác thực ID token trực tiếp với Firebase Auth.
+    # Xác thực ID token với Firebase Auth và cache kết quả hợp lệ trong RAM tối đa 5 phút (không vượt exp của JWT).
     api_key = FIREBASE_API_KEY or os.getenv("FIREBASE_API_KEY", "").strip()
     if not api_key or not (FIREBASE_ALLOWED_EMAIL or os.getenv("FIREBASE_ALLOWED_EMAIL", "").strip()):
         raise HTTPException(503, "Thiếu cấu hình xác thực dashboard.")
@@ -31,22 +45,33 @@ async def _verify_firebase(request: Request):
     token = auth[7:].strip()
     if not token:
         raise HTTPException(401, "Vui lòng đăng nhập.")
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            res = await client.post(
-                f"https://identitytoolkit.googleapis.com/v1/accounts:lookup?key={api_key}",
-                json={"idToken": token},
-            )
-            if res.status_code != 200:
-                raise HTTPException(401, "Phiên đăng nhập không hợp lệ hoặc đã hết hạn.")
-            users = res.json().get("users") or []
-            if not users:
-                raise HTTPException(401, "Phiên đăng nhập không hợp lệ.")
-            email = (users[0].get("email") or "").strip().lower()
-    except HTTPException:
-        raise
-    except httpx.HTTPError:
-        raise HTTPException(503, "Không kiểm tra được phiên đăng nhập Firebase.") from None
+    now = time.time()
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    cached = _TOKEN_CACHE.get(token_hash)
+    if cached and cached[1] > now:
+        email = cached[0]
+    else:
+        try:
+            async with httpx.AsyncClient(timeout=10) as client:
+                res = await client.post(
+                    f"https://identitytoolkit.googleapis.com/v1/accounts:lookup?key={api_key}",
+                    json={"idToken": token},
+                )
+                if res.status_code != 200:
+                    raise HTTPException(401, "Phiên đăng nhập không hợp lệ hoặc đã hết hạn.")
+                users = res.json().get("users") or []
+                if not users:
+                    raise HTTPException(401, "Phiên đăng nhập không hợp lệ.")
+                email = (users[0].get("email") or "").strip().lower()
+        except HTTPException:
+            raise
+        except httpx.HTTPError:
+            raise HTTPException(503, "Không kiểm tra được phiên đăng nhập Firebase.") from None
+        exp = _jwt_exp(token)
+        ttl_until = min(now + 300.0, exp - 15.0) if exp > now + 20.0 else now + 60.0
+        if len(_TOKEN_CACHE) > 64:
+            _TOKEN_CACHE.clear()
+        _TOKEN_CACHE[token_hash] = (email, ttl_until)
     allowed_raw = FIREBASE_ALLOWED_EMAIL or os.getenv("FIREBASE_ALLOWED_EMAIL", "").strip()
     if allowed_raw:
         allowed = {e.strip().lower() for e in allowed_raw.split(",") if e.strip()}
@@ -98,22 +123,37 @@ router = APIRouter(prefix="/api/dashboard", dependencies=[Depends(local_only)], 
 router.include_router(chat.router)
 
 
-async def overview():
-    data = await asyncio.to_thread(store.backend().view, github.REPO)
+async def overview(meta=None):
+    backend = store.backend()
+    if meta is not None and hasattr(backend, "revision_meta"):
+        data = await asyncio.to_thread(backend.view, github.REPO, meta)
+    else:
+        data = await asyncio.to_thread(backend.view, github.REPO)
     data.setdefault("github", github.status.copy())
     return {**data, "configured": tiktok.configured(), "managed": bool(os.getenv("VERCEL"))}
 
 
 @router.get("")
 async def dashboard(request: Request, response: Response, tasks: BackgroundTasks):
+    global _OVERVIEW_CACHE
     if os.getenv("VERCEL"):
-        version, due = await asyncio.to_thread(store.backend().revision, tiktok.configured())
+        backend = store.backend()
+        if hasattr(backend, "revision_meta"):
+            version, due, meta = await asyncio.to_thread(backend.revision_meta, tiktok.configured())
+        else:
+            version, due = await asyncio.to_thread(backend.revision, tiktok.configured())
+            meta = None
         if due:
             tasks.add_task(tiktok.sync)
         etag = f'"{version}-{store.today()}-{github.REPO}-{tiktok.configured()}"'
         if request.headers.get("if-none-match") == etag:
             return Response(status_code=304, headers={"Cache-Control": "no-store", "ETag": etag})
         response.headers["ETag"] = etag
+        if _OVERVIEW_CACHE and _OVERVIEW_CACHE[0] == etag:
+            return _OVERVIEW_CACHE[1]
+        payload = await overview(meta=meta)
+        _OVERVIEW_CACHE = (etag, payload)
+        return payload
     return await overview()
 
 
@@ -135,17 +175,34 @@ class ReportBatchRef(BaseModel):
     items: list[ReportRef] = Field(default_factory=list, max_length=500)
 
 
+def _quick_etag():
+    if not os.getenv("VERCEL"):
+        return None
+    version, _ = store.backend().revision(False)
+    return f'"{version}-{store.today()}-{github.REPO}-{tiktok.configured()}"'
+
+
 @router.post("/reports/read")
-async def mark_read(ref: ReportRef):
+async def mark_read(ref: ReportRef, response: Response):
+    global _OVERVIEW_CACHE
     await asyncio.to_thread(store.backend().mark_read, github.REPO, ref.path, ref.sha)
-    return await overview()
+    _OVERVIEW_CACHE = None
+    etag = await asyncio.to_thread(_quick_etag)
+    if etag:
+        response.headers["ETag"] = etag
+    return {"ok": True}
 
 
 @router.post("/reports/read-batch")
-async def mark_read_batch(body: ReportBatchRef):
+async def mark_read_batch(body: ReportBatchRef, response: Response):
+    global _OVERVIEW_CACHE
     refs = [(item.path, item.sha) for item in body.items] or None
     await asyncio.to_thread(store.backend().mark_read_batch, github.REPO, refs)
-    return await overview()
+    _OVERVIEW_CACHE = None
+    etag = await asyncio.to_thread(_quick_etag)
+    if etag:
+        response.headers["ETag"] = etag
+    return {"ok": True}
 
 
 class Profile(BaseModel):

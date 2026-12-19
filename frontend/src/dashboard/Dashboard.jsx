@@ -211,6 +211,41 @@ function Connections({ data, run, close, busy, error }) {
   );
 }
 
+const CACHE_KEY = 'su-dash-cache-v1';
+
+function loadCache() {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed?.data?.staff && Array.isArray(parsed?.data?.reports)) return parsed;
+  } catch {
+    /* Bỏ qua cache lỗi */
+  }
+  return null;
+}
+
+function saveCache(payload, rev) {
+  if (!payload?.staff) return;
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ data: payload, revision: rev || null }));
+  } catch {
+    /* Vượt hạn mức localStorage thì bỏ qua */
+  }
+}
+
+function clearCache() {
+  try {
+    localStorage.removeItem(CACHE_KEY);
+  } catch {
+    /* Bỏ qua */
+  }
+}
+
+const preloadScene = () => {
+  import('./Scene').catch(() => {});
+};
+
 const reportKey = ({ _meta }) => _meta.path + '::' + _meta.sha;
 
 // A slow poll or another read response must not undo a confirmed read of the same revision.
@@ -244,14 +279,26 @@ export default function Dashboard() {
   const [page, setPage] = useState(location.hash);
   const office = page === '#office';
   const chat = page === '#chat';
-  const [data, setData] = useState();
+  const initialCache = useRef(loadCache());
+  const [data, setData] = useState(() => initialCache.current?.data);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [modal, setModal] = useState(false);
   const running = useRef(false);
-  const revision = useRef(null);
+  const revision = useRef(initialCache.current?.revision || null);
   const [pendingReads, setPendingReads] = useState(() => new Set());
-  useEffect(() => watchAuth((u) => setUser(u || null)), []);
+  useEffect(
+    () =>
+      watchAuth((u) => {
+        if (!u) {
+          clearCache();
+          setData(undefined);
+          revision.current = null;
+        }
+        setUser(u || null);
+      }),
+    [],
+  );
   async function run(fn, quiet = false) {
     if (running.current) return;
     running.current = true;
@@ -260,7 +307,11 @@ export default function Dashboard() {
       const result = await fn();
       if (result) {
         revision.current = result.revision;
-        setData((prev) => applyReads(result, confirmedReads(prev)));
+        setData((prev) => {
+          const next = applyReads(result, confirmedReads(prev));
+          saveCache(next, result.revision);
+          return next;
+        });
       }
       if (!quiet) setError('');
       return true;
@@ -283,8 +334,13 @@ export default function Dashboard() {
       const result = path
         ? await request('/reports/read', 'POST', { path, sha })
         : await request('/reports/read-batch', 'POST', { items: [] });
-      const confirmed = confirmedReads(result);
-      setData((prev) => applyReads(prev, confirmed));
+      if (result?.revision) revision.current = result.revision;
+      const confirmed = result?.reports ? confirmedReads(result) : new Set(targets);
+      setData((prev) => {
+        const next = applyReads(prev, confirmed);
+        saveCache(next, revision.current);
+        return next;
+      });
       setError('');
     } catch (e) {
       setError(e.message);
@@ -306,10 +362,11 @@ export default function Dashboard() {
     addEventListener('hashchange', switchPage);
     const outcome = location.hash;
     if (outcome.startsWith('#tiktok-')) history.replaceState(null, '', '/dashboard');
+    const hasWarmCache = Boolean(revision.current && data);
     run(async () => {
-      const result = await request();
+      const result = await request('', 'GET', undefined, hasWarmCache ? revision.current : undefined);
       if (outcome === '#tiktok-denied' || outcome === '#tiktok-failed') {
-        setData(result);
+        if (result) setData(result);
         throw Error(
           outcome === '#tiktok-denied'
             ? 'Bạn chưa cấp quyền TikTok.'
@@ -317,11 +374,14 @@ export default function Dashboard() {
         );
       }
       return result;
-    });
+    }, hasWarmCache);
+    // Tải trước ngầm Office 3D (Three.js) khi trình duyệt rảnh để chuyển tab tức thì.
+    const idleTimer = setTimeout(preloadScene, 700);
     const poll = setInterval(() => {
       if (!document.hidden) run(() => request('', 'GET', undefined, revision.current), true);
     }, 30000);
     return () => {
+      clearTimeout(idleTimer);
       clearInterval(poll);
       removeEventListener('hashchange', switchPage);
     };
@@ -350,7 +410,12 @@ export default function Dashboard() {
               </svg>
               TikTok
             </a>
-            <a href="#office" aria-current={office && 'page'}>
+            <a
+              href="#office"
+              aria-current={office && 'page'}
+              onMouseEnter={preloadScene}
+              onFocus={preloadScene}
+            >
               <Blocks />
               Office
             </a>
@@ -373,7 +438,10 @@ export default function Dashboard() {
                 className="icon"
                 title="Đăng xuất"
                 aria-label="Đăng xuất"
-                onClick={() => signOutUser()}
+                onClick={() => {
+                  clearCache();
+                  signOutUser();
+                }}
               >
                 <LogOut />
               </button>
