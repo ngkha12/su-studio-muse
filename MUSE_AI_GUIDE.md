@@ -541,7 +541,7 @@ Xem [examples/browser_story.json](examples/browser_story.json) (mẫu `modern` `
 | `show_rank` | bool | `false` | Bỏ số thứ tự mặc định (đặt `true` nếu muốn bật lại) |
 | `show_icons` | bool | `true` | Hiện cờ/logo/icon ngay trước tên ứng viên |
 | `show_values` | bool | `true` | Hiện số liệu chạy liên tục bên cạnh thanh |
-| `highlight` | `list[str]` | `[]` | Danh sách `name` cần nhấn nổi bật — **mọi tên phải khớp chính xác trong `series`** |
+| `highlight` | `list[str]` | `[]` | Đánh dấu các `name` bằng vạch màu cạnh thanh. Mọi tên phải khớp chính xác trong `series`. Chỉ hàng bị vượt mờ đi khi hai thanh giao nhau và rõ lại ngay khi tách ra. |
 | `date_labels` | `dict[str, str]` | `{}` | Đổi nhãn hiển thị cho mốc — **mọi key phải nằm trong `periods`** |
 | `notes` | `dict[str, str]` | `{}` | Bình luận gắn theo mốc hiển thị **trên cùng ở Header** (giữ đến mốc tiếp theo; đặt `""` để xóa) — **mọi key phải nằm trong `periods`** |
 | `duration` | float | `18.0` | `4..180` giây (gồm cả `hold_end`; phải đủ ít nhất `0.2s` cho mỗi mốc). Bị ghi đè nếu truyền `period_seconds`. |

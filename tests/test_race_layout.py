@@ -11,16 +11,24 @@ from backend.data_story import DataStory
 CHECK = r"""() => {
   const chart = document.querySelector('#race').getBoundingClientRect();
   const boxes = [];
+  // getBoundingClientRect includes the invisible portion of an exiting row.
+  const clip = document.querySelector('#race-plot-clip rect');
+  const clipTop = document.querySelector('#race svg').getBoundingClientRect().top + clip.y.baseVal.value;
+  const clipBottom = clipTop + clip.height.baseVal.value;
   const nodes = document.querySelectorAll('#race .label, #race .valueLabel, #race .rank, ' +
     '#race .tick text, #race .emoji-icon, #race image, #chart-unit');
   for (const node of nodes) {
     if (!node.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) continue;
-    const r = node.getBoundingClientRect();
+    const r = node.getBoundingClientRect().toJSON();
     if (!r.width || !r.height) continue;
     const text = node.textContent || node.tagName;
     if (r.left < chart.left - 1 || r.right > chart.right + 1)
       throw Error('Outside chart: ' + text + ' ' + JSON.stringify(r));
     const row = node.closest('.race-row');
+    if (row && getComputedStyle(row.parentNode).clipPath !== 'none') {
+      r.top = Math.max(r.top, clipTop);
+      r.bottom = Math.min(r.bottom, clipBottom);
+    }
     const rowOp = row ? parseFloat(row.style.opacity || '1') : 1;
     boxes.push({text, r, node, row, rowOp});
   }
@@ -118,6 +126,55 @@ class RaceLayoutTest(unittest.TestCase):
                     self.assertTrue(saw_overtake_dim, "Phải có hiệu ứng mờ nhẹ ứng viên bị vượt khi đổi thứ hạng")
                     page.close()
             browser.close()
+
+    def test_opacity_only_during_pass(self):
+        # A and B swap twice. The highlight and a neighbour outside the pair
+        # must not change opacity, even while C and D trade the final slot.
+        story = DataStory(
+            title="Đổi hạng", source_label="Mẫu", periods=["2000", "2001", "2002"],
+            highlight=["C"], top_n=3, theme={"bar_ratio": .78},
+            series=[
+                dict(name="A", color="#008855", values=[40, 30, 40]),
+                dict(name="B", color="#EE6600", values=[30, 40, 30]),
+                dict(name="C", color="#3355CC", values=[20, 20, 14]),
+                dict(name="D", color="#AA22CC", values=[10, 10, 16]),
+            ],
+        )
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(viewport={"width": 1080, "height": 1920})
+            page.goto((BASE_DIR / "backend/race.html").as_uri())
+            page.evaluate("s=>mount(s,1000,'')", story.model_dump() | {"theme": story.resolved_theme()})
+            self.assertEqual(page.locator(".race-highlight").count(), 1)
+            self.assertEqual(page.locator('[data-name="C"] .race-highlight').count(), 1)
+            frames = page.evaluate("""() => Array.from({length: 151}, (_, f) => {
+              const seg = Math.min(1, Math.floor(f / 60));
+              frame(f, 150, seg, Math.min(1, f / 60 - seg), 2);
+              return Object.fromEntries([...document.querySelectorAll('.race-row')].map((g, z) => {
+                const bar = g.querySelector('.bar').getBoundingClientRect();
+                return [g.dataset.name, {z, y:bar.top, height:bar.height,
+                  alpha:Number(g.style.opacity), text:Number(g.querySelector('.race-details').style.opacity)}];
+              }));
+            })""")
+            browser.close()
+
+        passes = [("A", "B", 0, 60), ("B", "A", 60, 150), ("C", "D", 60, 150)]
+        for loser, winner, start, stop in passes:
+            samples = []
+            for f in range(start, stop):
+                back, front = frames[f][loser], frames[f][winner]
+                self.assertEqual((front["alpha"], front["text"]), (1, 1), (winner, f))
+                overlap = min(back["height"], front["height"]) - abs(back["y"] - front["y"])
+                if overlap <= 0:
+                    self.assertEqual((back["alpha"], back["text"]), (1, 1), (loser, f))
+                elif back["alpha"] < 1:
+                    self.assertLess(back["z"], front["z"])
+                samples.append(back["alpha"])
+            self.assertLess(min(samples), .6)
+            self.assertEqual(samples[-1], 1)
+            self.assertLess(max(abs(a-b) for a, b in zip(samples, samples[1:])), .25)
+        for state in frames[:60]:
+            self.assertEqual(state["C"]["alpha"], 1)
 
     def test_stable_axis(self):
         with sync_playwright() as pw:

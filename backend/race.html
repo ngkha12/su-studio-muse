@@ -423,6 +423,20 @@ async function mount(story, tickDuration, music) {
     const group = document.createElementNS(SVG_NS, 'g');
     group.classList.add('race-row');
 
+    // A highlight marks the selected entry without dimming its neighbours.
+    if (story.highlight.includes(s.name)) {
+      const marker = document.createElementNS(SVG_NS, 'rect');
+      marker.classList.add('race-highlight');
+      marker.setAttribute('x', plotLeft - 13);
+      marker.setAttribute('width', 5);
+      marker.setAttribute('rx', 2.5);
+      const height = Math.min(size, barHeight);
+      marker.setAttribute('height', height);
+      marker.setAttribute('y', -height / 2);
+      marker.setAttribute('fill', story.theme.accent);
+      group.appendChild(marker);
+    }
+
     const bar = document.createElementNS(SVG_NS, 'rect');
     bar.classList.add('bar');
     bar.setAttribute('x', plotLeft);
@@ -431,6 +445,10 @@ async function mount(story, tickDuration, music) {
     bar.setAttribute('width', 0);
     bar.setAttribute('fill', s.color);
     group.appendChild(bar);
+
+    const details = document.createElementNS(SVG_NS, 'g');
+    details.classList.add('race-details');
+    group.appendChild(details);
 
     let iconNode = null;
     if (withIcons && s.icon) {
@@ -452,7 +470,7 @@ async function mount(story, tickDuration, music) {
         iconNode.setAttribute('y', 0);
         iconNode.textContent = s.icon;
       }
-      group.appendChild(iconNode);
+      details.appendChild(iconNode);
     }
 
     const label = document.createElementNS(SVG_NS, 'text');
@@ -460,13 +478,13 @@ async function mount(story, tickDuration, music) {
     label.setAttribute('x', nameX);
     label.setAttribute('y', 0);
     label.textContent = s.name;
-    group.appendChild(label);
+    details.appendChild(label);
 
     const valueEl = document.createElementNS(SVG_NS, 'text');
     valueEl.classList.add('valueLabel');
     valueEl.setAttribute('y', 0);
     if (!story.show_values) valueEl.style.display = 'none';
-    group.appendChild(valueEl);
+    details.appendChild(valueEl);
 
     const datum = { name: s.name };
     bar.__data__ = datum;
@@ -483,16 +501,15 @@ async function mount(story, tickDuration, music) {
       series: s,
       originalIdx,
       group,
+      details,
       bar,
       valueEl,
-      focusAlpha: !story.highlight.length || story.highlight.includes(s.name) ? 1 : 0.42,
       posRank: originalIdx,
       velRank: 0,
       lastTarget: originalIdx,
       live: s.values[0],
       targetRank: originalIdx,
-      climbing: false,
-      overtakeAlpha: 1,
+      passedBy: new Set(),
     };
   });
 
@@ -557,14 +574,16 @@ async function mount(story, tickDuration, music) {
     });
 
     // 2. Cập nhật vị trí dọc bằng lò xo tắt dần tới hạn (cho phép đi xuyên qua nhau mượt tuyệt đối!)
-    const isSequential = previousFrame !== null && elapsed > previousFrame && elapsed - previousFrame <= 4;
+    const isSequential = previousFrame !== null && elapsed >= previousFrame && elapsed - previousFrame <= 4;
     const dt = isSequential ? (elapsed - previousFrame) / 30 : 0;
     const omega = 7.5;
     const parkRank = topN + 0.42;
 
     for (const it of items) {
       const goal = it.targetRank < topN ? it.targetRank : parkRank;
+      it.previousPos = it.posRank;
       if (!isSequential) {
+        it.passedBy.clear();
         it.posRank = goal;
         it.velRank = 0;
       } else {
@@ -572,53 +591,50 @@ async function mount(story, tickDuration, music) {
         it.posRank = np;
         it.velRank = nv;
       }
-      it.climbing = it.targetRank < it.posRank - 0.035 || it.velRank < -0.3;
     }
     previousFrame = elapsed;
 
-    // 3. Hiệu ứng vượt mặt: chỉ làm mờ nhẹ ứng viên bị vượt đúng lúc 2 thanh đang giao nhau vật lý
-    //    (overlapRadius < 1.0 nên ngay khoảnh khắc 2 thanh tách nhau ra là lập tức trở lại 100% màu bình thường!)
-    const overlapRadius = Math.min(0.88, story.theme.bar_ratio + 0.06);
-    const climbers = items.filter((it) => it.climbing && it.posRank < topN + 0.35);
-    for (const it of items) {
-      let maxOverlap = 0;
-      for (const climber of climbers) {
-        if (climber === it) continue;
-        if (climber.targetRank < it.targetRank) {
-          const dist = Math.abs(it.posRank - climber.posRank);
-          if (dist < overlapRadius) {
-            const u = 1 - dist / overlapRadius;
-            const smooth = u * u * (3 - 2 * u);
-            if (smooth > maxOverlap) maxOverlap = smooth;
-          }
-        }
+    // Follow a pair from the first overlap until separation. A neighbour
+    // settling into its own lane isn't a pass if it was already ahead.
+    const radius = barHeight / step;
+    const visible = ranked.filter(it => {
+      const onScreen = it.posRank < topN + 6 / step;
+      it.group.style.display = onScreen ? '' : 'none';
+      if (!onScreen) {
+        it.passedBy.clear();
+        it.group.style.opacity = 1;
+        it.details.style.opacity = 1;
       }
-      it.overtakeAlpha = 1 - 0.62 * maxOverlap;
-    }
-
-    // 4. Sắp thứ tự lớp vẽ (z-order): ứng viên bị vượt nằm dưới (mờ nhẹ) → ổn định ở giữa → ứng viên đang vượt NỔI TRÊN CÙNG
-    const paintOrder = [...items].sort((a, b) => {
-      const layerA = a.climbing ? 2 : a.overtakeAlpha < 0.99 ? 0 : 1;
-      const layerB = b.climbing ? 2 : b.overtakeAlpha < 0.99 ? 0 : 1;
-      if (layerA !== layerB) return layerA - layerB;
-      return b.posRank - a.posRank;
+      return onScreen;
     });
 
-    for (const it of paintOrder) {
-      let edgeAlpha = 1;
-      if (it.posRank > topN - 1) {
-        const t = Math.min(1, (it.posRank - (topN - 1)) / 0.75);
-        edgeAlpha = 1 - t * t * (3 - 2 * t);
+    // Draw the leader last, even when several candidates climb together.
+    // Clip the bottom edge instead of fading a row near the cut-off.
+    for (let i = visible.length - 1; i >= 0; i--) {
+      const it = visible[i];
+      const passing = new Set();
+      let dim = 0;
+      for (let j = 0; j < i && isSequential; j++) {
+        const other = visible[j];
+        const distance = Math.abs(other.posRank - it.posRank);
+        if (distance >= radius) continue;
+        if (other.previousPos <= it.previousPos && !it.passedBy.has(other)) continue;
+        passing.add(other);
+
+        // Smooth both ends of the overlap. Attenuate very fast crossings
+        // so a one-frame intersection doesn't flash. No trailing fade.
+        const u = 1 - distance / radius;
+        const smooth = u * u * (3 - 2 * u);
+        const speed = Math.abs(it.velRank - other.velRank);
+        const strength = radius / Math.max(radius, speed * (4 / 30));
+        dim = Math.max(dim, smooth * strength);
       }
-      const alpha = edgeAlpha * it.overtakeAlpha * it.focusAlpha;
-      if (alpha <= 0.005) {
-        it.group.style.display = 'none';
-        continue;
-      }
-      it.group.style.display = '';
+      it.passedBy = passing;
       const centerY = plotTop + (it.posRank + 0.5) * step;
       it.group.setAttribute('transform', 'translate(0,' + centerY.toFixed(2) + ')');
-      it.group.style.opacity = alpha.toFixed(4);
+      it.group.style.opacity = (1 - 0.55 * dim).toFixed(4);
+      // Keep the passing name and value legible at the centre of a swap.
+      it.details.style.opacity = (1 - 0.90 * dim).toFixed(4);
 
       const width = Math.max(0, plotWidth * Math.min(1, it.live / limit));
       it.bar.setAttribute('width', width.toFixed(2));
