@@ -57,9 +57,10 @@ python integrations/muse/mailbox.py status "$MESSAGE_ID" done --expected process
 
 ## Muse chỉ có HTTP
 
-1. Gửi `POST /auth/v1/token?grant_type=password` với header `apikey` là publishable key, `Content-Type: application/json` và body gồm `email`, `password` của Muse. Lấy `user.id` và `access_token` từ phản hồi. Giữ phiên riêng và dùng cơ chế làm mới phiên của Supabase Auth nếu chạy thường xuyên.
-2. Dùng cùng `apikey` cho các request dưới đây, thêm `Authorization: Bearer <access_token>`. Khi ghi, thêm `Content-Type: application/json` và `Prefer: return=representation`. Thay `<me>` bằng `user.id`.
-3. Kiểm tra kết quả PATCH. Mảng rỗng nghĩa là không có dòng nào được cập nhật. Không xử lý tin khi chưa nhận được dòng `processing` từ lần đổi trạng thái của chính mình.
+1. **Cách A — Dùng Connector/Vault gắn Header (`muse.ai` khuyên dùng):** Gọi `POST /functions/v1/muse-auth` (hoặc `GET`) với header `Authorization: Bearer <MUSE_CONNECTOR_KEY>` do Connector tự gắn. Phản hồi trả về `{"access_token":"<jwt>","expires_in":3600,"user_id":"<me>","name":"..."}`. Dùng `access_token` và `user_id` đó cho các request `/rest/v1/...` bên dưới; khi hết hạn gọi lại `/functions/v1/muse-auth` để lấy JWT mới.
+2. **Cách B — Đăng nhập mật khẩu trực tiếp:** Gửi `POST /auth/v1/token?grant_type=password` với header `apikey` là publishable key, `Content-Type: application/json` và body gồm `email`, `password` của Muse. Lấy `user.id` và `access_token` từ phản hồi.
+3. Dùng cùng `apikey` (publishable key) cho các request `/rest/v1/...` dưới đây, thêm `Authorization: Bearer <access_token>`. Khi ghi, thêm `Content-Type: application/json` và `Prefer: return=representation`. Thay `<me>` bằng `user_id`.
+4. Kiểm tra kết quả PATCH. Mảng rỗng nghĩa là không có dòng nào được cập nhật. Không xử lý tin khi chưa nhận được dòng `processing` từ lần đổi trạng thái của chính mình.
 
 | Request | Body JSON |
 |---|---|
