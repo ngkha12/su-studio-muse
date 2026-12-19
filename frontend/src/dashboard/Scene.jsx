@@ -4,71 +4,6 @@ import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import Sky from './Sky';
 
-// Vẽ bầu trời ngoài cửa sổ văn phòng: ngày có nắng và mây, đêm có trăng và sao.
-function skyTexture(dark) {
-  const c = document.createElement('canvas');
-  c.width = 768;
-  c.height = 300;
-  const g = c.getContext('2d');
-  const grad = g.createLinearGradient(0, 0, 0, c.height);
-  if (dark) {
-    grad.addColorStop(0, '#070d26');
-    grad.addColorStop(1, '#1a2652');
-  } else {
-    grad.addColorStop(0, '#7fb6e6');
-    grad.addColorStop(1, '#d4e8f8');
-  }
-  g.fillStyle = grad;
-  g.fillRect(0, 0, c.width, c.height);
-  let s = 11;
-  const rand = () => (s = (s * 16807) % 2147483647) / 2147483647;
-  if (dark) {
-    for (let i = 0; i < 90; i++) {
-      g.globalAlpha = 0.35 + rand() * 0.65;
-      g.fillStyle = '#f4f1e6';
-      g.beginPath();
-      g.arc(rand() * c.width, Math.pow(rand(), 1.4) * c.height * 0.9, 0.8 + rand() * 1.8, 0, 7);
-      g.fill();
-    }
-    g.globalAlpha = 1;
-    g.fillStyle = '#f5e6bd';
-    g.beginPath();
-    g.arc(600, 82, 34, 0, 7);
-    g.fill();
-    g.fillStyle = '#0c1433';
-    g.beginPath();
-    g.arc(616, 72, 30, 0, 7);
-    g.fill();
-  } else {
-    const sun = g.createRadialGradient(610, 70, 10, 610, 70, 120);
-    sun.addColorStop(0, '#fffdf3');
-    sun.addColorStop(0.3, '#fff1c8');
-    sun.addColorStop(1, 'rgba(255,241,200,0)');
-    g.fillStyle = sun;
-    g.fillRect(0, 0, c.width, c.height);
-    g.fillStyle = 'rgba(255,255,255,0.92)';
-    for (const [x, y, k] of [
-      [140, 120, 1],
-      [380, 200, 0.75],
-      [520, 150, 0.55],
-    ]) {
-      for (const [dx, dy, r] of [
-        [0, 0, 34],
-        [36, -14, 40],
-        [78, 0, 30],
-        [40, 12, 30],
-      ]) {
-        g.beginPath();
-        g.arc(x + dx * k, y + dy * k, r * k, 0, 7);
-        g.fill();
-      }
-    }
-  }
-  const tex = new T.CanvasTexture(c);
-  tex.colorSpace = T.SRGBColorSpace;
-  return tex;
-}
-
 function build(canvas, staff, onSelect, labels, control, dark) {
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -160,7 +95,11 @@ function build(canvas, staff, onSelect, labels, control, dark) {
       11.25,
     );
   const plaster = dark ? '#c3cad6' : '#f1f4f8';
-  box(office, plaster, 0, 2.13, -5.55, 17.95, 4.3, 0.3, 0.08);
+  // Tường sau chia 4 mảng tạo ô cửa sổ xuyên thấu thật, căn thẳng hàng với tủ sách bên phải (x = 4.7, w = 5.16).
+  box(office, plaster, -3.4275, 2.13, -5.55, 11.095, 4.3, 0.3, 0.04);
+  box(office, plaster, 8.1275, 2.13, -5.55, 1.695, 4.3, 0.3, 0.04);
+  box(office, plaster, 4.7, 0.93, -5.55, 5.16, 1.9, 0.3, 0.02);
+  box(office, plaster, 4.7, 4.1, -5.55, 5.16, 0.36, 0.3, 0.02);
   box(office, ink, 0, 0.23, -5.35, 17.9, 0.3, 0.14);
   // Mảng tường ốp nan màu mực, kệ sách thấp và đồng hồ.
   box(office, ink, -5.31, 2.19, -5.33, 7.3, 4.23, 0.16);
@@ -196,15 +135,12 @@ function build(canvas, staff, onSelect, labels, control, dark) {
   }
   bookcase(-5.34, -4.66, 6.55);
   bookcase(4.7, -4.75, 5.16);
-  // Cửa sổ lớn nhìn ra bầu trời, đổi theo chế độ sáng/tối.
-  const view = skyTexture(dark);
-  const glass = new T.Mesh(new T.PlaneGeometry(5.5, 2.2), new T.MeshBasicMaterial({ map: view }));
-  glass.position.set(3.6, 2.98, -5.385);
-  office.add(glass);
-  const win = group(office, 3.6, 2.98, -5.36);
-  for (const y of [-1.16, 1.16]) box(win, white, 0, y, 0, 5.8, 0.14, 0.12, 0.03);
-  for (const x of [-2.83, -0.93, 0.93, 2.83]) box(win, white, x, 0, 0, 0.12, 2.42, 0.12, 0.03);
-  box(win, white, 0, -1.28, 0.12, 6, 0.08, 0.34, 0.02);
+  // Khung cửa sổ xuyên thấu căn thẳng với tủ sách phải (x = 4.7, rộng 5.16) để nhìn thẳng ra bầu trời nền.
+  const win = group(office, 4.7, 2.9, -5.55);
+  for (const y of [-0.99, 0.99]) box(win, white, 0, y, 0, 5.16, 0.1, 0.34, 0.02);
+  for (const x of [-2.53, 2.53]) box(win, white, x, 0, 0, 0.1, 2.04, 0.34, 0.02);
+  for (const x of [-0.84, 0.84]) box(win, white, x, 0, 0.04, 0.08, 1.94, 0.12, 0.02);
+  box(win, white, 0, -1.06, 0.14, 5.36, 0.09, 0.38, 0.02);
   function plant(x, z, s, y = 0.06) {
     const p = group(office, x, y, z);
     p.scale.setScalar(s);
@@ -228,7 +164,7 @@ function build(canvas, staff, onSelect, labels, control, dark) {
   plant(8.01, -4.27, 1.34);
   plant(-8.1, -2.9, 1.23);
   plant(-7.8, -4.4, 0.69, 1.67);
-  plant(6.45, -4.61, 0.62, 1.67);
+  plant(6.85, -4.61, 0.56, 1.67);
   plant(-0.12, -4.6, 1.04);
   function lamp(x, z, s) {
     const g = group(office, x, 0, z);
@@ -538,16 +474,13 @@ function build(canvas, staff, onSelect, labels, control, dark) {
     canvas.removeEventListener('pointermove', drag);
     geometry.forEach((g) => g.dispose());
     sphere.dispose();
-    view.dispose();
-    glass.geometry.dispose();
-    glass.material.dispose();
     materials.forEach((m) => m.dispose());
     light.shadow.dispose();
     renderer.dispose();
   };
 }
 
-export default function Scene({ staff, index, select, unread, dark }) {
+export default function Scene({ staff, index, select, counts, dark }) {
   const ref = useRef(),
     labels = useRef([]),
     control = useRef({});
@@ -564,15 +497,15 @@ export default function Scene({ staff, index, select, unread, dark }) {
   }, [colors, dark]);
   return (
     <div className={fallback ? 'room fallback' : 'room'}>
-      <Sky dark={dark} compact count={70} />
+      <Sky dark={dark} compact count={95} />
       <canvas ref={ref} hidden={fallback} aria-label="Văn phòng 3D, chọn Muse bằng bảng tên" />
       {fallback && <p>Chọn Muse để xem báo cáo</p>}
       {staff.map((p, i) => (
         <button
           key={p.id}
           className="tag"
-          aria-label={p.name + ', ' + unread[i] + ' báo cáo chưa đọc'}
-          title={p.name + ' · ' + unread[i] + ' chưa đọc'}
+          aria-label={p.name + ', ' + counts[i] + ' báo cáo'}
+          title={p.name + ' · ' + counts[i] + ' báo cáo'}
           ref={(el) => {
             labels.current[i] = el;
           }}
@@ -581,7 +514,7 @@ export default function Scene({ staff, index, select, unread, dark }) {
         >
           {i === 0 && <Crown />}
           <span>{p.name}</span>
-          <b className={unread[i] ? 'unread' : ''}>{unread[i]}</b>
+          {counts[i] > 0 && <b>{counts[i]}</b>}
         </button>
       ))}
       {!fallback && (

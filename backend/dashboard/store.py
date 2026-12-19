@@ -1,12 +1,14 @@
 """Local dashboard persistence. Public views never select OAuth credentials."""
 import json
+import os
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from ..config import AUTH_DIR
 
-DB = AUTH_DIR / "dashboard.sqlite"
+DB = Path("/tmp/su_dashboard.sqlite") if os.getenv("VERCEL") else AUTH_DIR / "dashboard.sqlite"
 VN = timezone(timedelta(hours=7))
 STAFF = {
     "threads": ("Muse", "Chief of Staff & Head of Threads Content", "#3a6db5"),

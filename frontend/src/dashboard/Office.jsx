@@ -1,29 +1,79 @@
 import { lazy, Suspense, useState } from 'react';
-import {
-  Pencil,
-  Github,
-  Copy,
-  Check,
-  Clock3,
-  ArrowUpRight,
-  ArrowRight,
-  Bot,
-  CheckCheck,
-  Crown,
-} from 'lucide-react';
+import { Pencil, Github, Clock3, ArrowUpRight, Bot, Crown } from 'lucide-react';
 import { Modal } from './Modal';
 import { vnDate } from './analytics';
 
 const Scene = lazy(() => import('./Scene'));
 
-// Người nhận của một báo cáo: danh sách mã agent hoặc "all" cho cả nhóm.
-export const recipients = (r) => (Array.isArray(r.to) ? r.to : typeof r.to === 'string' ? [r.to] : []);
-const addressed = (r, id) => r.agent !== id && recipients(r).some((x) => x === id || x === 'all');
-const names = (r, staff) =>
-  recipients(r)
-    .map((x) => (x === 'all' ? 'Cả nhóm' : staff.find((p) => p.id === x)?.name))
-    .filter(Boolean)
-    .join(', ');
+// Render inline Markdown an toàn (bold, italic, inline code), không dùng innerHTML.
+function inline(text) {
+  const parts = [];
+  const re = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
+  let last = 0,
+    m,
+    key = 0;
+  while ((m = re.exec(text))) {
+    if (m.index > last) parts.push(text.slice(last, m.index));
+    const tok = m[0];
+    if (tok.startsWith('**')) parts.push(<strong key={key++}>{tok.slice(2, -2)}</strong>);
+    else if (tok.startsWith('`')) parts.push(<code key={key++}>{tok.slice(1, -1)}</code>);
+    else parts.push(<em key={key++}>{tok.slice(1, -1)}</em>);
+    last = re.lastIndex;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
+
+// Render Markdown đơn giản cho nội dung báo cáo của Muse (heading, danh sách, đoạn văn).
+function Markdown({ text }) {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  const blocks = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i].trim();
+    if (!line) {
+      i++;
+      continue;
+    }
+    const h = line.match(/^#{1,3}\s+(.+)$/);
+    if (h) {
+      blocks.push(<h4 key={blocks.length}>{inline(h[1])}</h4>);
+      i++;
+      continue;
+    }
+    if (/^[-*•]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
+        items.push(<li key={items.length}>{inline(lines[i].trim().replace(/^[-*•]\s+/, ''))}</li>);
+        i++;
+      }
+      blocks.push(<ul key={blocks.length}>{items}</ul>);
+      continue;
+    }
+    if (/^\d+\.\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        items.push(<li key={items.length}>{inline(lines[i].trim().replace(/^\d+\.\s+/, ''))}</li>);
+        i++;
+      }
+      blocks.push(<ol key={blocks.length}>{items}</ol>);
+      continue;
+    }
+    const para = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^#{1,3}\s+/.test(lines[i].trim()) &&
+      !/^[-*•]\s+/.test(lines[i].trim()) &&
+      !/^\d+\.\s+/.test(lines[i].trim())
+    ) {
+      para.push(lines[i].trim());
+      i++;
+    }
+    blocks.push(<p key={blocks.length}>{inline(para.join(' '))}</p>);
+  }
+  return <div className="md">{blocks}</div>;
+}
 
 function Editor({ person, save, busy, close }) {
   const [profile, setProfile] = useState({ name: person.name, role: person.role, color: person.color });
@@ -66,141 +116,72 @@ function Editor({ person, save, busy, close }) {
   );
 }
 
-function Instructions({ repo, person, staff, close }) {
-  const [copied, setCopied] = useState('');
-  const other = staff.find((p) => p.id !== person.id);
-  const send = JSON.stringify(
-    {
-      event_type: 'muse_report',
-      client_payload: {
-        payload: {
-          agent: person.id,
-          summary: 'Đã dựng 2 video, còn 1 video chờ duyệt.',
-          to: [other?.id || 'all'],
-          next: ['Đăng video đã duyệt lúc 19h.'],
-        },
-      },
-    },
-    null,
-    2,
-  );
-  const now = new Date();
-  const folder = 'reports/' + now.toISOString().slice(0, 7).replace('-', '/');
-  const api = 'https://api.github.com/repos/' + (repo || 'OWNER/REPO');
-  const copy = async (key, text) => {
-    await navigator.clipboard.writeText(text);
-    setCopied(key);
-  };
-  return (
-    <Modal title={'Kết nối ' + person.name + ' với văn phòng'} close={close}>
-      <p>
-        Văn phòng chỉ là nơi các Muse trao đổi bằng báo cáo. Mỗi Muse dùng token fine-grained có quyền{' '}
-        <b>Contents: Read and write</b> trên repo báo cáo để gửi và đọc.
-      </p>
-      <h3>1. Gửi báo cáo</h3>
-      <code>POST {api}/dispatches</code>
-      <pre>{send}</pre>
-      <p>
-        Bắt buộc <code>agent</code> và <code>summary</code>, tối đa 50 từ. Thêm <code>to</code> để gửi cho Muse
-        khác (mã agent hoặc <code>all</code>).
-      </p>
-      <button className="btn primary" onClick={() => copy('send', send)}>
-        {copied === 'send' ? <Check /> : <Copy />}
-        {copied === 'send' ? 'Đã sao chép' : 'Sao chép JSON gửi'}
-      </button>
-      <h3>2. Đọc báo cáo của nhóm</h3>
-      <p>Liệt kê thư mục tháng hiện tại (UTC). So sánh tên file với lần đọc trước để lấy báo cáo mới.</p>
-      <code>GET {api}/contents/{folder}</code>
-      <p>
-        Mở từng file bằng <code>GET …/contents/&lt;path&gt;</code> kèm header{' '}
-        <code>Accept: application/vnd.github.raw+json</code>. Ưu tiên báo cáo có <code>to</code> chứa{' '}
-        <code>{person.id}</code> hoặc <code>all</code>.
-      </p>
-      <button className="btn" onClick={() => copy('read', 'GET ' + api + '/contents/' + folder)}>
-        {copied === 'read' ? <Check /> : <Copy />}
-        {copied === 'read' ? 'Đã sao chép' : 'Sao chép lệnh đọc'}
-      </button>
-    </Modal>
-  );
-}
-
-function Detail({ report, staff }) {
-  const { _meta, agent, received_at, summary, status, test, to, ...rest } = report;
-  const from = staff.find((p) => p.id === agent);
-  const target = names(report, staff);
+function Detail({ report }) {
+  const { _meta, agent, received_at, summary, content, markdown, body, status, test, to, ...rest } = report;
+  const md = [content, markdown, body].find((v) => typeof v === 'string' && v.trim());
   const labels = { done: 'Đã hoàn thành', next: 'Tiếp theo', metrics: 'Kết quả', blockers: 'Vướng mắc' };
   const display = (val) => (typeof val === 'string' ? val : JSON.stringify(val));
   return (
-    <article>
-      <div className="stamp">
-        <Clock3 />
-        {vnDate(received_at, true)}
-        {test === true && <small>Thử nghiệm</small>}
+    <article className="report-view">
+      <div className="meta-bar" aria-label="Thông tin hệ thống">
+        <span className="stamp">
+          <Clock3 />
+          {vnDate(received_at, true)}
+        </span>
+        <span className="meta-tag">@{agent}</span>
+        {status && <span className="meta-tag accent">{display(status)}</span>}
+        {test === true && <span className="meta-tag">Thử nghiệm</span>}
       </div>
-      {(target || status) && (
-        <div className="route">
-          {target && (
-            <span>
-              {from?.name} <ArrowRight /> {target}
-            </span>
-          )}
-          {status && <span className="status">{display(status)}</span>}
-        </div>
-      )}
-      <h3>{summary}</h3>
-      {Object.entries(rest).map(([k, value]) => (
-        <div key={k} className="report-item">
-          <strong>{Object.hasOwn(labels, k) ? labels[k] : k}</strong>
-          {Array.isArray(value) ? (
-            <ul>
-              {value.map((v, i) => (
-                <li key={i}>{display(v)}</li>
-              ))}
-            </ul>
-          ) : value && typeof value === 'object' ? (
-            Object.entries(value).map(([name, val]) => (
-              <div className="row score" key={name}>
-                {name}
-                <b>{display(val)}</b>
-              </div>
-            ))
-          ) : (
-            <p>{display(value)}</p>
-          )}
-        </div>
-      ))}
+      <div className="report-body">
+        {summary && <h3>{summary}</h3>}
+        {md && <Markdown text={md} />}
+        {Object.entries(rest).map(([k, value]) => (
+          <div key={k} className="report-section">
+            <h4>{Object.hasOwn(labels, k) ? labels[k] : k}</h4>
+            {Array.isArray(value) ? (
+              <ul>
+                {value.map((v, i) => (
+                  <li key={i}>{inline(display(v))}</li>
+                ))}
+              </ul>
+            ) : value && typeof value === 'object' ? (
+              Object.entries(value).map(([name, val]) => (
+                <div className="row score" key={name}>
+                  {name}
+                  <b>{display(val)}</b>
+                </div>
+              ))
+            ) : (
+              <p>{inline(display(value))}</p>
+            )}
+          </div>
+        ))}
+      </div>
     </article>
   );
 }
 
-export default function Office({ data, save, busy, modal, close, dark, markRead }) {
+export default function Office({ data, save, busy, dark }) {
   const [index, setIndex] = useState(0);
   const [editing, setEditing] = useState(false);
   const [path, setPath] = useState(null);
-  const [box, setBox] = useState('sent');
   const { staff, github, reports } = data;
   const person = staff[index];
-  const unread = staff.map((p) => reports.filter((r) => r.agent === p.id && !r._meta.read).length);
+  const counts = staff.map((p) => reports.filter((r) => r.agent === p.id).length);
   const select = (i) => {
     setIndex(i);
-    setBox('sent');
-    setPath(reports.find((r) => r.agent === staff[i].id && !r._meta.read)?._meta.path || null);
+    setPath(null);
   };
-  const history = reports.filter((r) => (box === 'sent' ? r.agent === person.id : addressed(r, person.id)));
-  const inbox = reports.filter((r) => addressed(r, person.id)).length;
+  const history = reports.filter((r) => r.agent === person.id);
   const report = history.find((r) => r._meta.path === path) || history[0];
-  async function read() {
-    const next = history.find((r) => !r._meta.read && r !== report);
-    if (await markRead(report._meta)) setPath((next || report)._meta.path);
-  }
   const color = (id) => staff.find((p) => p.id === id)?.color;
   return (
     <>
       {github.error && <p className="warning">{github.error}</p>}
       <div className="office" style={{ '--tone': person.color }}>
         <section className="panel floor">
-          <Suspense fallback={<div className="room empty">Đang mở văn phòng 3D…</div>}>
-            <Scene dark={dark} unread={unread} staff={staff} index={index} select={select} />
+          <Suspense fallback={<div className="room empty">Đang mở Office 3D…</div>}>
+            <Scene dark={dark} counts={counts} staff={staff} index={index} select={select} />
           </Suspense>
         </section>
         <section className="panel profile">
@@ -216,23 +197,6 @@ export default function Office({ data, save, busy, modal, close, dark, markRead 
               <Pencil />
             </button>
           </div>
-          <div className="switch mailbox">
-            {[
-              ['sent', 'Đã gửi', reports.filter((r) => r.agent === person.id).length],
-              ['inbox', 'Gửi đến ' + person.name, inbox],
-            ].map(([key, label, n]) => (
-              <button
-                key={key}
-                aria-pressed={box === key}
-                onClick={() => {
-                  setBox(key);
-                  setPath(null);
-                }}
-              >
-                {label} <small>{n}</small>
-              </button>
-            ))}
-          </div>
           {report ? (
             <>
               {history.length > 1 && (
@@ -243,31 +207,18 @@ export default function Office({ data, save, busy, modal, close, dark, markRead 
                 >
                   {history.map((r, i) => (
                     <option key={r._meta.path} value={r._meta.path}>
-                      {!r._meta.read && '● '}
                       {i === 0 ? 'Mới nhất · ' : ''}
-                      {box === 'inbox' ? (staff.find((p) => p.id === r.agent)?.name || r.agent) + ' · ' : ''}
-                      {vnDate(r.received_at, true)} · {r.summary.slice(0, 45)}
+                      {vnDate(r.received_at, true)} · {(r.summary || r.content || '').slice(0, 45)}
                     </option>
                   ))}
                 </select>
               )}
-              <Detail report={report} staff={staff} />
-              {!report._meta.read && (
-                <button className="btn mark-read" disabled={busy} onClick={read}>
-                  <CheckCheck />
-                  {history.filter((r) => !r._meta.read).length > 1 ? 'Đã đọc, xem tin tiếp' : 'Đánh dấu đã đọc'}
-                </button>
-              )}
+              <Detail report={report} />
             </>
           ) : (
             <div className="empty">
               <Bot size={42} />
-              <b>{box === 'sent' ? 'Chưa có báo cáo' : 'Chưa có ai gửi cho ' + person.name}</b>
-              <p>
-                {box === 'sent'
-                  ? 'Chọn “Hướng dẫn Muse” để lấy mẫu gửi và đọc báo cáo cho ' + person.name + '.'
-                  : 'Báo cáo có trường to chứa ' + person.id + ' hoặc all sẽ hiện ở đây.'}
-              </p>
+              <b>Chưa có báo cáo</b>
             </div>
           )}
           {github.repo && (
@@ -281,39 +232,26 @@ export default function Office({ data, save, busy, modal, close, dark, markRead 
       </div>
       <section className="panel feed">
         <div className="row section-title">
-          <div>
-            <h2>Luồng trao đổi</h2>
-            <p>Báo cáo mới nhất của cả nhóm. Các Muse đọc luồng này theo lịch để phối hợp.</p>
-          </div>
+          <h2>Luồng báo cáo</h2>
         </div>
         {reports.length ? (
           <ol>
             {reports.slice(0, 12).map((r) => {
               const i = staff.findIndex((p) => p.id === r.agent);
-              const target = names(r, staff);
+              const preview = r.summary || (typeof r.content === 'string' ? r.content.split('\n')[0] : '');
               return (
                 <li key={r._meta.path}>
                   <button
                     aria-current={report === r ? 'true' : undefined}
                     onClick={() => {
-                      setIndex(i);
-                      setBox('sent');
+                      if (i >= 0) setIndex(i);
                       setPath(r._meta.path);
                     }}
                   >
                     <i style={{ background: color(r.agent) }} />
                     <span>
-                      <strong>
-                        {staff[i]?.name || r.agent}
-                        {target && (
-                          <>
-                            {' '}
-                            <ArrowRight /> {target}
-                          </>
-                        )}
-                        {!r._meta.read && <b className="dot" aria-label="Chưa đọc" />}
-                      </strong>
-                      <small>{r.summary}</small>
+                      <strong>{staff[i]?.name || r.agent}</strong>
+                      <small>{preview}</small>
                     </span>
                     <time>{vnDate(r.received_at, true)}</time>
                   </button>
@@ -322,11 +260,10 @@ export default function Office({ data, save, busy, modal, close, dark, markRead 
             })}
           </ol>
         ) : (
-          <p className="empty">Chưa có báo cáo nào. Muse đầu tiên gửi báo cáo sẽ mở luồng trao đổi.</p>
+          <p className="empty">Chưa có báo cáo nào.</p>
         )}
       </section>
       {editing && <Editor person={person} busy={busy} save={save} close={() => setEditing(false)} />}
-      {modal && <Instructions person={person} staff={staff} repo={github.repo} close={close} />}
     </>
   );
 }

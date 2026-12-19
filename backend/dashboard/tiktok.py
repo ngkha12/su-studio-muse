@@ -1,6 +1,8 @@
 """TikTok Login Kit and Display API. One current snapshot per Vietnam calendar day."""
 import asyncio
+import base64
 import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -28,34 +30,75 @@ def configured():
     return bool(KEY and SECRET)
 
 
+def redirect_uri(request: Request):
+    explicit = os.getenv("TIKTOK_REDIRECT_URI", "").strip()
+    if explicit:
+        return explicit
+    if request.url.hostname == "127.0.0.1" and not os.getenv("VERCEL"):
+        return REDIRECT
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    return f"{proto}://{host}{CALLBACK}"
+
+
+def _sign_cookie(state: str, exp: int, verifier: str) -> str:
+    payload = f"{state}.{exp}.{verifier}"
+    sig = hmac.new(SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    return base64.urlsafe_b64encode(f"{payload}.{sig}".encode()).decode()
+
+
+def _verify_cookie(raw: str | None):
+    if not raw or not SECRET:
+        return None
+    try:
+        decoded = base64.urlsafe_b64decode(raw.encode()).decode()
+        state, exp_s, verifier, sig = decoded.rsplit(".", 3)
+        expected = hmac.new(SECRET.encode(), f"{state}.{exp_s}.{verifier}".encode(), hashlib.sha256).hexdigest()
+        if not secrets.compare_digest(sig, expected) or int(exp_s) <= time.time():
+            return None
+        return (state, int(exp_s), verifier)
+    except Exception:
+        return None
+
+
 async def configure(key, secret):
     global KEY, SECRET
     async with lock:
         with db() as con:
             if key != KEY and con.execute("SELECT 1 FROM accounts LIMIT 1").fetchone():
                 raise HTTPException(409, "Hãy ngắt kết nối các kênh trước khi thay đổi ứng dụng.")
-        update_env_file({"TIKTOK_CLIENT_KEY": key, "TIKTOK_CLIENT_SECRET": secret})
+        if not os.getenv("VERCEL"):
+            update_env_file({"TIKTOK_CLIENT_KEY": key, "TIKTOK_CLIENT_SECRET": secret})
         KEY, SECRET = key, secret
         sessions.clear()
 
 
 async def authorize(request: Request, response: Response):
     if not configured():
-        raise HTTPException(409, "Thiếu cấu hình TikTok trong .env.")
-    if request.url.hostname != "127.0.0.1":
+        raise HTTPException(409, "Thiếu cấu hình TikTok (TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET).")
+    is_public = bool(os.getenv("VERCEL") or os.getenv("DASHBOARD_PUBLIC") == "1")
+    if not is_public and request.url.hostname != "127.0.0.1":
         raise HTTPException(409, "Hãy mở http://127.0.0.1:8000/dashboard để kết nối TikTok.")
     now = time.time()
     for sid in list(sessions):
         if sessions[sid][1] <= now:
             del sessions[sid]
+    redir = redirect_uri(request)
+    is_web = redir.startswith("https://")
     sid, state = secrets.token_urlsafe(32), secrets.token_hex(32)
-    verifier = secrets.token_urlsafe(64)
-    sessions[sid] = (state, now + 600, verifier)
-    response.set_cookie("su_oauth", sid, max_age=600, httponly=True, samesite="lax",
-                        path=CALLBACK)
-    params = dict(client_key=KEY, response_type="code", scope=SCOPES, redirect_uri=REDIRECT, state=state)
-    # TikTok Desktop specifies hex, unlike the usual base64url PKCE encoding.
-    params.update(code_challenge=hashlib.sha256(verifier.encode()).hexdigest(), code_challenge_method="S256")
+    verifier = "" if is_web else secrets.token_urlsafe(64)
+    exp = int(now + 600)
+    if is_public:
+        cookie_val = _sign_cookie(state, exp, verifier)
+    else:
+        sessions[sid] = (state, exp, verifier)
+        cookie_val = sid
+    response.set_cookie("su_oauth", cookie_val, max_age=600, httponly=True, samesite="lax",
+                        secure=is_web, path=CALLBACK)
+    params = dict(client_key=KEY, response_type="code", scope=SCOPES, redirect_uri=redir, state=state)
+    if verifier:
+        # TikTok Desktop specifies hex, unlike the usual base64url PKCE encoding.
+        params.update(code_challenge=hashlib.sha256(verifier.encode()).hexdigest(), code_challenge_method="S256")
     return {"url": "https://www.tiktok.com/v2/auth/authorize/?" + urlencode(params)}
 
 
@@ -73,15 +116,20 @@ async def token(client, **grant):
 
 
 async def finish(request: Request, state: str, code: str):
-    session = sessions.pop(request.cookies.get("su_oauth"), None)
+    raw_cookie = request.cookies.get("su_oauth")
+    is_public = bool(os.getenv("VERCEL") or os.getenv("DASHBOARD_PUBLIC") == "1")
+    session = _verify_cookie(raw_cookie) if is_public else sessions.pop(raw_cookie, None)
     if not session or session[1] <= time.time() or not secrets.compare_digest(state.encode(), session[0].encode()):
         raise HTTPException(400, "Phiên không hợp lệ hoặc đã hết hạn. Hãy kết nối lại.")
+    redir = redirect_uri(request)
+    grant_kwargs = dict(grant_type="authorization_code", code=code, redirect_uri=redir)
+    if session[2]:
+        grant_kwargs["code_verifier"] = session[2]
     async with lock, httpx.AsyncClient(timeout=25) as client:
         try:
-            auth = await token(client, grant_type="authorization_code", code=code, redirect_uri=REDIRECT,
-                               code_verifier=session[2])
+            auth = await token(client, **grant_kwargs)
         except (httpx.HTTPError, KeyError, ValueError, TypeError):
-            raise HTTPException(400, "Không lấy được quyền TikTok. Kiểm tra ba quyền và callback Desktop.") from None
+            raise HTTPException(400, "Không lấy được quyền TikTok. Kiểm tra ba quyền và Redirect URI.") from None
         with db() as con:
             con.execute("""INSERT INTO accounts(id, credentials) VALUES(?,?)
                            ON CONFLICT(id) DO UPDATE SET credentials=excluded.credentials""",

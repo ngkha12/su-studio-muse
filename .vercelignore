@@ -1,0 +1,13 @@
+.venv
+.agents
+.git
+ci_output
+storage
+assets
+examples
+tests
+__pycache__
+*.pyc
+.env
+frontend/node_modules
+frontend/dist

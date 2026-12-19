@@ -62,7 +62,8 @@ async def pull():
                     try:
                         payload = json.loads(base64.b64decode(blob["content"]))
                         stamp = datetime.fromisoformat(payload["received_at"]).timestamp()
-                        if payload["agent"] not in STAFF or not isinstance(payload["summary"], str):
+                        has_text = isinstance(payload.get("summary"), str) or isinstance(payload.get("content"), str)
+                        if payload["agent"] not in STAFF or not has_text:
                             raise ValueError()
                         data = json.dumps(payload, allow_nan=False)
                     except (ValueError, KeyError, TypeError, OverflowError, RecursionError):

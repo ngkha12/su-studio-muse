@@ -18,8 +18,7 @@
   --purple: #8b4f8f;
   --unread: #d2462f;
   --shadow: 0 1px 2px rgb(19 34 53 / 5%), 0 10px 28px -14px rgb(19 34 53 / 18%);
-  --sky: linear-gradient(180deg, #96c3ea 0%, #bfdbf3 26%, #e2eef8 52%, #f2f6fa 78%);
-  --room-sky: linear-gradient(180deg, #a9d0f0 0%, #d6e8f7 58%, #eef5fb 100%);
+  --room-sky: linear-gradient(180deg, #8ec0ec 0%, #c6e1f7 56%, #ebf4fb 100%);
   &[data-theme='dark'] {
     /* Trời tối: xanh đêm sâu, bề mặt nổi bằng độ sáng, điểm nhấn ánh trăng. */
     color-scheme: dark;
@@ -40,30 +39,16 @@
     --purple: #d6a4e8;
     --unread: #ff6b4f;
     --shadow: 0 1px 2px rgb(0 0 0 / 25%), 0 12px 30px -16px rgb(0 0 0 / 55%);
-    --sky:
-      radial-gradient(ellipse 70% 45% at 82% -8%, #24336a 0%, transparent 70%),
-      linear-gradient(180deg, #060b20 0%, #0b1331 45%, #0d1530 100%);
     --room-sky:
-      radial-gradient(ellipse 60% 50% at 80% 0%, #22306280 0%, transparent 70%),
-      linear-gradient(180deg, #070d26 0%, #101a3d 100%);
+      radial-gradient(ellipse 65% 55% at 76% 12%, #24346b 0%, transparent 72%),
+      linear-gradient(180deg, #050a1e 0%, #0d1638 62%, #13204a 100%);
   }
-  position: relative;
-  isolation: isolate;
-  & > header,
-  & > main {
-    position: relative;
-    z-index: 1;
-  }
-  .sky {
-    position: fixed;
+  .sky.compact {
+    position: absolute;
     inset: 0;
     z-index: 0;
     pointer-events: none;
     overflow: hidden;
-    background: var(--sky);
-  }
-  .sky.compact {
-    position: absolute;
     background: var(--room-sky);
   }
   .stars {
@@ -76,54 +61,40 @@
   .stars .twinkle {
     animation: dash-twinkle 4.8s ease-in-out infinite;
   }
-  .moon {
-    position: absolute;
-    top: 90px;
-    right: 2.2%;
-    width: 34px;
-    height: 34px;
-    border-radius: 50%;
-    box-shadow: inset -8px 5px 0 0 #f5e6bd;
-    transform: rotate(-12deg);
-    opacity: 0.78;
-  }
   .sky.compact .moon {
-    display: none;
-  }
-  .sun {
     position: absolute;
-    top: -120px;
-    right: 4%;
-    width: 360px;
-    height: 360px;
+    top: 12%;
+    right: 26%;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    box-shadow: inset -7px 4px 0 0 #f5e6bd;
+    transform: rotate(-12deg);
+    opacity: 0.9;
+  }
+  .sky.compact .sun {
+    position: absolute;
+    top: -70px;
+    right: 12%;
+    width: 240px;
+    height: 240px;
     border-radius: 50%;
     background: radial-gradient(
       circle,
-      #fffdf6 0 13%,
-      #fff4d4 18%,
-      rgb(255 241 204 / 45%) 32%,
-      rgb(255 241 204 / 0%) 64%
+      #fffdf6 0 14%,
+      #fff4d4 22%,
+      rgb(255 241 204 / 45%) 38%,
+      rgb(255 241 204 / 0%) 66%
     );
   }
-  .sky.compact .sun {
-    top: -90px;
-    right: -40px;
-    width: 260px;
-    height: 260px;
-  }
-  .cloud {
+  .sky.compact .cloud {
     position: absolute;
     left: 0;
-    width: calc(184px * var(--s));
+    width: calc(120px * var(--s));
     height: auto;
     fill: #ffffff;
-    opacity: 0.78;
-    animation: dash-drift 210s linear infinite;
-  }
-  .sky.compact .cloud {
-    width: calc(120px * var(--s));
-    animation-name: dash-drift-local;
-    animation-duration: 150s;
+    opacity: 0.85;
+    animation: dash-drift-local 140s linear infinite;
   }
   & ::selection {
     background: var(--accent);
@@ -223,12 +194,17 @@
     margin: auto;
   }
   & header {
-    border-bottom: 1px solid color-mix(in srgb, var(--text) 12%, transparent);
+    background: var(--panel);
+    border-bottom: 1px solid var(--edge);
   }
   & header .wrap {
     min-height: 72px;
     justify-content: flex-start;
-    gap: clamp(24px, 5vw, 80px);
+    gap: 24px;
+  }
+  & header nav {
+    margin-left: clamp(32px, 5.5vw, 84px);
+    gap: 14px;
   }
   .brand {
     font-size: 20px;
@@ -781,10 +757,105 @@
     align-self: stretch;
     overflow-wrap: anywhere;
   }
-  .profile > .row,
-  .profile article {
-    padding: 21px 24px;
+  .profile > .row {
+    padding: 20px 24px;
     border-bottom: 1px solid var(--edge);
+  }
+  .report-view {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    border-bottom: 1px solid var(--edge);
+  }
+  .meta-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 11px 24px;
+    background: var(--soft);
+    border-bottom: 1px solid var(--edge);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .meta-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: var(--panel);
+    border: 1px solid var(--edge);
+    color: var(--secondary);
+    font-size: 11px;
+    font-weight: 500;
+  }
+  .meta-tag.accent {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 35%, var(--edge));
+  }
+  .report-body {
+    padding: 20px 24px 24px;
+    flex: 1;
+  }
+  .report-body h3 {
+    font-weight: 600;
+    line-height: 1.5;
+    font-size: 16px;
+    color: var(--text);
+    white-space: pre-wrap;
+  }
+  .report-body .md,
+  .report-section {
+    margin-top: 16px;
+    font-size: 13.5px;
+    line-height: 1.65;
+    color: var(--secondary);
+  }
+  .report-body h3 + .md {
+    margin-top: 14px;
+  }
+  .report-body h4 {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 18px 0 6px;
+  }
+  .report-body .md > h4:first-child,
+  .report-section > h4 {
+    margin-top: 0;
+  }
+  .report-body p {
+    color: var(--secondary);
+    font-size: 13.5px;
+  }
+  .report-body p + p {
+    margin-top: 8px;
+  }
+  .report-body ul,
+  .report-body ol {
+    padding-left: 18px;
+    color: var(--secondary);
+  }
+  .report-body ul {
+    list-style: disc;
+  }
+  .report-body ol {
+    list-style: decimal;
+  }
+  .report-body li + li {
+    margin-top: 5px;
+  }
+  .report-body li::marker {
+    color: var(--tone);
+  }
+  .report-body code {
+    font-size: 12px;
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--soft);
+    color: var(--text);
   }
   .profile h2 {
     font-size: 23px;
@@ -1120,6 +1191,7 @@
     & nav {
       order: 3;
       width: 100%;
+      margin-left: 0;
     }
     & nav a {
       height: 44px;

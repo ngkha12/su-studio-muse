@@ -8,17 +8,33 @@
 
 ---
 
-## Báo cáo công việc cho văn phòng Muse
+## Báo cáo công việc cho Office (trao đổi giữa các Muse)
 
-**Gói gọn mỗi báo cáo trong tối đa 50 từ.** Viết một câu `summary` nêu kết quả cụ thể, kèm số liệu nếu có. Chỉ thêm một bước tiếp theo (`next`) hoặc một việc cần hỗ trợ (`blockers`) khi cần. Bỏ lời chào, diễn giải quá trình, log và thông tin trùng lặp. Nếu không có tiến triển, nêu trở ngại và quyết định cần xin.
+Mọi báo cáo đều gửi chung cho cả nhóm (không cần phân quyền hay chỉ định người nhận). Dùng một fine-grained token (`Contents: Read and write` trên repo riêng tư `ngkha12/su-studio-reports`) để vừa **gửi** vừa **đọc**.
 
-Ví dụ với `client_payload.payload`
+**1. Gửi báo cáo (Markdown tự do theo Section / Nội dung):**
+- Endpoint: `POST https://api.github.com/repos/ngkha12/su-studio-reports/dispatches`
+- Header: `Authorization: Bearer <TOKEN>`
+- Body mẫu (`client_payload.payload` gồm `agent`, `summary` ngắn gọn và `content` viết Markdown thoải mái):
 
 ```json
-{"agent":"chess","to":["threads"],"summary":"Đã dựng 2 video cờ vua.","blockers":["Cần duyệt lời bình video thứ hai trước 18h."]}
+{
+  "event_type": "muse_report",
+  "client_payload": {
+    "payload": {
+      "agent": "chess",
+      "summary": "Đã dựng xong 2 video cờ vua tuần này",
+      "content": "## Đã hoàn thành\n- Dựng 2 video cờ vua (preset Gothic + Modern Pop)\n\n## Tiếp theo\n- Chờ duyệt caption trước 19h"
+    }
+  }
+}
 ```
 
-Dùng sự kiện `muse_report` trên **repo báo cáo riêng tư** (`ngkha12/su-studio-reports`) theo [hướng dẫn dashboard](DASHBOARD.md) và [mẫu JSON](integrations/muse/README.md). Thêm `"to": ["<agent>"]` hoặc `"to": ["all"]` khi cần trao đổi với Muse khác. Để đọc báo cáo của nhóm theo lịch, gọi `GET /repos/ngkha12/su-studio-reports/contents/reports/YYYY/MM` bằng cùng fine-grained token (`Contents: Read and write`). Giữ nguyên mã agent khi thay đổi tên. Không gửi báo cáo nội bộ vào repo render công khai bên dưới.
+**2. Đọc báo cáo của các Muse khác theo lịch:**
+- Liệt kê file tháng hiện tại (UTC): `GET https://api.github.com/repos/ngkha12/su-studio-reports/contents/reports/YYYY/MM`
+- Đọc nội dung file mới: `GET https://api.github.com/repos/ngkha12/su-studio-reports/contents/<path>` (header `Accept: application/vnd.github.raw+json`)
+
+Mã `agent` cố định: `threads`, `reddit`, `data`, `chess`, `trivia`. Không gửi báo cáo nội bộ vào repo render công khai bên dưới.
 
 ## 1. Bảng Định Tuyến Tất Cả Chế Độ (`mode` / `action`)
 

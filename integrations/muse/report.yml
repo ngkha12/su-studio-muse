@@ -24,8 +24,10 @@ jobs:
           agent = report["agent"]
           if agent not in ("threads", "reddit", "data", "chess", "trivia"):
               raise ValueError("Unknown agent")
-          if not isinstance(report.get("summary"), str) or not report["summary"].strip():
-              raise ValueError("summary is required")
+          has_summary = isinstance(report.get("summary"), str) and report["summary"].strip()
+          has_content = isinstance(report.get("content"), str) and report["content"].strip()
+          if not has_summary and not has_content:
+              raise ValueError("summary or content is required")
           now = datetime.datetime.now(datetime.timezone.utc)
           report["received_at"] = now.isoformat()
           path = f'reports/{now:%Y/%m}/{agent}-{os.environ["GITHUB_RUN_ID"]}.json'

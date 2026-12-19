@@ -6,7 +6,6 @@ import {
   Clapperboard,
   RefreshCw,
   Plus,
-  Github,
   ExternalLink,
   Unplug,
   Settings2,
@@ -20,7 +19,6 @@ import './dashboard.css';
 import { Modal } from './Modal';
 import TikTok from './TikTok';
 import Office from './Office';
-import Sky from './Sky';
 import { vnDate } from './analytics';
 
 async function request(path = '', method = 'GET', body) {
@@ -93,7 +91,7 @@ function Connections({ data, run, close, busy, error }) {
         <>
           <ol>
             <li>
-              Tạo ứng dụng <b>Desktop</b> trên{' '}
+              Tạo ứng dụng <b>Web</b> (hoặc <b>Desktop</b> nếu chạy cục bộ) trên{' '}
               <a href="https://developers.tiktok.com/apps/" target="_blank" rel="noreferrer">
                 TikTok for Developers
               </a>
@@ -104,10 +102,9 @@ function Connections({ data, run, close, busy, error }) {
               Đăng ký Redirect URI sau trong Login Kit.
             </li>
           </ol>
-          <code>http://127.0.0.1:8000/dashboard/tiktok/callback/</code>
+          <code>{location.origin}/dashboard/tiktok/callback/</code>
           <p>
-            Thêm 5 tài khoản vào Target users, lưu cấu hình và nhập thông tin Sandbox. Studio lưu hai giá
-            trị vào file .env trên máy.
+            Thêm các tài khoản vào Target users, lưu cấu hình và nhập Client key / secret của Sandbox.
           </p>
           <form
             onSubmit={async (e) => {
@@ -203,7 +200,6 @@ export default function Dashboard() {
   const updated = office ? github?.updated : Math.min(...(data?.accounts.map((a) => a.updated) || [0]));
   return (
     <div className="dash" data-theme={theme}>
-      <Sky dark={dark} />
       <header>
         <div className="wrap row">
           <a className="brand" href="/">
@@ -218,7 +214,7 @@ export default function Dashboard() {
             </a>
             <a href="#office" aria-current={office && 'page'}>
               <Blocks />
-              Văn phòng Muse
+              Office
             </a>
           </nav>
           <div className="utilities">
@@ -241,16 +237,14 @@ export default function Dashboard() {
         <div className="heading row">
           <div>
             <h1>
-              {office ? 'Văn phòng Muse' : 'Tổng quan TikTok'}
+              {office ? 'Office' : 'Tổng quan TikTok'}
               {!office && data && demo && <span className="sample">Dữ liệu mẫu</span>}
             </h1>
-            {data && (
+            {data && (office || !demo) && (
               <p>
-                {!office && demo
-                  ? 'Kết nối kênh đầu tiên để bắt đầu lưu lịch sử thực tế.'
-                  : (office ? '5 Muse' : data.accounts.length + ' kênh') +
-                    ' · ' +
-                    (updated ? 'Cập nhật lúc ' + vnDate(updated * 1000, true) : 'Chờ cập nhật')}
+                {(office ? '5 Muse' : data.accounts.length + ' kênh') +
+                  ' · ' +
+                  (updated ? 'Cập nhật lúc ' + vnDate(updated * 1000, true) : 'Chờ cập nhật')}
               </p>
             )}
           </div>
@@ -266,12 +260,7 @@ export default function Dashboard() {
                   Đồng bộ
                 </button>
               )}
-              {office ? (
-                <button className="btn primary" onClick={() => setModal(true)}>
-                  <Github />
-                  Hướng dẫn Muse
-                </button>
-              ) : (
+              {!office && (
                 <button className="btn primary" onClick={() => setModal(true)}>
                   {demo ? <Plus /> : <Settings2 />}
                   {demo ? 'Kết nối TikTok' : 'Quản lý kênh'}
@@ -290,11 +279,8 @@ export default function Dashboard() {
         ) : office ? (
           <Office
             dark={dark}
-            markRead={({ path, sha }) => run(() => request('/reports/read', 'POST', { path, sha }))}
             data={data}
             busy={busy}
-            modal={modal}
-            close={() => setModal(false)}
             save={(id, profile) => run(() => request('/staff/' + id, 'PUT', profile))}
           />
         ) : (
