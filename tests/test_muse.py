@@ -63,6 +63,12 @@ class RaceTest(unittest.TestCase):
             {"top_n": 25},
             {"scale_mode": "unknown"},
             {"notes": {"2028": "bad"}},
+            {"note_min_seconds": -1},
+            {"captions": [{"start": 0, "duration": 2, "end": 3, "text": "x"}]},
+            {"captions": [{"start": 0, "end": 4, "text": "a"}, {"start": 3, "end": 6, "text": "b"}]},
+            {"captions": [{"start": 25, "duration": 2, "text": "late"}]},
+            {"captions": [{"text": "a"}, {"duration": 2, "text": "b"}]},
+            {"captions": [{"start": 0, "duration": 2, "text": "a", "extra_field": 1}]},
             {"theme": {"background": "url()"}},
             {"data_mode": "absolute", "unit": "%"},
         ]:
@@ -73,6 +79,71 @@ class RaceTest(unittest.TestCase):
             data["series"][0]["values"][0] = v
             with self.assertRaises(ValidationError):
                 DataStory(**data)
+
+    def test_independent_caption_and_note_min_seconds(self):
+        base = {
+            "title": "Tăng trưởng GDP",
+            "source_label": "WB",
+            "data_mode": "absolute",
+            "unit": "tỷ USD",
+            "periods": ["2000", "2001", "2002", "2003", "2004", "2005"],
+            "time_step": 1,
+            "duration": 11.0,
+            "hold_end": 1.0,
+            "series": [
+                {"name": "Mỹ", "color": "#2563eb", "values": [10, 11, 12, 13, 14, 15]},
+                {"name": "Nhật", "color": "#dc2626", "values": [5, 5.2, 5.5, 5.8, 6.0, 6.2]},
+            ],
+        }
+        # Cơ chế 1: notes + note_min_seconds giữ tối thiểu 3.0s dù mỗi năm chỉ dài 2.0s
+        s_min = DataStory(**(base | {
+            "note_min_seconds": 3.0,
+            "notes": {"2000": "Câu 1", "2001": "Câu 2", "2002": "", "2005": "Câu cuối"},
+        }))
+        sched = s_min.resolve_captions()
+        self.assertEqual(sched[0], {"start": 0.0, "end": 3.0, "text": "Câu 1"})
+        self.assertEqual(sched[1], {"start": 3.0, "end": 6.0, "text": "Câu 2"})
+        # Sau khi xoá "" lúc 6.0s, Câu cuối hiện đúng trigger mốc 2005 (9.0s)
+        self.assertEqual(sched[2], {"start": 9.0, "end": 11.0, "text": "Câu cuối"})
+
+        # Đặt note_min_seconds=0 thì đổi ngay theo mốc gốc (trigger 2001 = 1.0s)
+        s_zero = DataStory(**(base | {
+            "note_min_seconds": 0.0,
+            "notes": {"2000": "Câu 1", "2001": "Câu 2"},
+        }))
+        self.assertEqual(s_zero.resolve_captions()[0]["end"], 1.0)
+
+        # Cơ chế 2: captions nối tiếp không cần start + có khoảng trống "" (ưu tiên hơn notes)
+        s_cap = DataStory(**(base | {
+            "notes": {"2000": "Bị ghi đè"},
+            "captions": [
+                {"duration": 3.5, "text": "Đoạn 1"},
+                {"duration": 1.5, "text": ""},
+                {"duration": 4.0, "text": "Đoạn 2"},
+            ],
+        }))
+        self.assertEqual(
+            s_cap.resolve_captions(),
+            [
+                {"start": 0.0, "end": 3.5, "text": "Đoạn 1"},
+                {"start": 5.0, "end": 9.0, "text": "Đoạn 2"},
+            ],
+        )
+
+        # Cơ chế 2b: captions chỉ truyền start (tự kéo tới start tiếp theo / hết video)
+        s_starts = DataStory(**(base | {
+            "captions": [
+                {"start": 0.0, "text": "Mở đầu"},
+                {"start": 4.5, "text": "Kết thúc"},
+            ],
+        }))
+        self.assertEqual(
+            s_starts.resolve_captions(),
+            [
+                {"start": 0.0, "end": 4.5, "text": "Mở đầu"},
+                {"start": 4.5, "end": 11.0, "text": "Kết thúc"},
+            ],
+        )
 
     def test_payload_compatibility(self):
         args = cli.build_parser().parse_args([])

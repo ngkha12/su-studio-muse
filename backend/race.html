@@ -223,6 +223,79 @@ function axisRanges(story, peaks, divisions) {
   return ranges;
 }
 
+// Lịch hiển thị bình luận độc lập theo giây (ưu tiên resolved_captions -> captions -> notes + note_min_seconds)
+function buildCaptionSchedule(story) {
+  if (Array.isArray(story.resolved_captions)) return story.resolved_captions;
+  const duration = Number(story.duration) || 18;
+  const rawCaps = Array.isArray(story.captions) ? story.captions : [];
+  if (rawCaps.length) {
+    const out = [];
+    let cursor = 0;
+    for (let i = 0; i < rawCaps.length; i++) {
+      const c = rawCaps[i];
+      const start = c.start == null ? cursor : Number(c.start);
+      let end;
+      if (c.duration != null) end = Math.min(duration, start + Number(c.duration));
+      else if (c.end != null) end = Math.min(duration, Number(c.end));
+      else if (i + 1 < rawCaps.length && rawCaps[i + 1].start != null) {
+        end = Math.min(duration, Number(rawCaps[i + 1].start));
+      } else {
+        end = duration;
+      }
+      cursor = end;
+      const text = String(c.text || '').trim();
+      if (text && end > start + 1e-6) out.push({ start, end, text });
+    }
+    return out;
+  }
+  const notes = story.notes || {};
+  if (!Object.keys(notes).length) return [];
+  const nSegs = Math.max(1, story.periods.length - 1);
+  const activeDur = Math.max(0.2, duration - (Number(story.hold_end) || 0));
+  const tf = Number(story.transition_fraction ?? 1);
+  let segLengths;
+  if (Array.isArray(story.period_seconds) && story.period_seconds.length === story.periods.length) {
+    const w = story.period_seconds.slice(1);
+    const sum = w.reduce((a, b) => a + b, 0) || 1;
+    segLengths = w.map((x) => (x * activeDur) / sum);
+  } else {
+    segLengths = Array(nSegs).fill(activeDur / nSegs);
+  }
+  const segStarts = [0];
+  for (const len of segLengths) segStarts.push(segStarts.at(-1) + len);
+  const minHold = Math.max(0, Number(story.note_min_seconds ?? 0));
+  const events = [];
+  for (let i = 0; i < story.periods.length; i++) {
+    const p = story.periods[i];
+    if (!Object.hasOwn(notes, p)) continue;
+    const text = String(notes[p] || '').trim();
+    const trigger = i === 0 ? 0 : segStarts[i - 1] + 0.5 * segLengths[i - 1] * tf;
+    let start = trigger;
+    if (events.length && events.at(-1).text && minHold > 0) {
+      start = Math.max(trigger, events.at(-1).start + minHold);
+    }
+    if (start >= duration - 1e-6) break;
+    events.push({ start, text });
+  }
+  const out = [];
+  for (let i = 0; i < events.length; i++) {
+    const end = i + 1 < events.length ? events[i + 1].start : duration;
+    if (events[i].text && end > events[i].start + 1e-6) {
+      out.push({ start: events[i].start, end, text: events[i].text });
+    }
+  }
+  return out;
+}
+
+function activeCaptionAt(schedule, sec, isLastFrame, duration) {
+  for (let i = 0; i < schedule.length; i++) {
+    const c = schedule[i];
+    const atEnd = isLastFrame && Math.abs(c.end - duration) < 0.05 && sec >= c.start - 1e-6;
+    if ((sec >= c.start - 1e-6 && sec < c.end - 1e-6) || atEnd) return c.text;
+  }
+  return '';
+}
+
 async function mount(story, tickDuration, music) {
   await Promise.all(['Vietnam', 'VietnamBlack'].map((f) => document.fonts.load('40px ' + f)));
   const topN = Math.min(story.top_n, story.series.length);
@@ -238,7 +311,9 @@ async function mount(story, tickDuration, music) {
   }
 
   // Tính chiều cao cực đại cho #note & #year trên toàn bộ ván rồi KHÓA CỨNG Header + Footer để không bao giờ nhảy!
-  const allNotes = Object.values(story.notes || {}).filter(Boolean);
+  const captionSchedule = buildCaptionSchedule(story);
+  const storyDuration = Number(story.duration) || 18;
+  const allNotes = captionSchedule.map((c) => c.text).filter(Boolean);
   const noteEl = get('#note');
   const headerLeft = get('.header-left');
   const allLabels = story.time_step ? story.periods : story.periods.map(d => story.date_labels[d] || d);
@@ -253,6 +328,7 @@ async function mount(story, tickDuration, music) {
   fit('#year', allLabels[0], 82);
 
   const noteMaxH = dense ? 80 : 94;
+  let initialNoteText = '';
   if (allNotes.length) {
     let worstNoteH = 0;
     for (const txt of allNotes) {
@@ -260,8 +336,8 @@ async function mount(story, tickDuration, music) {
       worstNoteH = Math.max(worstNoteH, noteEl.getBoundingClientRect().height);
     }
     noteEl.style.height = Math.ceil(worstNoteH) + 'px';
-    const firstNoteKey = story.periods.find((d) => Object.hasOwn(story.notes, d));
-    fit('#note', firstNoteKey ? story.notes[firstNoteKey] : '', noteMaxH);
+    initialNoteText = activeCaptionAt(captionSchedule, 0, false, storyDuration);
+    fit('#note', initialNoteText, noteMaxH);
   } else {
     headerLeft.classList.add('empty');
     noteEl.style.display = 'none';
@@ -526,7 +602,7 @@ async function mount(story, tickDuration, music) {
     return [nextPos, nextVel];
   }
 
-  let previousNotePeriod = -1;
+  let previousNoteText = initialNoteText;
   let previousYearText = '';
   let previousFrame = null;
 
@@ -562,7 +638,7 @@ async function mount(story, tickDuration, music) {
     return small + (large - small) * zoom;
   }
 
-  window.frame = (elapsed, total, seg, frac, seconds = 1) => {
+  window.frame = (elapsed, total, seg, frac, seconds = 1, sec = elapsed / 30) => {
     const limit = updateScale(seg, frac, seconds);
 
     // 1. Tính giá trị liên tục theo từng khung hình & xếp hạng tức thời (ổn định khi hòa điểm)
@@ -657,15 +733,14 @@ async function mount(story, tickDuration, music) {
       previousYearText = yearText;
     }
 
-    // Cập nhật bình luận ở Header (chiều cao đã khóa cứng nên header không bao giờ nhảy!)
+    // Cập nhật bình luận ở Header độc lập theo giây (chiều cao đã khóa cứng nên header không bao giờ nhảy!)
     const displayPeriod = frac >= 0.5 ? seg + 1 : seg;
-    if (allNotes.length && displayPeriod !== previousNotePeriod) {
-      const noteKey = story.periods
-        .slice(0, displayPeriod + 1)
-        .reverse()
-        .find((d) => Object.hasOwn(story.notes, d));
-      fit('#note', noteKey ? story.notes[noteKey] : '', noteMaxH);
-      previousNotePeriod = displayPeriod;
+    if (allNotes.length) {
+      const nextNoteText = activeCaptionAt(captionSchedule, sec, elapsed >= total, storyDuration);
+      if (nextNoteText !== previousNoteText) {
+        fit('#note', nextNoteText, noteMaxH);
+        previousNoteText = nextNoteText;
+      }
     }
 
     get('#timeline div').style.transform = 'scaleX(' + (total > 0 ? elapsed / total : 1) + ')';

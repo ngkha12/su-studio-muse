@@ -512,7 +512,7 @@ Chế độ siêu nhanh (~3–8s cục bộ / ~18s trên CI — bỏ qua FFmpeg,
 
 Video 1080 × 1920, 30 FPS. Renderer giữ **lề trái 80 px, phải 96 px, trên 230 px và dưới 280 px** cho nội dung ở mọi `top_n`. Lề phải rộng hơn để chừa chỗ cho các nút TikTok. M004 không cần thêm khoảng trắng vào nhãn hay chỉnh padding trong JSON. Khi duyệt bản render, kiểm tra khung có tên dài nhất và giá trị lớn nhất. Giữ nguyên khung 9:16 khi đăng, tránh phóng to làm mất lề.
 
-- **Header** hiển thị ghi chú (`notes`, nếu có) và mốc thời gian (`time_step`). Video ẩn `subtitle`.
+- **Header** hiển thị ghi chú (`captions` theo giây hoặc `notes` theo mốc có khoá tối thiểu `note_min_seconds`, nếu có) và mốc thời gian (`time_step`). Video ẩn `subtitle`.
 - **Biểu đồ** mặc định có nền trắng, thanh vuông góc và ẩn số thứ tự (`show_rank: false`). Cờ hoặc logo nằm trước tên. Đơn vị (`unit`) nằm ở dòng riêng dưới biểu đồ, căn phải.
 - **Footer** hiển thị tiêu đề và nguồn nếu bật `show_source`. Thông tin nhạc (`music_credit`) nằm trong `manifest.json` và `caption`. Renderer cố định chiều cao header và footer để biểu đồ không nhảy khi đổi mốc thời gian.
 
@@ -544,7 +544,9 @@ Xem [examples/browser_story.json](examples/browser_story.json) (mẫu `modern` `
 | `show_values` | bool | `true` | Hiện số liệu chạy liên tục bên cạnh thanh |
 | `highlight` | `list[str]` | `[]` | Đánh dấu các `name` bằng vạch màu cạnh thanh. Mọi tên phải khớp chính xác trong `series`. Chỉ hàng bị vượt mờ đi khi hai thanh giao nhau và rõ lại ngay khi tách ra. |
 | `date_labels` | `dict[str, str]` | `{}` | Đổi nhãn hiển thị cho mốc — **mọi key phải nằm trong `periods`** |
-| `notes` | `dict[str, str]` | `{}` | Bình luận gắn theo mốc hiển thị **trên cùng ở Header** (giữ đến mốc tiếp theo; đặt `""` để xóa) — **mọi key phải nằm trong `periods`** |
+| `notes` | `dict[str, str]` | `{}` | Bình luận gắn theo mốc hiển thị **trên cùng ở Header** (giữ đến mốc tiếp theo; đặt `""` để xóa) — **mọi key phải nằm trong `periods`**. Bị ghi đè nếu truyền `captions`. |
+| `note_min_seconds` | float | `2.5` | `0..30` giây — thời lượng hiển thị **tối thiểu** cho mỗi câu trong `notes` (độc lập với tốc độ nhảy năm `time_step`). Ví dụ năm nhảy 0,6s/năm nhưng `note_min_seconds: 3` thì mỗi câu vẫn đứng đủ 3 giây rồi mới đổi sang câu kế. Đặt `0` để đổi ngay theo mốc `periods`. |
+| `captions` | `list[RaceCaption]` | `[]` | Danh sách bình luận chạy **độc lập hoàn toàn theo giây** (tách rời 100% khỏi `periods`/`time_step`, ưu tiên hơn `notes` nếu cùng truyền; tối đa `200` mục). Xem chi tiết cấu trúc bên dưới. |
 | `duration` | float | `18.0` | `4..180` giây (gồm cả `hold_end`; phải đủ ít nhất `0.2s` cho mỗi mốc). Bị ghi đè nếu truyền `period_seconds`. |
 | `period_seconds` | `list[float]` \| `null` | `null` | Nếu truyền: độ dài bằng `len(periods)`, mỗi phần tử `0.2..60` giây; tổng `sum(period_seconds) + hold_end` phải trong `4..180` giây. |
 | `transition_fraction` | float | `1.0` | `0.15..1.0` (`1.0` chạy liên tục không dừng snapshot giữa các mốc) |
@@ -571,7 +573,30 @@ Xem [examples/browser_story.json](examples/browser_story.json) (mẫu `modern` `
 - **Footer:** `footer_bg`, `footer_text`, `footer_muted`.
 - **Nhấn & Hình học thanh:** `accent`, `label_size` (`38`, `22..55`), `bar_ratio` (`0.78`, `0.35..1.0`), `radius` (`0` vuông vức mặc định, `0..32`).
 
-- **Manifest trả về:** toàn bộ cấu hình + `engine: "racing-bars"`, `timeline[]` (`{period, start}`), `bgm_track`, `bgm_volume`, `bgm_start_sec`, `bgm_fade_out_sec`, `music_credit`, `caption`, `duration`, `size_mb`.
+**Cấu trúc `RaceCaption` trong `captions[]` (`extra="forbid"` — bình luận độc lập theo giây):**
+- `text`: string `0..140` ký tự (đặt `""` để tạo khoảng trống ẩn chữ).
+- `start`: float \| `null` (`0..180` giây). Bỏ trống ở mục đầu = `0`; bỏ trống ở mục sau = tự nối tiếp từ thời điểm kết thúc của mục trước.
+- `duration`: float \| `null` (`> 0..180` giây) — thời lượng hiện câu (không truyền đồng thời với `end`).
+- `end`: float \| `null` (`> 0..180` giây) — thời điểm kết thúc (không truyền đồng thời với `duration`). Nếu bỏ cả `duration` và `end`, tự kéo dài tới `start` của mục kế (hoặc hết video nếu là mục cuối).
+- Các khoảng `[start, end]` phải **tăng dần, không chồng lấn** và `start < duration`.
+- Ví dụ nối tiếp không cần tính `start`:
+  ```json
+  "captions": [
+    {"duration": 4, "text": "1985: Nhật Bản áp sát Mỹ về GDP danh nghĩa"},
+    {"duration": 4.5, "text": "2001: Trung Quốc gia nhập WTO và bứt tốc"},
+    {"duration": 2, "text": ""},
+    {"duration": 5, "text": "2010: Trung Quốc vượt Nhật Bản lên vị trí số 2"}
+  ]
+  ```
+- Ví dụ chỉ định chính xác theo mốc giây:
+  ```json
+  "captions": [
+    {"start": 0, "duration": 4, "text": "Khởi đầu cuộc đua"},
+    {"start": 6, "end": 11, "text": "Bước ngoặt lớn ở giữa chặng"}
+  ]
+  ```
+
+- **Manifest trả về:** toàn bộ cấu hình + `engine: "racing-bars"`, `timeline[]` (`{period, start}`), `caption_timeline[]` (`{start, end, text}`), `bgm_track`, `bgm_volume`, `bgm_start_sec`, `bgm_fade_out_sec`, `music_credit`, `caption`, `duration`, `size_mb`.
 
 ---
 
@@ -819,6 +844,6 @@ Xem [examples/reddit_scrape.json](examples/reddit_scrape.json):
 
 1. **Chess:** Không truyền đồng thời cả `pgn` và `moves`; không truyền `fen` khi dùng `pgn`. `notes`, `timings`, `move_labels`, `pauses` đánh số `ply` từ `1` đến hết số nửa nước (tối đa 300). Nhớ gọi `chess_analyze` trước nếu muốn biết chính xác `ply` nào là `brilliant` rồi mới truyền `pauses`.
 2. **Quiz:** `answer` phải là 1 chữ cái in hoa `A..E` nằm trong số lượng `options`; các `options` không được trùng nhau.
-3. **Data Story:** `data_mode: "percent"` chỉ nhận `unit` là `""` hoặc `"%"` và mọi số liệu `<= 100`; `data_mode: "absolute"` không được đặt `unit: "%"`. Các key của `notes`, `date_labels` phải nằm trong `periods`; `highlight` phải khớp chính xác `series[].name`; `Theme` và `Series` không chấp nhận trường lạ.
+3. **Data Story:** `data_mode: "percent"` chỉ nhận `unit` là `""` hoặc `"%"` và mọi số liệu `<= 100`; `data_mode: "absolute"` không được đặt `unit: "%"`. Các key của `notes`, `date_labels` phải nằm trong `periods`; `captions` không chồng lấn thời gian và mỗi mục chỉ chọn `duration` hoặc `end` (ưu tiên `captions` nếu truyền cùng `notes`); `highlight` phải khớp chính xác `series[].name`; `Theme`, `Series`, `RaceCaption` không chấp nhận trường lạ.
 4. **Reddit:** Khi `text_mode: "replace"` bắt buộc phải có `translation` (hoặc `display_text`). Luôn lấy `permalink` từ `manifest` của `scrape` để khớp duy nhất. Với ảnh chụp thật, `text_box` phải nằm trên nền sáng (RGB >= 210) sau khi đã `crop`.
 5. **Thời lượng:** `chess_replay`, `quiz`, `data_story` giới hạn tối đa `180` giây/video.

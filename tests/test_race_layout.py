@@ -285,3 +285,85 @@ class RaceLayoutTest(unittest.TestCase):
                     self.assertLessEqual(box["bottomContent"], 1640)
                     page.close()
             browser.close()
+
+    def test_independent_captions_and_note_min_seconds_render(self):
+        """Kiểm tra trực tiếp trên DOM race.html: năm chạy 1 năm/bước nhưng chữ vẫn giữ độc lập & header không nhảy."""
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(viewport={"width": 1080, "height": 1920})
+            page.goto((BASE_DIR / "backend/race.html").as_uri())
+
+            # 1) notes + note_min_seconds=3.0 trong khi 10 năm chạy chỉ mất 10s (1s/năm)
+            periods = [str(y) for y in range(2000, 2011)]
+            story = DataStory(
+                title="Kiểm tra chữ độc lập",
+                source_label="Mẫu",
+                data_mode="absolute",
+                unit="tỷ USD",
+                periods=periods,
+                time_step=1,
+                duration=11.0,
+                hold_end=1.0,
+                note_min_seconds=3.0,
+                notes={"2000": "Mở màn 2000", "2001": "Bước nhảy 2001"},
+                series=[
+                    dict(name="A", color="#2563eb", values=[10 + i for i in range(len(periods))]),
+                    dict(name="B", color="#dc2626", values=[8 + i for i in range(len(periods))]),
+                ],
+            )
+            cfg = story.model_dump()
+            cfg["theme"] = story.resolved_theme()
+            cfg["resolved_captions"] = story.resolve_captions()
+            page.evaluate("s => mount(s, 1000, '')", cfg)
+            header_h0 = page.evaluate("() => document.querySelector('header').getBoundingClientRect().height")
+
+            # Ở giây 2.0 (năm đã qua 2002), chữ vẫn giữ "Mở màn 2000" nhờ note_min_seconds=3.0
+            page.evaluate("() => window.frame(60, 329, 2, 0.0, 1, 2.0)")
+            self.assertEqual(page.evaluate("() => document.querySelector('#year').textContent"), "2002")
+            self.assertEqual(page.evaluate("() => document.querySelector('#note').textContent"), "Mở màn 2000")
+
+            # Ở giây 3.1, chữ mới đổi sang "Bước nhảy 2001" và chiều cao header không đổi
+            page.evaluate("() => window.frame(93, 329, 3, 0.1, 1, 3.1)")
+            self.assertEqual(page.evaluate("() => document.querySelector('#note').textContent"), "Bước nhảy 2001")
+            self.assertEqual(
+                page.evaluate("() => document.querySelector('header').getBoundingClientRect().height"), header_h0
+            )
+
+            # 2) captions độc lập theo giây với khoảng trống ở giữa
+            page.goto((BASE_DIR / "backend/race.html").as_uri())
+            story_cap = DataStory(
+                title="Kiểm tra captions theo giây",
+                source_label="Mẫu",
+                data_mode="absolute",
+                unit="tỷ USD",
+                periods=periods,
+                time_step=1,
+                duration=11.0,
+                hold_end=1.0,
+                captions=[
+                    {"start": 0.0, "duration": 2.5, "text": "Caption đầu"},
+                    {"start": 4.0, "duration": 4.0, "text": "Caption giữa"},
+                ],
+                series=[
+                    dict(name="A", color="#2563eb", values=[10 + i for i in range(len(periods))]),
+                    dict(name="B", color="#dc2626", values=[8 + i for i in range(len(periods))]),
+                ],
+            )
+            cfg_cap = story_cap.model_dump()
+            cfg_cap["theme"] = story_cap.resolved_theme()
+            cfg_cap["resolved_captions"] = story_cap.resolve_captions()
+            page.evaluate("s => mount(s, 1000, '')", cfg_cap)
+            header_h1 = page.evaluate("() => document.querySelector('header').getBoundingClientRect().height")
+
+            page.evaluate("() => window.frame(30, 329, 1, 0.0, 1, 1.0)")
+            self.assertEqual(page.evaluate("() => document.querySelector('#note').textContent"), "Caption đầu")
+            page.evaluate("() => window.frame(90, 329, 3, 0.0, 1, 3.0)")
+            self.assertEqual(page.evaluate("() => document.querySelector('#note').textContent"), "")
+            page.evaluate("() => window.frame(150, 329, 5, 0.0, 1, 5.0)")
+            self.assertEqual(page.evaluate("() => document.querySelector('#note').textContent"), "Caption giữa")
+            self.assertEqual(
+                page.evaluate("() => document.querySelector('header').getBoundingClientRect().height"), header_h1
+            )
+
+            page.close()
+            browser.close()

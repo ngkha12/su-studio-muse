@@ -788,6 +788,8 @@ async def fetch_macro_data(payload: dict[str, Any], job_id: str, progress_cb) ->
         "bgm_volume": 0.25,
         "periods": periods,
         "notes": {},
+        "note_min_seconds": 2.5,
+        "captions": [],
         "series": series,
     }
 

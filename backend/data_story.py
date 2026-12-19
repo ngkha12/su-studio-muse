@@ -247,6 +247,14 @@ class Series(BaseModel):
     icon: str | None = Field(default=None, max_length=64)
 
 
+class RaceCaption(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    text: str = Field(default="", max_length=140)
+    start: float | None = Field(default=None, ge=0.0, le=180.0)
+    duration: float | None = Field(default=None, gt=0.0, le=180.0)
+    end: float | None = Field(default=None, gt=0.0, le=180.0)
+
+
 class DataStory(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     title: str = Field(min_length=1, max_length=70)
@@ -278,6 +286,8 @@ class DataStory(BaseModel):
     series: list[Series] = Field(min_length=2, max_length=100)
     duration: float = Field(default=18, ge=4, le=180)
     notes: dict[str, str] = Field(default_factory=dict)
+    note_min_seconds: float = Field(default=2.5, ge=0.0, le=30.0)
+    captions: list[RaceCaption] = Field(default_factory=list, max_length=200)
 
     def resolved_theme(self) -> dict:
         base = dict(RACE_STYLE_PRESETS[self.style_preset])
@@ -286,6 +296,72 @@ class DataStory(BaseModel):
             if v is not None:
                 base[k] = v
         return base
+
+    def segment_schedule(self) -> tuple[list[float], list[float]]:
+        """Tính mốc bắt đầu và thời lượng (giây) của từng đoạn giữa các periods."""
+        n_segs = len(self.periods) - 1
+        active_dur = max(0.2, self.duration - self.hold_end)
+        if self.period_seconds:
+            weights = self.period_seconds[1:]
+            scale = active_dur / sum(weights)
+            seg_lengths = [w * scale for w in weights]
+        else:
+            seg_lengths = [active_dur / n_segs] * n_segs
+        seg_starts = [0.0]
+        for length in seg_lengths:
+            seg_starts.append(seg_starts[-1] + length)
+        return seg_starts, seg_lengths
+
+    def resolve_captions(
+        self,
+        seg_starts: list[float] | None = None,
+        seg_lengths: list[float] | None = None,
+    ) -> list[dict]:
+        """Chuẩn hóa lịch hiển thị bình luận độc lập theo giây (ưu tiên captions, sau đó notes + note_min_seconds)."""
+        if self.captions:
+            out: list[dict] = []
+            cursor = 0.0
+            for idx, cap in enumerate(self.captions):
+                start = cursor if cap.start is None else cap.start
+                if cap.duration is not None:
+                    end = min(self.duration, start + cap.duration)
+                elif cap.end is not None:
+                    end = min(self.duration, cap.end)
+                elif idx + 1 < len(self.captions) and self.captions[idx + 1].start is not None:
+                    end = min(self.duration, self.captions[idx + 1].start)
+                else:
+                    end = self.duration
+                cursor = end
+                if cap.text and end > start + 1e-6:
+                    out.append({"start": round(start, 4), "end": round(end, 4), "text": cap.text})
+            return out
+
+        if not self.notes:
+            return []
+
+        if seg_starts is None or seg_lengths is None:
+            seg_starts, seg_lengths = self.segment_schedule()
+
+        events: list[tuple[float, str]] = []
+        for idx, period in enumerate(self.periods):
+            if period not in self.notes:
+                continue
+            text = self.notes[period].strip()
+            trigger = 0.0 if idx == 0 else seg_starts[idx - 1] + 0.5 * seg_lengths[idx - 1] * self.transition_fraction
+            if events and events[-1][1] and self.note_min_seconds > 0:
+                start = max(trigger, events[-1][0] + self.note_min_seconds)
+            else:
+                start = trigger
+            if start >= self.duration - 1e-6:
+                break
+            events.append((start, text))
+
+        out = []
+        for idx, (start, text) in enumerate(events):
+            end = events[idx + 1][0] if idx + 1 < len(events) else self.duration
+            if text and end > start + 1e-6:
+                out.append({"start": round(start, 4), "end": round(end, 4), "text": text})
+        return out
 
     @model_validator(mode="after")
     def validate_story(self):
@@ -323,6 +399,29 @@ class DataStory(BaseModel):
             raise ValueError("Các mốc phải tăng dần và có đủ thời gian hiển thị.")
         if not (self.notes.keys() | self.date_labels.keys()) <= set(self.periods):
             raise ValueError("Mốc của notes phải nằm trong periods.")
+        if self.captions:
+            cursor = 0.0
+            for idx, cap in enumerate(self.captions):
+                if cap.duration is not None and cap.end is not None:
+                    raise ValueError("Mỗi mục captions chỉ chọn một trong hai: duration hoặc end.")
+                start = cursor if cap.start is None else cap.start
+                if start < cursor - 1e-6:
+                    raise ValueError("captions phải tăng dần theo thời gian và không chồng lấn nhau.")
+                if start >= self.duration - 1e-6:
+                    raise ValueError("captions[].start phải nhỏ hơn tổng thời lượng duration.")
+                if cap.duration is not None:
+                    end = min(self.duration, start + cap.duration)
+                elif cap.end is not None:
+                    end = min(self.duration, cap.end)
+                elif idx + 1 < len(self.captions) and self.captions[idx + 1].start is not None:
+                    end = min(self.duration, self.captions[idx + 1].start)
+                elif idx + 1 == len(self.captions):
+                    end = self.duration
+                else:
+                    raise ValueError("captions nối tiếp cần truyền duration hoặc end (hoặc đặt start cho mục kế tiếp).")
+                if end <= start + 1e-6:
+                    raise ValueError("Mỗi mục captions cần có end > start.")
+                cursor = end
         if len({s.name for s in self.series}) != len(self.series):
             raise ValueError("Tên các chuỗi dữ liệu phải khác nhau.")
         if not set(self.highlight) <= {s.name for s in self.series}:
@@ -435,17 +534,10 @@ async def render_data_story(payload: dict, cfg: RenderConfig, job_id: str, progr
         n_periods = len(story.periods)
         n_segs = n_periods - 1
         active_dur = max(0.2, story.duration - story.hold_end)
-        if story.period_seconds:
-            weights = story.period_seconds[1:]
-            scale = active_dur / sum(weights)
-            seg_lengths = [w * scale for w in weights]
-        else:
-            seg_lengths = [active_dur / n_segs] * n_segs
-
-        seg_starts = [0.0]
-        for length in seg_lengths:
-            seg_starts.append(seg_starts[-1] + length)
+        seg_starts, seg_lengths = story.segment_schedule()
         timeline = [{"period": story.periods[i], "start": round(seg_starts[i], 3)} for i in range(n_periods)]
+        resolved_captions = story.resolve_captions(seg_starts, seg_lengths)
+        story_data["resolved_captions"] = resolved_captions
 
         music_label = SCORES.get(track.stem, "") if (credit and story.show_music) else ""
         await page.evaluate("args=>mount(...args)", [story_data, 1000, music_label])
@@ -470,7 +562,7 @@ async def render_data_story(payload: dict, cfg: RenderConfig, job_id: str, progr
                     await page.clock.run_for(target_ms - elapsed_ms)
                     elapsed_ms = target_ms
                 period_idx = await page.evaluate(
-                    "args=>frame(...args)", [f, frames - 1, seg, frac, seg_lengths[seg] * story.transition_fraction]
+                    "args=>frame(...args)", [f, frames - 1, seg, frac, seg_lengths[seg] * story.transition_fraction, sec]
                 )
                 proc.stdin.write(await page.screenshot(type="jpeg", quality=94))
                 await proc.stdin.drain()
@@ -492,6 +584,7 @@ async def render_data_story(payload: dict, cfg: RenderConfig, job_id: str, progr
         "theme": story.resolved_theme(),
         "engine": "racing-bars",
         "timeline": timeline,
+        "caption_timeline": resolved_captions,
         "bgm_track": track.stem if track else None,
         "bgm_volume": cfg.bgm_volume,
         "bgm_start_sec": cfg.bgm_start_sec,
