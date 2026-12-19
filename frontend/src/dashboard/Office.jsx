@@ -202,6 +202,14 @@ export default function Office({ data, save, busy, dark }) {
                 {person.name}
               </h2>
               <p>{person.role}</p>
+              <button
+                type="button"
+                className="staff-code"
+                title="Bấm để đổi mã nhân sự"
+                onClick={() => setEditing(true)}
+              >
+                Mã nhân sự: <code>{person.code || person.id}</code>
+              </button>
             </div>
             <button className="icon" aria-label="Sửa hồ sơ" onClick={() => setEditing(true)}>
               <Pencil />

@@ -94,15 +94,15 @@ function build(canvas, staff, onSelect, labels, control, dark) {
       25.6,
     );
   const plaster = dark ? '#b8c1d0' : '#f1f4f8';
-  // Tường sau kéo dài phủ kín chiều ngang và chiều cao, chỉ khoét đúng ô cửa sổ xuyên thấu căn thẳng tủ sách phải (x = 4.7, w = 5.16).
-  box(office, plaster, -10.94, 7, -5.55, 26.12, 14, 0.3);
-  box(office, plaster, 15.64, 7, -5.55, 16.72, 14, 0.3);
-  box(office, plaster, 4.7, 0.94, -5.55, 5.16, 1.88, 0.3);
-  box(office, plaster, 4.7, 8.96, -5.55, 5.16, 10.08, 0.3);
+  // Tường sau cao 4.3m (cho phép thấy bầu trời phía trên), kéo dài rộng hai bên và khoét ô cửa sổ xuyên thấu căn thẳng tủ sách phải (x = 4.7, w = 5.16).
+  box(office, plaster, -10.94, 2.13, -5.55, 26.12, 4.3, 0.3, 0.04);
+  box(office, plaster, 15.64, 2.13, -5.55, 16.72, 4.3, 0.3, 0.04);
+  box(office, plaster, 4.7, 0.93, -5.55, 5.16, 1.9, 0.3, 0.02);
+  box(office, plaster, 4.7, 4.1, -5.55, 5.16, 0.36, 0.3, 0.02);
   box(office, ink, 0, 0.23, -5.35, 48, 0.3, 0.14);
   // Mảng tường ốp nan màu mực bên trái kéo dài tới hết mép trái.
-  box(office, ink, -12.8, 3.8, -5.33, 22.3, 7.6, 0.16);
-  for (let i = 0; i < 68; i++) box(office, '#344a6d', -18.0 + i * 0.24, 3.8, -5.2, 0.165, 7.6, 0.12);
+  box(office, ink, -12.8, 2.19, -5.33, 22.3, 4.23, 0.16);
+  for (let i = 0; i < 68; i++) box(office, '#344a6d', -18.0 + i * 0.24, 2.19, -5.2, 0.165, 4.22, 0.12);
   const clock = group(office, -2.83, 3.02, -5.06);
   ball(clock, sun, 0, 0, 0, 0.76, 0.76, 0.08);
   ball(clock, white, 0, 0, 0.04, 0.7, 0.7, 0.08);
@@ -476,13 +476,13 @@ function build(canvas, staff, onSelect, labels, control, dark) {
     angle = reduce ? target : T.MathUtils.lerp(angle, target, 0.13);
     if (Math.abs(angle - target) < 0.0001) angle = target;
     control.current.angle = angle;
-    const half = Math.max(((8.2 + Math.abs(angle) * 1.4) * height) / width, 5.75 + Math.abs(angle) * 1.3);
+    const half = Math.max(((9.8 + Math.abs(angle) * 2.2) * height) / width, 6.8 + Math.abs(angle) * 2.2);
     camera.top = half;
     camera.bottom = -half;
     camera.right = (half * width) / height;
     camera.left = -camera.right;
-    camera.position.set(20 * Math.sin(angle), 16.5, 20 * Math.cos(angle));
-    camera.lookAt(0, 1.55, 0.35);
+    camera.position.set(20 * Math.sin(angle), 17, 20 * Math.cos(angle));
+    camera.lookAt(0, 1.7, 0);
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
     desks.forEach(({ head, desk, hands, arms }, i) => {

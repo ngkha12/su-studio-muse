@@ -4,11 +4,49 @@ import os
 from contextlib import asynccontextmanager
 from typing import Literal
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import github, store, tiktok
+
+FIREBASE_API_KEY = os.getenv("FIREBASE_API_KEY", "").strip()
+FIREBASE_ALLOWED_EMAIL = os.getenv("FIREBASE_ALLOWED_EMAIL", "").strip()
+
+
+async def _verify_firebase(request: Request):
+    # Khi chạy production có cấu hình FIREBASE_API_KEY, xác thực ID token trực tiếp với Firebase Auth.
+    api_key = FIREBASE_API_KEY or os.getenv("FIREBASE_API_KEY", "").strip()
+    if not api_key:
+        return
+    auth = request.headers.get("authorization", "")
+    if not auth.startswith("Bearer "):
+        raise HTTPException(401, "Vui lòng đăng nhập.")
+    token = auth[7:].strip()
+    if not token:
+        raise HTTPException(401, "Vui lòng đăng nhập.")
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            res = await client.post(
+                f"https://identitytoolkit.googleapis.com/v1/accounts:lookup?key={api_key}",
+                json={"idToken": token},
+            )
+            if res.status_code != 200:
+                raise HTTPException(401, "Phiên đăng nhập không hợp lệ hoặc đã hết hạn.")
+            users = res.json().get("users") or []
+            if not users:
+                raise HTTPException(401, "Phiên đăng nhập không hợp lệ.")
+            email = (users[0].get("email") or "").strip().lower()
+    except HTTPException:
+        raise
+    except httpx.HTTPError:
+        raise HTTPException(503, "Không kiểm tra được phiên đăng nhập Firebase.") from None
+    allowed_raw = FIREBASE_ALLOWED_EMAIL or os.getenv("FIREBASE_ALLOWED_EMAIL", "").strip()
+    if allowed_raw:
+        allowed = {e.strip().lower() for e in allowed_raw.split(",") if e.strip()}
+        if email not in allowed:
+            raise HTTPException(403, "Tài khoản này không được phép truy cập.")
 
 
 async def local_only(request: Request, response: Response):
@@ -22,6 +60,8 @@ async def local_only(request: Request, response: Response):
             or request.headers.get("x-su-dashboard") != "1"
             or (origin and origin != f"{expected_proto}://{host}")):
         raise HTTPException(403, "Yêu cầu không hợp lệ cho dashboard.")
+    if is_public:
+        await _verify_firebase(request)
     response.headers["Cache-Control"] = "no-store"
 
 

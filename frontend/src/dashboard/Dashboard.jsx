@@ -9,6 +9,8 @@ import {
   ExternalLink,
   Unplug,
   Settings2,
+  LogOut,
+  Lock,
 } from 'lucide-react';
 import { siTiktok } from 'simple-icons';
 import '@fontsource/be-vietnam-pro/400.css';
@@ -20,13 +22,16 @@ import { Modal } from './Modal';
 import TikTok from './TikTok';
 import Office from './Office';
 import { vnDate } from './analytics';
+import { authEnabled, getToken, signIn, signOutUser, watchAuth } from './auth';
 
 async function request(path = '', method = 'GET', body) {
+  const token = await getToken();
   const res = await fetch('/api/dashboard' + path, {
     method,
     headers: {
       'X-Su-Dashboard': '1',
       'Content-Type': 'application/json',
+      ...(token && { Authorization: 'Bearer ' + token }),
     },
     body: body && JSON.stringify(body),
   });
@@ -36,6 +41,69 @@ async function request(path = '', method = 'GET', body) {
   if (!res.ok)
     throw Error(typeof result.detail === 'string' ? result.detail : 'Kiểm tra lại thông tin đã nhập.');
   return result;
+}
+
+function LoginGate({ theme, dark, toggleTheme }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(e) {
+    e.preventDefault();
+    const { email, password } = Object.fromEntries(new FormData(e.currentTarget));
+    setBusy(true);
+    setError('');
+    try {
+      await signIn(String(email || ''), String(password || ''));
+    } catch (err) {
+      const code = err?.code || '';
+      setError(
+        code.includes('invalid-credential') || code.includes('wrong-password') || code.includes('user-not-found')
+          ? 'Email hoặc mật khẩu không đúng.'
+          : code.includes('too-many-requests')
+            ? 'Thử quá nhiều lần. Vui lòng đợi ít phút.'
+            : 'Không đăng nhập được. Kiểm tra Email/Password trên Firebase Console.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="dash login-page" data-theme={theme}>
+      <div className="login-box panel">
+        <div className="row">
+          <span className="brand">Su Studio</span>
+          <button
+            className="icon"
+            type="button"
+            title={dark ? 'Chế độ sáng' : 'Chế độ tối'}
+            aria-label={dark ? 'Chế độ sáng' : 'Chế độ tối'}
+            onClick={toggleTheme}
+          >
+            {dark ? <Sun /> : <Moon />}
+          </button>
+        </div>
+        <h1>Đăng nhập</h1>
+        <form onSubmit={submit}>
+          <label>
+            Email
+            <input name="email" type="email" autoComplete="username" required />
+          </label>
+          <label>
+            Mật khẩu
+            <input name="password" type="password" autoComplete="current-password" required />
+          </label>
+          {error && (
+            <p className="warning" role="alert">
+              {error}
+            </p>
+          )}
+          <button className="btn primary" disabled={busy}>
+            <Lock />
+            {busy ? 'Đang xác thực…' : 'Đăng nhập'}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
 }
 
 function Connections({ data, run, close, busy, error }) {
@@ -143,12 +211,14 @@ export default function Dashboard() {
     localStorage.setItem('su-theme', next);
     setTheme(next);
   };
+  const [user, setUser] = useState(undefined);
   const [office, setOffice] = useState(location.hash === '#office');
   const [data, setData] = useState();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [modal, setModal] = useState(false);
   const running = useRef(false);
+  useEffect(() => watchAuth((u) => setUser(u || null)), []);
   async function run(fn, quiet = false) {
     if (running.current) return;
     running.current = true;
@@ -168,6 +238,7 @@ export default function Dashboard() {
   }
   useEffect(() => {
     document.title = 'Su Studio · Dashboard';
+    if (!user) return;
     const switchPage = () => {
       setOffice(location.hash === '#office');
       setModal(false);
@@ -182,7 +253,7 @@ export default function Dashboard() {
         throw Error(
           outcome === '#tiktok-denied'
             ? 'Bạn chưa cấp quyền TikTok.'
-            : 'Kết nối thất bại. Kiểm tra Client key, secret, ba quyền và callback Desktop rồi thử lại.',
+            : 'Kết nối thất bại. Kiểm tra Client key, secret, ba quyền và Redirect URI rồi thử lại.',
         );
       }
       return result;
@@ -194,7 +265,14 @@ export default function Dashboard() {
       clearInterval(poll);
       removeEventListener('hashchange', switchPage);
     };
-  }, []);
+  }, [user]);
+  if (user === undefined)
+    return (
+      <div className="dash login-page" data-theme={theme}>
+        <p>Đang kiểm tra đăng nhập…</p>
+      </div>
+    );
+  if (!user) return <LoginGate theme={theme} dark={dark} toggleTheme={toggleTheme} />;
   const demo = !data?.accounts.length;
   const github = data?.github;
   const updated = office ? github?.updated : Math.min(...(data?.accounts.map((a) => a.updated) || [0]));
@@ -226,6 +304,16 @@ export default function Dashboard() {
             >
               {dark ? <Sun /> : <Moon />}
             </button>
+            {authEnabled && (
+              <button
+                className="icon"
+                title="Đăng xuất"
+                aria-label="Đăng xuất"
+                onClick={() => signOutUser()}
+              >
+                <LogOut />
+              </button>
+            )}
             <a href="/" className="studio">
               <Clapperboard />
               Phòng dựng
