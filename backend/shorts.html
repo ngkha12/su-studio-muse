@@ -117,6 +117,17 @@
       await Promise.all(
         fonts.map((face) => document.fonts.load((face === 'GallerySerif' ? '900 ' : '') + '60px ' + face)),
       );
+      for (const side of ['w', 'b']) {
+        delete playerPhotos[side];
+        const uri = story.avatar_uris?.[side];
+        if (!uri?.startsWith('data:image/png;base64,')) continue;
+        const image = new Image();
+        image.src = uri;
+        try {
+          await image.decode();
+          playerPhotos[side] = image;
+        } catch { /* Keep the side marker if an image cannot be decoded. */ }
+      }
       if (story.style?.piece_set) await loadPieceSet(story.style.piece_set, story.piece_uris);
     }
     function drawFrame(f) {

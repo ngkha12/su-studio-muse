@@ -17,7 +17,8 @@ function exchange(board, square, depth = 0) {
 }
 
 const positions = [];
-let names;
+let names, gameSite;
+const playerPhotos = {};
 function loadChess(input, Chess) {
   const game = new Chess(input.fen || undefined);
   if (input.pgn) game.loadPgn(input.pgn);
@@ -30,6 +31,7 @@ function loadChess(input, Chess) {
       }
     }
   const headers = game.getHeaders();
+  gameSite = headers.Site || input.source_url || "";
   let pgnResult = headers.Result && headers.Result !== '*' ? headers.Result : '';
   if (!pgnResult && input.pgn) {
     const tail = input.pgn.trim().match(/(1-0|0-1|1\/2-1\/2)\s*$/);
@@ -766,7 +768,26 @@ function replay(f, idx) {
   function player(color, y) {
     const active = (started || pausing) && color === m.color;
     const isLightBg = S.preset === 'modern_pop' || S.preset === 'avant';
-    if (S.pixelated) {
+    const photo = playerPhotos[color];
+    if (photo) {
+      const cx = 105, r = 30;
+      const side = color === 'w' ? '#FFFFFF' : '#17191D';
+      const crop = Math.min(photo.naturalWidth, photo.naturalHeight);
+      g.save();
+      g.beginPath();
+      g.roundRect(cx - r, y - r, 2 * r, 2 * r, S.pixelated ? 2 : r);
+      g.fillStyle = S.ring_bg;
+      g.fill();
+      g.strokeStyle = active ? S.accent : S.muted;
+      g.lineWidth = 5;
+      g.stroke();
+      g.clip();
+      g.drawImage(photo, (photo.naturalWidth - crop) / 2, (photo.naturalHeight - crop) * 0.32,
+        crop, crop, cx - r, y - r, r * 2, r * 2);
+      g.restore();
+      disk(cx + 23, y + 19, 11, color === 'w' ? '#22252A' : '#FAF8F4');
+      disk(cx + 23, y + 19, 8, side);
+    } else if (S.pixelated) {
       box(78, y - 16, 32, 32, color === 'w' ? S.text : S.muted, 0);
       if (color === 'b') box(83, y - 11, 22, 22, S.player_dot_dark, 0);
     } else {
@@ -782,7 +803,8 @@ function replay(f, idx) {
       }
       if (color === 'b') disk(94, y, 15, S.player_dot_dark);
     }
-    fit(names[color], 136, y, 540, 68, 36, active ? S.text : S.muted, 'left', S.font_body);
+    const nameX = photo ? 155 : 136;
+    fit(names[color], nameX, y, 688 - nameX, 68, 36, active ? S.text : S.muted, 'left', S.font_body);
     if (story.show_move_notation && started && color === m.color) {
       text(
         m.number + (color === 'w' ? '. ' : '... ') + m.san,

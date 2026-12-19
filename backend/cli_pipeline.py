@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import datetime
-import html
 import json
 from pathlib import Path
 import shutil
@@ -46,6 +45,7 @@ from .telegram_notifier import (
     send_publish_notification,
     send_telegram_message,
     send_telegram_video_report,
+    video_caption,
 )
 from .tts_engine import (
     DEFAULT_SPS,
@@ -906,57 +906,6 @@ async def _build_storyboard_cards_from_payload(
     return op_username, cards, pinned_voices, missing_dom_cards
 
 
-def _build_telegram_messages(
-    manifest: dict,
-    release_url: str = "",
-    publish_note: str = "",
-) -> tuple[str, str]:
-    op_user = manifest.get("op_username", "threads")
-    dur = manifest.get("duration", 0)
-    caption_txt = manifest.get("caption", "")
-    kept = manifest.get("kept_comments", [])
-    src_url = manifest.get("source_url", "")
-    mode = manifest.get("mode", "storyboard")
-
-    voice_cfg = manifest.get("voice_config") or {}
-    voice_summary = ""
-    if voice_cfg:
-        v_spd = voice_cfg.get("voice_speed_label") or ""
-        voice_summary = f"\n🎙 <b>Tốc độ đọc:</b> <b>{html.escape(str(v_spd))}</b> · <b>Chế độ:</b> <code>{html.escape(str(mode))}</code>"
-
-    source = manifest.get("source", "threads")
-    if source in {"data_story", "chess_replay", "quiz"}:
-        icon = {"data_story": "📊", "chess_replay": "♟", "quiz": "💡"}[source]
-        caption = f"{icon} <b>{html.escape(manifest['title'])}</b> · {dur}s\n{html.escape(caption_txt[:550])}"
-        if publish_note:
-            caption += f"\nMuse AI · {html.escape(publish_note[:160])}"
-        return caption, f"Nguồn · {html.escape(src_url)}\nMP4 · {html.escape(release_url)}"
-    caption_html = (
-        f"🎬 <b>SU STUDIO ĐÃ XUẤT XONG VIDEO MỚI!</b>\n"
-        f"👤 Chủ tus: <code>@{html.escape(op_user)}</code> · ⏱ {dur}s · 💬 {len(kept)} bình luận"
-        f"{voice_summary}\n\n"
-        f"📝 <b>Caption đăng bài:</b>\n<code>{html.escape(caption_txt[:550])}</code>"
-    )
-    if publish_note:
-        caption_html += f"\n\n🤖 <b>Muse AI:</b> {html.escape(publish_note[:160])}"
-
-    detail_lines = ["📋 <b>CHI TIẾT XUẤT VIDEO & LINK TẢI (MUSE AI)</b>"]
-    if src_url:
-        detail_lines.append(f"• <b>Bài {source.title()} gốc:</b> {html.escape(src_url)}")
-    if release_url:
-        detail_lines.append(f"• <b>Link tải MP4:</b> {html.escape(release_url)}")
-
-    if kept:
-        detail_lines.append(f"\n✅ <b>Danh sách bình luận ({len(kept)}):</b>")
-        for idx, item in enumerate(kept, 1):
-            sfx_tag = f" · SFX:{item['sfx']}" if item.get("sfx") else ""
-            detail_lines.append(
-                f"{idx}. <code>@{html.escape(item['username'])}</code> ({html.escape(item.get('emotion', ''))}{html.escape(sfx_tag)}) — {html.escape(item['text'][:75])}"
-            )
-
-    return caption_html, "\n".join(detail_lines)
-
-
 def _resolve_execution_mode(args: argparse.Namespace, payload_cfg: dict[str, Any]) -> str:
     raw_mode = str(payload_cfg.get("mode") or getattr(args, "mode", "") or "").strip().lower()
     raw_action = str(payload_cfg.get("action") or "").strip().lower()
@@ -1343,12 +1292,12 @@ def _finish_render(args, out_dir: Path, out_mp4: Path, manifest: dict) -> int:
 
     if _str2bool(args.send_telegram):
         try:
-            cap_html, detail_html = _build_telegram_messages(
+            cap_html = video_caption(
                 manifest,
                 release_url=args.release_url or "",
                 publish_note=args.publish_note or "",
             )
-            send_telegram_video_report(final_mp4, cap_html, detail_message_html=detail_html)
+            send_telegram_video_report(final_mp4, cap_html)
             print("TELEGRAM_SENT=ok")
         except Exception as exc:
             print(f"TELEGRAM_WARN={exc}", file=sys.stderr)
@@ -1366,15 +1315,15 @@ def _run_send_telegram_from_manifest(args: argparse.Namespace) -> int:
     if args.release_url:
         manifest["release_url"] = args.release_url
 
-    cap_html, detail_html = _build_telegram_messages(
+    cap_html = video_caption(
         manifest,
         release_url=args.release_url or manifest.get("release_url", ""),
         publish_note=args.publish_note or "",
     )
     if video_path.exists():
-        send_telegram_video_report(video_path, cap_html, detail_message_html=detail_html)
+        send_telegram_video_report(video_path, cap_html)
     else:
-        send_telegram_message(detail_html)
+        send_telegram_message(cap_html, disable_preview=True)
     print("TELEGRAM_DISPATCH_OK=true")
     return 0
 

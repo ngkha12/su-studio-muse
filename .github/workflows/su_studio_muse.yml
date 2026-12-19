@@ -222,7 +222,7 @@ jobs:
           fi
           echo "MANIFEST_DOWNLOAD_URL=https://github.com/${{ github.repository }}/releases/download/${TAG}/${MAN_NAME}"
 
-      - name: Gửi Video MP4 & Báo Cáo về Telegram
+      - name: Gửi một video kèm caption Telegram
         if: steps.params.outputs.action == 'auto_produce' && steps.params.outputs.send_telegram == 'true'
         run: |
           if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then

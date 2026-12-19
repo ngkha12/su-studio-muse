@@ -123,9 +123,10 @@ Mỗi khi được trigger theo giờ, Muse đọc các báo cáo mới từ đ�
   - **Video MP4 (các chế độ có dựng video):**
     `https://github.com/ngkha12/su-studio-muse/releases/download/muse-renders/su_studio_<RUN_ID>.mp4`
   - **Artifact dự phòng (lưu 7 ngày):** `su-studio-output-<RUN_ID>` chứa `ci_output/manifest.json` và `ci_output/su_studio_output.mp4`.
+- Mỗi lần xuất thành công chỉ gửi **một tin** gồm MP4, caption ngắn và liên kết tải hoặc nguồn khi có. Danh sách bình luận và thông số đầy đủ nằm trong manifest. Nếu video vẫn quá lớn sau khi nén, bot gửi một tin kèm link tải trên CI.
 - **Telegram trên CI:** chỉ gửi khi là chế độ xuất video (`auto_produce`) **và** `send_telegram` là `true` (mặc định `true` nếu không truyền). Các chế độ chỉ trả JSON (`scrape`, `login`, `chess_analyze`) **không** gửi Telegram.
 - **GitHub Secrets trên repo `ngkha12/su-studio-muse`:**
-  - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`: gửi báo cáo/video qua Telegram.
+  - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`: gửi video kèm caption qua Telegram.
   - `THREADS_STATE_JSON`: Playwright storage state phiên đăng nhập Meta Threads.
   - `REDDIT_STATE_JSON`: Playwright storage state phiên đăng nhập Reddit (chạy kèm `xvfb-run` + Chrome).
   - `FRED_API_KEY`: API key chính thức của FRED (Federal Reserve Economic Data) cho `mode: "data_fetch"`.
@@ -170,7 +171,7 @@ gh workflow run su_studio_muse.yml --ref main -f payload="$(cat examples/chess_a
 | `--config-json` | chuỗi JSON | `""` | Nạp JSON trực tiếp (ghi đè `--config-file` nếu truyền cả hai) |
 | `--out-dir` | thư mục xuất | `ci_output` | Lưu `manifest.json` và `su_studio_output.mp4` |
 | `--send-telegram` | `"true"` \| `"false"` | `"true"` | Tắt/bật gửi Telegram sau khi dựng |
-| `--release-url` | URL chuỗi | `""` | Gắn link tải MP4 vào manifest & báo cáo Telegram |
+| `--release-url` | URL chuỗi | `""` | Gắn link tải MP4 vào manifest & caption Telegram |
 | `--threads-url` | URL chuỗi | `""` | Link bài Threads (hoặc link gốc khi `notify_published`) |
 | `--max-comments` | số nguyên | `40` | Số bình luận tối đa |
 | `--skip-author-chain` | cờ boolean | `false` | Bỏ chuỗi bài nối của chủ tus Threads |
@@ -185,7 +186,7 @@ gh workflow run su_studio_muse.yml --ref main -f payload="$(cat examples/chess_a
 | `--bgm-volume` | `0.0`–`0.45` | `0.11` | Âm lượng nhạc nền |
 | `--platform` | chuỗi (vd `"TikTok"`, `"Reels"`) | `"TikTok / Reels"` | Dùng cho `--action notify_published` |
 | `--published-url` | URL bài đã đăng | `""` | Dùng cho `--action notify_published` |
-| `--publish-note` | ghi chú ngắn | `""` | Gắn vào báo cáo Telegram |
+| `--publish-note` | ghi chú ngắn | `""` | Gắn vào caption Telegram |
 | `--video-title` | tiêu đề video đã đăng | `""` | Dùng cho `--action notify_published` |
 
 ### 2.4. HTTP API cục bộ (Tab **Muse AI** trên giao diện web)
@@ -258,6 +259,8 @@ Chess Replay tuân theo **Flow A 2 nhịp** giống Threads/Reddit để biên t
 
 ### 4.2. Nhịp 2 — `mode: "chess_replay"` (Biên tập & xuất MP4 9:16)
 
+**Avatar khi xuất MP4.** Chế độ `auto` đọc tên từ JSON hoặc header PGN. Với tên đầy đủ, hệ thống tìm bài về cờ vua trên Wikipedia tiếng Anh. Với username, hệ thống ưu tiên nền tảng ghi trong `Site` của PGN. Nếu không có nền tảng thì thử Chess.com rồi Lichess. Với tài khoản trùng tên giữa các nền tảng, hãy chỉ định rõ nguồn. Lichess có thể chỉ cung cấp tên thật hoặc flair. Khi không có ảnh phù hợp hoặc mạng lỗi, video vẫn giữ ký hiệu bên Trắng và Đen. Liên kết nguồn đã dùng nằm trong `avatar_sources.w` và `avatar_sources.b` của manifest để biên tập viên kiểm tra tác giả và điều kiện sử dụng. Nhịp phân tích không tải ảnh.
+
 Xem [examples/chess_replay.json](examples/chess_replay.json) (khai cuộc) và [examples/chess_brilliant.json](examples/chess_brilliant.json) (thí hậu + đồng hồ đếm ngược).
 
 ```json
@@ -320,6 +323,8 @@ Xem [examples/chess_replay.json](examples/chess_replay.json) (khai cuộc) và [
 | `orientation` | enum | `"white"` | `"white"` \| `"black"` (góc nhìn phía dưới bàn cờ) |
 | `white` | string | `""` | Tối đa `35` ký tự. Ghi đè tên bên Trắng (mặc định lấy header `White` của PGN hoặc `"Trắng"`). |
 | `black` | string | `""` | Tối đa `35` ký tự. Ghi đè tên bên Đen (mặc định lấy header `Black` của PGN hoặc `"Đen"`). |
+| `show_avatars` | bool | `true` | Bật avatar cạnh tên kỳ thủ. Đặt `false` để không truy vấn dịch vụ ảnh. |
+| `white_avatar`, `black_avatar` | string | `"auto"` | Chọn riêng theo màu quân. Ví dụ `"chess.com:hikaru"`, `"lichess:DrNykterstein"`, `"wikimedia:Magnus Carlsen"`. Dùng `"none"` để tắt một bên. |
 | `analysis_enabled` | bool | `true` | `true` chạy Stockfish; `false` bỏ Stockfish nhưng vẫn tra sách khai cuộc và dùng `move_labels`. |
 | `stockfish_depth` | int | `14` | `8..16` (giới hạn `500.000` nodes/thế; độ sâu thực ghi vào manifest). |
 | `show_opening` | bool | `true` | Hiện mã ECO & tên khai cuộc ở **dưới cùng** (dữ liệu Lichess CC0 ngoại tuyến, khớp theo FEN kể cả đổi thứ tự nước đi). |
@@ -328,7 +333,7 @@ Xem [examples/chess_replay.json](examples/chess_replay.json) (khai cuộc) và [
 | `dramatic_brilliant` | bool | `true` | Bật/tắt hiệu ứng dramatic cho nước `brilliant` (spotlight bàn cờ, vòng xung kích teal, sao 4 cánh, rung nhẹ & sub-bass/chime). |
 | `result` | enum | `"auto"` | Hiển thị icon kết thúc trên ô Vua ở nước cuối (`#` chiếu hết, cờ trắng đầu hàng `resign`, vương miện thắng, `½` hòa): `"auto"` (tự nhận chiếu hết hoặc PGN `1-0`/`0-1`/`1/2-1/2` không chiếu hết → đầu hàng), `"white_resign"`, `"black_resign"`, `"draw"`, `"none"`. |
 | `style_preset` | enum | `"classic"` | `"classic"` \| `"modern_pop"` (`pop`, `anarcandy`) \| `"8bit"` (`pixel`, `retro`) \| `"avant"` (`avant_garde`, `pirouetti`, `gallery`). Đổi đồng bộ quân cờ, màu & texture bàn cờ, nền, font chữ và tự chọn đúng nhóm nhạc nền tương ứng. |
-| `move_labels` | `dict[int, Label]` | `{}` | Ghi đè nhãn theo `ply` (`1..len(moves)`). 11 giá trị hợp lệ duy nhất: `"book"`, `"brilliant"`, `"great"`, `"best"`, `"excellent"`, `"good"`, `"inaccuracy"`, `"mistake"`, `"blunder"`, `"miss"`, `"forced"`. Nhãn engine ban đầu được giữ trong `auto_label`. |
+| `move_labels` | `dict[int, Label]` | `{}` | Ghi đè nhãn theo `ply` (`1..len(moves)`). Các giá trị hợp lệ gồm `"book"`, `"brilliant"`, `"great"`, `"best"`, `"excellent"`, `"good"`, `"inaccuracy"`, `"mistake"`, `"blunder"`, `"miss"`, `"forced"`, `"none"`. Ví dụ `{"1":"none","2":"","3":null}` ẩn nhãn cả ba lượt. Bỏ khóa của lượt nào thì hệ thống tự đánh giá lượt đó. Nhãn engine ban đầu được giữ trong `auto_label`. |
 | `pauses` | `dict[int, ChessPause \| str]` | `{}` | **100% do biên tập viên chỉ định**, đánh số theo `ply` (`1..len(moves)`), chèn thẻ đồng hồ đếm ngược gọn **phía trên bàn cờ ngay trước khi nước đi `ply` được thực hiện**. Bỏ trống = không có đồng hồ. Có thể truyền string rút gọn (tự chuyển thành `{"prompt": "<str>", "seconds": 4}`) hoặc object `ChessPause` bên dưới. |
 | `intro_seconds` | float | `1.0` | `0..10` giây giữ bàn cờ ban đầu trước nước 1 (hoặc trước pause của nước 1). |
 | `move_seconds` | float | `1.2` | `0.4..30` giây mặc định cho mỗi nước đi. |
@@ -711,7 +716,7 @@ Xem [examples/reddit_scrape.json](examples/reddit_scrape.json):
 | | `post_image_sfx` | string | `"none"` | SFX chung khi bật ảnh đính kèm |
 | **Xuất & Báo cáo** | `custom_caption` | string | `""` | Ghi đè caption mặc định |
 | | `send_telegram` | bool | `true` (CI) | `true` / `false` |
-| | `publish_note` | string | `""` | Ghi chú gắn vào báo cáo Telegram |
+| | `publish_note` | string | `""` | Ghi chú gắn vào caption Telegram |
 
 ### 8.4. Bảng 100% Tham Số Từng Thẻ (`cards[]` — Dùng chung Threads & Reddit)
 

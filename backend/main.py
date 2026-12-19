@@ -76,6 +76,7 @@ from .telegram_notifier import (
     check_telegram_bot,
     detect_telegram_chat_id,
     send_telegram_video_report,
+    video_caption,
     update_env_file,
 )
 from .tts_engine import (
@@ -793,7 +794,7 @@ async def api_test_telegram(req: TelegramConfigRequest) -> dict[str, str]:
 @app.post("/api/outputs/send-telegram")
 async def api_send_output_telegram(req: SendOutputTelegramRequest) -> dict[str, str]:
     target = (OUTPUTS_DIR / req.filename).resolve()
-    if not target.exists() or target.parent != OUTPUTS_DIR.resolve():
+    if not target.is_file() or target.suffix.lower() != ".mp4" or target.parent != OUTPUTS_DIR.resolve():
         raise HTTPException(status_code=404, detail="Không tìm thấy file video để gửi.")
 
     cap_text = (req.caption or "").strip()
@@ -806,17 +807,14 @@ async def api_send_output_telegram(req: SendOutputTelegramRequest) -> dict[str, 
         except Exception:
             cap_text = ""
 
-    caption_html = f"🎬 <b>Su Studio</b> vừa xuất video: <code>{req.filename}</code>"
-    if cap_text:
-        caption_html += f"\n\n📝 <b>Caption đăng bài:</b>\n<code>{cap_text[:600]}</code>"
-    if source_url and source_url.startswith("http"):
-        caption_html += f"\n\n🔗 Nguồn Threads: {source_url}"
-
+    caption_html = video_caption({"caption": cap_text, "source_url": source_url})
     try:
         await asyncio.to_thread(send_telegram_video_report, target, caption_html)
-        return {"status": "sent", "message": "Đã gửi video MP4 & caption lên Telegram thành công!"}
+        return {"status": "sent", "message": "Đã gửi Telegram."}
+    except ValueError as exc:
+        raise HTTPException(400, "Kiểm tra cấu hình Telegram và tệp video.") from exc
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(502, "Gửi Telegram thất bại. Kiểm tra bot và kết nối mạng.") from exc
 
 
 # -------------------- PHỤC VỤ MEDIA & FRONTEND --------------------

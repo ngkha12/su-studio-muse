@@ -10,6 +10,7 @@ from typing import Annotated, Literal
 from playwright.async_api import async_playwright
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .chess_avatars import player_avatars
 from .chess_review import Label, annotate
 from .config import BASE_DIR, JOBS_DIR
 from .data_story import FPS, Hex, story_encoder
@@ -207,6 +208,12 @@ _CHESS_PRESET_ALIASES = {
 }
 
 
+Avatar = Annotated[str, Field(
+    max_length=128,
+    pattern=r"^(auto|none|(lichess|chess\.com):[A-Za-z0-9_-]{2,40}|wikimedia:[^|:#/]+)$",
+)]
+
+
 class ChessReplay(Short):
     pgn: str = Field(default="", max_length=30000)
     moves: list[Annotated[str, Field(min_length=1, max_length=12)]] = Field(default_factory=list, max_length=300)
@@ -215,6 +222,9 @@ class ChessReplay(Short):
     stockfish_depth: int = Field(default=14, ge=8, le=16)
     show_opening: bool = True
     show_badges: bool = True
+    show_avatars: bool = True
+    white_avatar: Avatar = "auto"
+    black_avatar: Avatar = "auto"
     show_move_notation: bool = False
     dramatic_brilliant: bool = True
     result: Literal["auto", "none", "white_resign", "black_resign", "draw"] = "auto"
@@ -232,6 +242,14 @@ class ChessReplay(Short):
     light_square: Hex | None = None
     dark_square: Hex | None = None
     accent: Hex | None = None
+
+    @field_validator("move_labels", mode="before")
+    @classmethod
+    def blank_move_labels(cls, value):
+        if not isinstance(value, dict):
+            return value
+        return {k: "none" if v is None or (isinstance(v, str) and not v.strip()) else v
+                for k, v in value.items()}
 
     @field_validator("style_preset", mode="before")
     @classmethod
@@ -541,6 +559,9 @@ async def render_short(mode, payload, cfg, job_id, progress_cb):
         if isinstance(story, Quiz):
             story_data["palette"] = story.resolved_palette()
         else:
+            players, site = await page.evaluate("() => [names, gameSite]")
+            story_data["avatar_uris"], review["avatar_sources"] = await player_avatars(story, players, site)
+            review.update(white=players["w"], black=players["b"])
             style = story.resolved_style()
             story_data["style"] = style
             story_data["piece_uris"] = load_piece_uris(style["piece_set"])

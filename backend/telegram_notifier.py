@@ -1,4 +1,4 @@
-"""Module gửi thông báo, báo cáo kiểm duyệt và file video MP4 trực tiếp qua Telegram Bot."""
+"""Gửi video kèm caption ngắn và thông báo đăng bài qua Telegram Bot."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 from typing import Optional
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -116,7 +117,7 @@ def send_telegram_message(
             f"{TELEGRAM_API_BASE}/bot{tok}/sendMessage",
             json={
                 "chat_id": cid,
-                "text": text_html[:4090],
+                "text": text_html,
                 "parse_mode": "HTML",
                 "disable_web_page_preview": disable_preview,
             },
@@ -151,8 +152,7 @@ def check_telegram_bot(
         }
 
     send_telegram_message(
-        f"✅ <b>Su Studio</b> đã kết nối thành công với Bot <code>@{html.escape(bot_user)}</code>!\n"
-        "Từ giờ mọi video xuất từ GitHub Actions & thông báo đăng bài từ <b>Muse AI</b> sẽ được gửi về đây.",
+        f"✅ Su Studio đã kết nối @{html.escape(bot_user)}.",
         bot_token=tok,
         chat_id=cid,
     )
@@ -213,17 +213,58 @@ def _compress_video_for_telegram(src_mp4: Path, dst_mp4: Path, target_mb: float 
     return res.returncode == 0 and dst_mp4.exists() and dst_mp4.stat().st_size <= 48 * 1024 * 1024
 
 
+def _short(value, limit):
+    text = " ".join(str(value or "").split())
+    return text if len(text) <= limit else text[:limit-1].rstrip() + "…"
+
+
+def _link(url, label):
+    raw = str(url or "").strip()
+    try:
+        parsed = urlsplit(raw)
+    except ValueError:
+        return ""
+    if (parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username
+            or len(raw) > 1500 or any(c.isspace() for c in raw)):
+        return ""
+    return f'<a href="{html.escape(raw)}">{label}</a>'
+
+
+def video_caption(manifest, release_url="", publish_note=""):
+    """One compact HTML caption. Bound plain text before escaping, never cut a tag."""
+    source = manifest.get("source")
+    icon = {"data_story": "📊", "chess_replay": "♟", "quiz": "💡"}.get(source, "🎬")
+    title = manifest.get("title")
+    if not title and manifest.get("op_username"):
+        title = "@" + str(manifest["op_username"]).lstrip("@")
+    title = _short(title or "Su Studio", 74)
+    duration = _short(manifest.get("duration"), 10)
+    header = f"{icon} <b>{html.escape(title)}</b>"
+    if duration:
+        header += f" · {html.escape(duration)}s"
+    lines = [header]
+    text = str(manifest.get("caption") or "").strip()
+    if text.split("\n", 1)[0].strip() == title:
+        text = text.partition("\n")[2]
+    note = _short(publish_note, 90)
+    if text.strip():
+        lines.append(html.escape(_short(text, 265)))
+    if note and note != _short(text, 265):
+        lines.append(html.escape(note))
+    links = [_link(release_url or manifest.get("release_url"), "Tải MP4"),
+             _link(manifest.get("source_url"), "Nguồn")]
+    if any(links):
+        lines.append(" · ".join(filter(None, links)))
+    return "\n".join(lines)
+
+
 def send_telegram_video_report(
     video_path: Path,
     caption_html: str,
-    detail_message_html: Optional[str] = None,
     bot_token: Optional[str] = None,
     chat_id: Optional[str] = None,
 ) -> dict:
-    """
-    Gửi trực tiếp file video MP4 (tối đa 47MB, tự nén nếu vượt quá) + caption lên Telegram,
-    sau đó gửi thêm tin nhắn chi tiết (báo cáo kiểm duyệt + link tải Release) nếu có.
-    """
+    """Gửi một tin duy nhất, kể cả khi video vượt giới hạn tải lên."""
     tok, cid = _resolve_creds(bot_token, chat_id)
     if not tok or not cid:
         raise ValueError("Chưa cấu hình TELEGRAM_BOT_TOKEN và TELEGRAM_CHAT_ID.")
@@ -241,15 +282,13 @@ def send_telegram_video_report(
 
     try:
         size_bytes = upload_file.stat().st_size
-        # Caption Telegram giới hạn 1024 ký tự cho sendVideo
-        short_cap = caption_html[:1000]
         if size_bytes <= 49 * 1024 * 1024:
             with upload_file.open("rb") as fh, httpx.Client(timeout=180.0) as client:
                 resp = client.post(
                     f"{TELEGRAM_API_BASE}/bot{tok}/sendVideo",
                     data={
                         "chat_id": cid,
-                        "caption": short_cap,
+                        "caption": caption_html,
                         "parse_mode": "HTML",
                         "supports_streaming": "true",
                         "width": "1080",
@@ -263,13 +302,9 @@ def send_telegram_video_report(
         else:
             data = send_telegram_message(
                 caption_html
-                + "\n\n⚠️ File video vượt quá 50MB giới hạn Telegram Bot, vui lòng tải trực tiếp từ link đính kèm bên dưới.",
-                bot_token=tok,
-                chat_id=cid,
+                + "\nVideo quá lớn để gửi trực tiếp.",
+                bot_token=tok, chat_id=cid, disable_preview=True,
             )
-
-        if detail_message_html:
-            send_telegram_message(detail_message_html, bot_token=tok, chat_id=cid, disable_preview=True)
         return data
     finally:
         if compressed_tmp and compressed_tmp.exists():
@@ -286,17 +321,13 @@ def send_publish_notification(
     chat_id: Optional[str] = None,
 ) -> dict:
     """Bắn thông báo lên Telegram xác nhận Muse AI đã đăng (hoặc lên lịch) video thành công."""
-    lines = [
-        "🚀 <b>MUSE AI ĐÃ ĐĂNG VIDEO THÀNH CÔNG!</b>",
-        f"• <b>Nền tảng:</b> {html.escape(platform or 'TikTok / Reels')}",
-    ]
-    if video_title:
-        lines.append(f"• <b>Tiêu đề:</b> {html.escape(video_title)}")
-    if published_url:
-        lines.append(f"• <b>Link bài vừa đăng:</b> {html.escape(published_url)}")
-    if source_url:
-        lines.append(f"• <b>Bài Threads gốc:</b> {html.escape(source_url)}")
+    title = _short(video_title, 80)
+    lines = [f"✅ Đã đăng · <b>{html.escape(_short(platform or 'TikTok / Reels', 50))}</b>"]
+    if title:
+        lines.append(html.escape(title))
     if note:
-        lines.append(f"• <b>Ghi chú Muse AI:</b> {html.escape(note)}")
-
-    return send_telegram_message("\n".join(lines), bot_token=bot_token, chat_id=chat_id)
+        lines.append(html.escape(_short(note, 150)))
+    links = [_link(published_url, "Xem bài"), _link(source_url, "Nguồn")]
+    if any(links):
+        lines.append(" · ".join(filter(None, links)))
+    return send_telegram_message("\n".join(lines), bot_token=bot_token, chat_id=chat_id, disable_preview=True)

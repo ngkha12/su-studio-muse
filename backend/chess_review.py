@@ -14,7 +14,7 @@ from typing import Literal
 from .config import ASSETS_DIR
 
 Label = Literal["book", "brilliant", "great", "best", "excellent", "good",
-                "inaccuracy", "mistake", "blunder", "miss", "forced"]
+                "inaccuracy", "mistake", "blunder", "miss", "forced", "none"]
 
 
 def position_key(fen):
@@ -182,5 +182,6 @@ async def annotate(story, timeline, progress):
     for m in timeline:
         if m["ply"] in story.move_labels:
             m["auto_label"] = m["label"]
-            m["label"] = story.move_labels[m["ply"]]
+            override = story.move_labels[m["ply"]]
+            m["label"] = None if override == "none" else override
     return {"engine": name, "opening": opening}

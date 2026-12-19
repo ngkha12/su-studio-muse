@@ -182,12 +182,24 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
               <option value="off">Tắt</option>
               {Array.from({ length: 9 }, (_, i) => i + 8).map(d => <option key={d} value={d}>Độ sâu {d}</option>)}
             </select>
-            {[['show_badges', 'Biểu tượng', true], ['show_opening', 'Tên khai cuộc', true],
+            {[['show_avatars', 'Avatar kỳ thủ', true], ['show_badges', 'Biểu tượng', true], ['show_opening', 'Tên khai cuộc', true],
               ['show_move_notation', 'Ký hiệu nước đi', false], ['dramatic_brilliant', 'Hiệu ứng Brilliant', true]].map(([name, caption, def]) =>
               <label key={name} className="inline-flex items-center gap-2">
                 <input type="checkbox" className="accent-lime-400" checked={base[name] ?? def}
                   onChange={e => editField(name, e.target.checked)}/>{caption}
               </label>)}
+            {base.show_avatars !== false && <div className="flex flex-wrap gap-3 w-full">
+              {['white', 'black'].map(side => (
+                <label key={side} className="flex flex-col flex-1 gap-1 min-w-48 text-zinc-400">
+                  {side === 'white' ? 'Avatar Trắng' : 'Avatar Đen'}
+                  <input className="rounded-lg bg-zinc-900 px-3 py-2 text-zinc-100"
+                    placeholder="auto" value={base[side + '_avatar'] ?? ''}
+                    onChange={e => editField(side + '_avatar', e.target.value || undefined)}/>
+                </label>
+              ))}
+              <p className="w-full text-xs text-zinc-400">Dùng auto, none, lichess:tên_tài_khoản, chess.com:tên_tài_khoản hoặc wikimedia:Tên kỳ thủ.</p>
+            </div>}
+            <p className="text-xs text-zinc-400">Ẩn nhãn từng lượt bằng <code>{'"move_labels": {"2": "none"}'}</code>. Các lượt khác vẫn được đánh giá tự động.</p>
           </fieldset>}
           {quiz && <fieldset disabled={busy} className="mt-4 flex flex-wrap gap-3 items-center text-sm">
             <label htmlFor="quiz-theme" className="text-zinc-400">Chế độ</label>
