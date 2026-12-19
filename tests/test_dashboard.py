@@ -49,8 +49,9 @@ class DashboardTest(unittest.TestCase):
         client.headers.update(HEADERS)
         self.assertEqual(client.get(URL, headers={"origin": "https://external.example"}).status_code, 403)
         self.assertEqual(client.get(URL, headers={"host": "other.test"}).status_code, 403)
-        profile = dict(name="Mưa", role="Biên tập", color="#cc9988")
+        profile = dict(name="Mưa", role="Biên tập", color="#cc9988", code="atlas-01")
         self.assertEqual(client.put(URL + "/staff/data", json=profile).status_code, 200)
+        self.assertEqual(client.put(URL + "/staff/chess", json=profile).status_code, 409)
         self.assertEqual(client.put(URL + "/staff/data", json={**profile, "name": " "}).status_code, 422)
         self.assertEqual(client.get(URL).json()["staff"][2], {"id": "data", **profile})
         with patch.object(tiktok, "update_env_file") as save:

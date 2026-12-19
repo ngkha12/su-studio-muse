@@ -41,7 +41,7 @@ def init():
     with db() as con:
         con.executescript("""
           CREATE TABLE IF NOT EXISTS staff (
-            id TEXT PRIMARY KEY, name TEXT, role TEXT, color TEXT);
+            id TEXT PRIMARY KEY, name TEXT, role TEXT, color TEXT, code TEXT);
           CREATE TABLE IF NOT EXISTS reports (
             repo TEXT, path TEXT, sha TEXT, received REAL, payload TEXT,
             PRIMARY KEY(repo,path));
@@ -54,6 +54,9 @@ def init():
             account TEXT, day TEXT, followers INTEGER, likes INTEGER, posts INTEGER,
             PRIMARY KEY(account,day));
         """)
+        cols = {row["name"] for row in con.execute("PRAGMA table_info(staff)")}
+        if "code" not in cols:
+            con.execute("ALTER TABLE staff ADD COLUMN code TEXT")
         # Đổi màu mặc định cũ sang bảng màu mới, giữ nguyên màu người dùng đã tự chọn.
         palettes = (("#c4f82a", "#ff875c", "#5cdad2", "#b9a0ff", "#ff83b5"),
                     ("#467467", "#ba7458", "#6786a2", "#867699", "#bf9151"))
@@ -63,8 +66,9 @@ def init():
                             [(STAFF[key][2], key, old) for key, old in zip(STAFF, previous)])
         if version < len(palettes):
             con.execute(f"PRAGMA user_version={len(palettes)}")
-        con.executemany("INSERT OR IGNORE INTO staff VALUES(?,?,?,?)",
-                        [(key, *value) for key, value in STAFF.items()])
+        con.executemany("INSERT OR IGNORE INTO staff VALUES(?,?,?,?,?)",
+                        [(key, *value, key) for key, value in STAFF.items()])
+        con.execute("UPDATE staff SET code=id WHERE code IS NULL OR TRIM(code)=''")
 
 
 def view(repo):

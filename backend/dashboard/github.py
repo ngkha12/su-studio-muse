@@ -49,6 +49,9 @@ async def pull():
                     raise ValueError("Incomplete tree")
                 with db() as con:
                     seen = dict(con.execute("SELECT path,sha FROM reports WHERE repo=?", (REPO,)))
+                    valid_agents = set(STAFF) | {
+                        row[0] for row in con.execute("SELECT code FROM staff WHERE code IS NOT NULL")
+                    }
                 skipped = 0
                 for entry in tree["tree"]:
                     path, sha = entry["path"], entry["sha"]
@@ -62,8 +65,11 @@ async def pull():
                     try:
                         payload = json.loads(base64.b64decode(blob["content"]))
                         stamp = datetime.fromisoformat(payload["received_at"]).timestamp()
+                        agent = payload["agent"]
                         has_text = isinstance(payload.get("summary"), str) or isinstance(payload.get("content"), str)
-                        if payload["agent"] not in STAFF or not has_text:
+                        if (not isinstance(agent, str)
+                                or (agent not in valid_agents and not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", agent))
+                                or not has_text):
                             raise ValueError()
                         data = json.dumps(payload, allow_nan=False)
                     except (ValueError, KeyError, TypeError, OverflowError, RecursionError):

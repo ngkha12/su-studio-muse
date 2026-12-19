@@ -81,6 +81,7 @@ class Profile(BaseModel):
     name: str = Field(min_length=1, max_length=32)
     role: str = Field(min_length=1, max_length=120)
     color: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+    code: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,32}$")
 
 
 @router.put("/staff/{agent}")
@@ -88,8 +89,16 @@ async def edit(agent: str, profile: Profile):
     if agent not in store.STAFF:
         raise HTTPException(404, "Không tìm thấy Muse.")
     with store.db() as con:
-        con.execute("UPDATE staff SET name=?, role=?, color=? WHERE id=?",
-                    (profile.name, profile.role, profile.color, agent))
+        code = profile.code
+        if code:
+            conflict = con.execute("SELECT 1 FROM staff WHERE code=? AND id!=?", (code, agent)).fetchone()
+            if conflict:
+                raise HTTPException(409, "Mã nhân sự này đã được dùng cho Muse khác.")
+            con.execute("UPDATE staff SET name=?, role=?, color=?, code=? WHERE id=?",
+                        (profile.name, profile.role, profile.color, code, agent))
+        else:
+            con.execute("UPDATE staff SET name=?, role=?, color=? WHERE id=?",
+                        (profile.name, profile.role, profile.color, agent))
     return await overview()
 
 

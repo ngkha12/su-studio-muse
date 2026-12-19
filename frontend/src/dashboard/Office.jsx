@@ -76,7 +76,12 @@ function Markdown({ text }) {
 }
 
 function Editor({ person, save, busy, close }) {
-  const [profile, setProfile] = useState({ name: person.name, role: person.role, color: person.color });
+  const [profile, setProfile] = useState({
+    name: person.name,
+    role: person.role,
+    code: person.code || person.id,
+    color: person.color,
+  });
   const [failed, setFailed] = useState(false);
   return (
     <Modal title="Hồ sơ Muse" close={close}>
@@ -88,16 +93,17 @@ function Editor({ person, save, busy, close }) {
         }}
       >
         {[
-          ['name', 'Tên hiển thị', 32],
-          ['role', 'Chức vụ', 120],
+          ['name', 'Tên hiển thị', 32, '.*\\S.*'],
+          ['code', 'Mã nhân sự (trường agent trong JSON)', 32, '[A-Za-z0-9_-]{1,32}'],
+          ['role', 'Chức vụ', 120, '.*\\S.*'],
           ['color', 'Màu bàn làm việc'],
-        ].map(([k, label, max]) => (
+        ].map(([k, label, max, pattern]) => (
           <label key={k}>
             {label}
             <input
               required
               maxLength={max}
-              pattern={max ? '.*\\S.*' : undefined}
+              pattern={pattern}
               type={max ? 'text' : 'color'}
               value={profile[k]}
               onChange={(e) => setProfile({ ...profile, [k]: e.target.value })}
@@ -105,9 +111,10 @@ function Editor({ person, save, busy, close }) {
           </label>
         ))}
         <p>
-          Mã nhận báo cáo <code>{person.id}</code> giữ nguyên khi đổi tên.
+          Khi gửi báo cáo, Muse truyền <code>"agent": "{profile.code || person.id}"</code> (chỉ gồm chữ, số,{' '}
+          <code>-</code>, <code>_</code>).
         </p>
-        {failed && <p className="warning">Chưa lưu được thay đổi.</p>}
+        {failed && <p className="warning">Chưa lưu được thay đổi (kiểm tra mã nhân sự không bị trùng).</p>}
         <button className="primary btn" disabled={busy}>
           Lưu thay đổi
         </button>
@@ -161,20 +168,23 @@ function Detail({ report }) {
   );
 }
 
+const owns = (person, agent) => agent === (person.code || person.id) || agent === person.id;
+
 export default function Office({ data, save, busy, dark }) {
   const [index, setIndex] = useState(0);
   const [editing, setEditing] = useState(false);
   const [path, setPath] = useState(null);
   const { staff, github, reports } = data;
   const person = staff[index];
-  const counts = staff.map((p) => reports.filter((r) => r.agent === p.id).length);
+  const counts = staff.map((p) => reports.filter((r) => owns(p, r.agent)).length);
   const select = (i) => {
     setIndex(i);
     setPath(null);
   };
-  const history = reports.filter((r) => r.agent === person.id);
+  const history = reports.filter((r) => owns(person, r.agent));
   const report = history.find((r) => r._meta.path === path) || history[0];
-  const color = (id) => staff.find((p) => p.id === id)?.color;
+  const findStaff = (agent) => staff.findIndex((p) => owns(p, agent));
+  const color = (agent) => staff[findStaff(agent)]?.color;
   return (
     <>
       {github.error && <p className="warning">{github.error}</p>}
@@ -237,7 +247,7 @@ export default function Office({ data, save, busy, dark }) {
         {reports.length ? (
           <ol>
             {reports.slice(0, 12).map((r) => {
-              const i = staff.findIndex((p) => p.id === r.agent);
+              const i = findStaff(r.agent);
               const preview = r.summary || (typeof r.content === 'string' ? r.content.split('\n')[0] : '');
               return (
                 <li key={r._meta.path}>
@@ -248,7 +258,7 @@ export default function Office({ data, save, busy, dark }) {
                       setPath(r._meta.path);
                     }}
                   >
-                    <i style={{ background: color(r.agent) }} />
+                    <i style={{ background: color(r.agent) || 'var(--accent)' }} />
                     <span>
                       <strong>{staff[i]?.name || r.agent}</strong>
                       <small>{preview}</small>
