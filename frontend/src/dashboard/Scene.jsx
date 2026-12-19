@@ -81,29 +81,28 @@ function build(canvas, staff, onSelect, labels, control, dark) {
     skyBlue = '#9cc3e6',
     top = dark ? '#c9d3df' : '#dfe7f0';
   const office = group(scene, 0, 0, 0);
-  box(office, '#6f7f96', 0, -0.32, 0, 18, 0.65, 11.4, 0.19);
-  box(office, sun, 0, -0.44, 0, 18.025, 0.045, 11.425, 0.018);
-  for (let i = 0; i < 24; i++)
+  // Mở rộng sàn gỗ/gạch phủ kín toàn bộ khung hình ở mọi góc xoay để không lộ mép phòng.
+  for (let i = 0; i < 64; i++)
     box(
       office,
-      (dark ? ['#aab4c2', '#a3aebd'] : ['#e4e8ed', '#dde2e8'])[i % 2],
-      0.75 * i - 8.625,
+      (dark ? ['#9ea9ba', '#96a2b5'] : ['#e4e8ed', '#dde2e8'])[i % 2],
+      0.75 * i - 23.625,
       0.02,
-      0,
+      7.2,
       0.742,
       0.08,
-      11.25,
+      25.6,
     );
-  const plaster = dark ? '#c3cad6' : '#f1f4f8';
-  // Tường sau chia 4 mảng tạo ô cửa sổ xuyên thấu thật, căn thẳng hàng với tủ sách bên phải (x = 4.7, w = 5.16).
-  box(office, plaster, -3.4275, 2.13, -5.55, 11.095, 4.3, 0.3, 0.04);
-  box(office, plaster, 8.1275, 2.13, -5.55, 1.695, 4.3, 0.3, 0.04);
-  box(office, plaster, 4.7, 0.93, -5.55, 5.16, 1.9, 0.3, 0.02);
-  box(office, plaster, 4.7, 4.1, -5.55, 5.16, 0.36, 0.3, 0.02);
-  box(office, ink, 0, 0.23, -5.35, 17.9, 0.3, 0.14);
-  // Mảng tường ốp nan màu mực, kệ sách thấp và đồng hồ.
-  box(office, ink, -5.31, 2.19, -5.33, 7.3, 4.23, 0.16);
-  for (let i = 0; i < 30; i++) box(office, '#344a6d', -8.8 + i * 0.24, 2.19, -5.2, 0.165, 4.22, 0.12);
+  const plaster = dark ? '#b8c1d0' : '#f1f4f8';
+  // Tường sau kéo dài phủ kín chiều ngang và chiều cao, chỉ khoét đúng ô cửa sổ xuyên thấu căn thẳng tủ sách phải (x = 4.7, w = 5.16).
+  box(office, plaster, -10.94, 7, -5.55, 26.12, 14, 0.3);
+  box(office, plaster, 15.64, 7, -5.55, 16.72, 14, 0.3);
+  box(office, plaster, 4.7, 0.94, -5.55, 5.16, 1.88, 0.3);
+  box(office, plaster, 4.7, 8.96, -5.55, 5.16, 10.08, 0.3);
+  box(office, ink, 0, 0.23, -5.35, 48, 0.3, 0.14);
+  // Mảng tường ốp nan màu mực bên trái kéo dài tới hết mép trái.
+  box(office, ink, -12.8, 3.8, -5.33, 22.3, 7.6, 0.16);
+  for (let i = 0; i < 68; i++) box(office, '#344a6d', -18.0 + i * 0.24, 3.8, -5.2, 0.165, 7.6, 0.12);
   const clock = group(office, -2.83, 3.02, -5.06);
   ball(clock, sun, 0, 0, 0, 0.76, 0.76, 0.08);
   ball(clock, white, 0, 0, 0.04, 0.7, 0.7, 0.08);
@@ -195,6 +194,55 @@ function build(canvas, staff, onSelect, labels, control, dark) {
   plant(-4.45, 2.58, 0.45, 0.98);
   box(office, coral, -4.45, 1, 3.49, 0.84, 0.085, 0.47, 0.025).rotation.y = -0.23;
   plant(7.99, 4.57, 0.87);
+  // Các nội thất mở rộng xung quanh để căn phòng liền mạch không lộ giới hạn.
+  // 1) Thảm lớn dưới bàn làm việc chính
+  box(office, dark ? '#8796ad' : '#d2dceb', 3.0, 0.085, 1.15, 10.6, 0.05, 7.2, 0.03);
+  // 2) Quầy pha cà phê & tủ đồ bên phải
+  const bar = group(office, 10.6, 0, -4.45);
+  box(bar, ink, 0, 0.82, 0, 3.2, 1.52, 1.15, 0.07);
+  box(bar, top, 0, 1.62, 0, 3.32, 0.14, 1.26, 0.04);
+  // Máy pha cà phê & tách
+  box(bar, navy, -0.75, 2.1, -0.05, 0.65, 0.85, 0.65, 0.08);
+  box(bar, metal, -0.75, 2.1, 0.28, 0.42, 0.45, 0.12, 0.03);
+  box(bar, coral, -0.75, 1.82, 0.34, 0.18, 0.22, 0.18, 0.04);
+  box(bar, white, 0.15, 1.84, 0.15, 0.2, 0.24, 0.2, 0.05);
+  box(bar, sun, 0.52, 1.84, 0.05, 0.2, 0.24, 0.2, 0.05);
+  // Tranh treo tường bên phải cửa sổ
+  for (let j = 0; j < 2; j++) {
+    const frame = group(office, 9.75 + j * 1.95, 2.95, -5.36);
+    box(frame, ink, 0, 0, 0, 1.55, 1.85, 0.1, 0.03);
+    box(frame, white, 0, 0, 0.06, 1.4, 1.7, 0.04);
+    ball(frame, j ? coral : cobalt, 0, 0.22, 0.1, 0.4, 0.4, 0.02);
+    box(frame, j ? sun : skyBlue, 0, -0.4, 0.1, 1.0, 0.52, 0.02);
+  }
+  // 3) Kệ thiết bị & loa bên trái ngoài cùng
+  const credenza = group(office, -10.8, 0, -2.6);
+  box(credenza, ink, 0, 0.72, 0, 1.35, 1.35, 4.4, 0.08);
+  box(credenza, top, 0, 1.44, 0, 1.45, 0.12, 4.55, 0.04);
+  for (const dz of [-1.45, 1.45]) {
+    box(credenza, navy, 0, 1.95, dz, 0.65, 0.9, 0.65, 0.06);
+    ball(credenza, metal, 0.34, 2.08, dz, 0.05, 0.18, 0.18);
+    ball(credenza, sun, 0.34, 1.76, dz, 0.05, 0.11, 0.11);
+  }
+  // 4) Ghế đơn & đôn nghỉ phía trước góc đọc
+  const chair = group(office, -5.0, 0.17, 6.2);
+  chair.rotation.y = Math.PI * 0.92;
+  box(chair, cobalt, 0, 0.4, 0, 1.65, 0.56, 1.55, 0.18);
+  box(chair, cobalt, 0, 0.92, -0.62, 1.65, 1.35, 0.38, 0.16);
+  box(chair, '#5b86c6', 0, 0.74, 0.12, 1.25, 0.32, 1.15, 0.14);
+  box(chair, '#e7b35a', 0, 1.12, -0.32, 0.68, 0.62, 0.26, 0.12);
+  // Đôn tròn gần khu bàn nhóm
+  ball(office, coral, -1.8, 0.42, 5.5, 0.78, 0.42, 0.78);
+  ball(office, sun, 1.8, 0.42, 6.1, 0.72, 0.4, 0.72);
+  // 5) Đèn studio & cây xanh bổ sung quanh chu vi
+  plant(10.8, 1.6, 1.18);
+  plant(-10.2, 3.6, 1.15);
+  plant(9.4, 6.4, 1.05);
+  plant(-8.8, 6.6, 0.95);
+  lamp(10.4, -1.4, 0.95);
+  lamp(-10.4, 0.8, 0.95);
+  // Kệ sách phụ nối tiếp bên trái
+  bookcase(-11.8, -4.66, 5.2);
   function table(x, z, w, d, angle) {
     const t = group(office, x, 0.055, z);
     t.rotation.y = angle;
@@ -366,13 +414,13 @@ function build(canvas, staff, onSelect, labels, control, dark) {
   canvas.addEventListener('pointermove', drag);
   function drag(e) {
     if (e.buttons && dragging)
-      target = T.MathUtils.clamp(dragging[1] + (e.clientX - dragging[0]) * 0.004, -0.54, 0.54);
+      target = T.MathUtils.clamp(dragging[1] + (e.clientX - dragging[0]) * 0.004, -0.34, 0.34);
   }
   canvas.onpointerup = canvas.onpointerleave = () => {
     dragging = null;
   };
   control.current.rotate = (d) => {
-    target = T.MathUtils.clamp(target + d, -0.54, 0.54);
+    target = T.MathUtils.clamp(target + d, -0.34, 0.34);
   };
   const size = new ResizeObserver(() => {
     dirty = true;
@@ -428,13 +476,13 @@ function build(canvas, staff, onSelect, labels, control, dark) {
     angle = reduce ? target : T.MathUtils.lerp(angle, target, 0.13);
     if (Math.abs(angle - target) < 0.0001) angle = target;
     control.current.angle = angle;
-    const half = Math.max(((9.9 + Math.abs(angle) * 2.7) * height) / width, 6.85 + Math.abs(angle) * 3.2);
+    const half = Math.max(((8.2 + Math.abs(angle) * 1.4) * height) / width, 5.75 + Math.abs(angle) * 1.3);
     camera.top = half;
     camera.bottom = -half;
     camera.right = (half * width) / height;
     camera.left = -camera.right;
-    camera.position.set(20 * Math.sin(angle), 17, 20 * Math.cos(angle));
-    camera.lookAt(0, 1.7, 0);
+    camera.position.set(20 * Math.sin(angle), 16.5, 20 * Math.cos(angle));
+    camera.lookAt(0, 1.55, 0.35);
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
     desks.forEach(({ head, desk, hands, arms }, i) => {

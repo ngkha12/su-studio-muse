@@ -63,19 +63,19 @@
   }
   .sky.compact .moon {
     position: absolute;
-    top: 12%;
-    right: 26%;
-    width: 28px;
-    height: 28px;
+    top: 8%;
+    right: 22%;
+    width: 30px;
+    height: 30px;
     border-radius: 50%;
     box-shadow: inset -7px 4px 0 0 #f5e6bd;
     transform: rotate(-12deg);
-    opacity: 0.9;
+    opacity: 0.92;
   }
   .sky.compact .sun {
     position: absolute;
-    top: -70px;
-    right: 12%;
+    top: -45px;
+    right: 16%;
     width: 240px;
     height: 240px;
     border-radius: 50%;
