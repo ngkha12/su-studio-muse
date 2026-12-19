@@ -909,8 +909,13 @@
     flex: 1;
   }
   .profile select {
-    margin: 16px 22px 0;
+    position: relative;
+    z-index: 1;
+    margin: 16px 22px;
     max-width: calc(100% - 44px);
+  }
+  .profile select + .report-view {
+    border-top: 1px solid var(--edge);
   }
   .stamp,
   .repo {
