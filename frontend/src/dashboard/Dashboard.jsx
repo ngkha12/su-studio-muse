@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Blocks,
+  MessagesSquare,
   Moon,
   Sun,
   Clapperboard,
@@ -21,27 +22,32 @@ import './dashboard.css';
 import { Modal } from './Modal';
 import TikTok from './TikTok';
 import Office from './Office';
+import Chat from './Chat';
 import { vnDate } from './analytics';
 import { authEnabled, getToken, signIn, signOutUser, watchAuth } from './auth';
 
 async function request(path = '', method = 'GET', body, revision) {
   const token = await getToken();
+  const multipart = body instanceof FormData;
   const res = await fetch('/api/dashboard' + path, {
     method,
     headers: {
       ...(revision && { 'If-None-Match': revision }),
       'X-Su-Dashboard': '1',
-      'Content-Type': 'application/json',
+      ...(!multipart && { 'Content-Type': 'application/json' }),
       ...(token && { Authorization: 'Bearer ' + token }),
     },
-    body: body && JSON.stringify(body),
+    body: multipart ? body : body && JSON.stringify(body),
   });
   if (res.status === 304) return null;
   if (!res.headers.get('content-type')?.includes('json'))
     throw Error('Không truy cập được máy chủ dashboard.');
   const result = await res.json();
-  if (!res.ok)
-    throw Error(typeof result.detail === 'string' ? result.detail : 'Kiểm tra lại thông tin đã nhập.');
+  if (!res.ok) {
+    const error = Error(typeof result.detail === 'string' ? result.detail : 'Kiểm tra lại thông tin đã nhập.');
+    error.retryAfter = Number(res.headers.get('Retry-After')) || 0;
+    throw error;
+  }
   return { ...result, revision: res.headers.get('ETag') };
 }
 
@@ -218,7 +224,9 @@ export default function Dashboard() {
     setTheme(next);
   };
   const [user, setUser] = useState(undefined);
-  const [office, setOffice] = useState(location.hash === '#office');
+  const [page, setPage] = useState(location.hash);
+  const office = page === '#office';
+  const chat = page === '#chat';
   const [data, setData] = useState();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -318,7 +326,7 @@ export default function Dashboard() {
     document.title = 'Su Studio · Dashboard';
     if (!user) return;
     const switchPage = () => {
-      setOffice(location.hash === '#office');
+      setPage(location.hash);
       setModal(false);
     };
     addEventListener('hashchange', switchPage);
@@ -362,7 +370,7 @@ export default function Dashboard() {
             Su Studio
           </a>
           <nav>
-            <a href="#channels" aria-current={!office && 'page'}>
+            <a href="#channels" aria-current={!office && !chat && 'page'}>
               <svg viewBox="0 0 24 24" fill="currentColor">
                 <path d={siTiktok.path} />
               </svg>
@@ -371,6 +379,10 @@ export default function Dashboard() {
             <a href="#office" aria-current={office && 'page'}>
               <Blocks />
               Office
+            </a>
+            <a href="#chat" aria-current={chat && 'page'}>
+              <MessagesSquare />
+              Chat
             </a>
           </nav>
           <div className="utilities">
@@ -399,67 +411,71 @@ export default function Dashboard() {
           </div>
         </div>
       </header>
-      <main className="wrap">
-        <div className="heading row">
-          <div>
-            <h1>
-              {office ? 'Office' : 'Tổng quan TikTok'}
-              {!office && data && demo && <span className="sample">Dữ liệu mẫu</span>}
-            </h1>
-            {data && (office || !demo) && (
-              <p>
-                {(office ? '5 Muse' : data.accounts.length + ' kênh') +
-                  ' · ' +
-                  (updated ? 'Cập nhật lúc ' + vnDate(updated * 1000, true) : 'Chờ cập nhật')}
-              </p>
-            )}
-          </div>
-          {data && (
-            <div className="actions">
-              {(office || !demo) && (
-                <button
-                  className="btn"
-                  disabled={busy}
-                  onClick={() => run(() => request('/sync/' + (office ? 'github' : 'tiktok'), 'POST'))}
-                >
-                  <RefreshCw className={busy ? 'spin' : ''} />
-                  {office && data.managed ? 'Làm mới' : 'Đồng bộ'}
-                </button>
-              )}
-              {!office && (
-                <button className="btn primary" onClick={() => setModal(true)}>
-                  {demo ? <Plus /> : <Settings2 />}
-                  {demo ? 'Kết nối TikTok' : 'Quản lý kênh'}
-                </button>
+      {chat ? (
+        <Chat request={request} dark={dark} />
+      ) : (
+        <main className="wrap">
+          <div className="heading row">
+            <div>
+              <h1>
+                {office ? 'Office' : 'Tổng quan TikTok'}
+                {!office && data && demo && <span className="sample">Dữ liệu mẫu</span>}
+              </h1>
+              {data && (office || !demo) && (
+                <p>
+                  {(office ? '5 Muse' : data.accounts.length + ' kênh') +
+                    ' · ' +
+                    (updated ? 'Cập nhật lúc ' + vnDate(updated * 1000, true) : 'Chờ cập nhật')}
+                </p>
               )}
             </div>
-          )}
-        </div>
-        {error && (
-          <p role="alert" className="warning">
-            {error} <button onClick={() => run(() => request())}>Tải lại</button>
-          </p>
-        )}
-        {!data ? (
-          !error && <p>Đang tải dữ liệu…</p>
-        ) : office ? (
-          <Office
-            dark={dark}
-            data={data}
-            busy={busy}
-            save={(id, profile) => run(() => request('/staff/' + id, 'PUT', profile))}
-            markRead={markRead}
-            markReadBatch={markReadBatch}
-          />
-        ) : (
-          <>
-            <TikTok data={data} />
-            {modal && (
-              <Connections error={error} data={data} run={run} busy={busy} close={() => setModal(false)} />
+            {data && (
+              <div className="actions">
+                {(office || !demo) && (
+                  <button
+                    className="btn"
+                    disabled={busy}
+                    onClick={() => run(() => request('/sync/' + (office ? 'github' : 'tiktok'), 'POST'))}
+                  >
+                    <RefreshCw className={busy ? 'spin' : ''} />
+                    {office && data.managed ? 'Làm mới' : 'Đồng bộ'}
+                  </button>
+                )}
+                {!office && (
+                  <button className="btn primary" onClick={() => setModal(true)}>
+                    {demo ? <Plus /> : <Settings2 />}
+                    {demo ? 'Kết nối TikTok' : 'Quản lý kênh'}
+                  </button>
+                )}
+              </div>
             )}
-          </>
-        )}
-      </main>
+          </div>
+          {error && (
+            <p role="alert" className="warning">
+              {error} <button onClick={() => run(() => request())}>Tải lại</button>
+            </p>
+          )}
+          {!data ? (
+            !error && <p>Đang tải dữ liệu…</p>
+          ) : office ? (
+            <Office
+              dark={dark}
+              data={data}
+              busy={busy}
+              save={(id, profile) => run(() => request('/staff/' + id, 'PUT', profile))}
+              markRead={markRead}
+              markReadBatch={markReadBatch}
+            />
+          ) : (
+            <>
+              <TikTok data={data} />
+              {modal && (
+                <Connections error={error} data={data} run={run} busy={busy} close={() => setModal(false)} />
+              )}
+            </>
+          )}
+        </main>
+      )}
     </div>
   );
 }

@@ -2,7 +2,35 @@
 
 Mở Su Studio như thường lệ, chọn **Dashboard** hoặc truy cập [TikTok](http://127.0.0.1:8000/dashboard) và [Văn phòng Muse](http://127.0.0.1:8000/dashboard#office). Dùng đúng địa chỉ `127.0.0.1` khi đăng nhập. Máy chủ chỉ dành cho máy cá nhân, không mở cổng 8000 ra Internet.
 
-Nút mặt trăng hoặc mặt trời trên thanh điều hướng đổi giao diện sáng và tối cho cả hai tab. Lần đầu mở, dashboard theo giao diện của hệ điều hành. Trình duyệt ghi nhớ lựa chọn của bạn.
+Nút mặt trăng hoặc mặt trời trên thanh điều hướng đổi giao diện sáng và tối cho cả ba tab. Lần đầu mở, dashboard theo giao diện của hệ điều hành. Trình duyệt ghi nhớ lựa chọn của bạn.
+
+## Chat
+
+Mở [Chat trên máy](http://127.0.0.1:8000/dashboard#chat) hoặc chọn **Chat** cạnh Office. Khi chưa có bot, tab hiển thị **Xem thử**. Tin, thread, reaction và tệp thử chỉ tồn tại trong tab đến khi rời Chat hoặc tải lại trang. Bấm **Kết nối Discord** để xem hướng dẫn ngay trên web.
+
+### Kết nối một server Discord
+
+1. Mở [Discord Developer Portal](https://discord.com/developers/applications), chọn **New Application**, đặt tên bot, ví dụ **Su Studio**. Chọn tên dễ phân biệt vì mọi tin và reaction từ dashboard đều dùng danh tính bot.
+2. Vào **Bot → Privileged Gateway Intents**. Bật **Message Content Intent** để đọc nội dung và tệp, **Server Members Intent** để tải danh sách thành viên. Bấm **Save Changes**. Tại mục **Token**, tạo token mới cho bot và lưu vào kho bí mật. Xem [hướng dẫn về intent](https://docs.discord.com/developers/events/gateway#privileged-intents).
+3. Mở **Installation**, chọn **Guild Install** và scope `bot`. Chọn các [quyền](https://docs.discord.com/developers/topics/permissions) **View Channels**, **Read Message History**, **Send Messages**, **Add Reactions**, **Attach Files**, **Create Public Threads** và **Send Messages in Threads**. Với kênh thông báo, quyền tạo thread còn phụ thuộc quyền của kênh. Không cần Administrator. Mở Install Link, chọn server, cấp quyền rồi kiểm tra vai trò bot trong từng kênh muốn dùng.
+4. Trong Discord, mở **User Settings → Advanced → Developer Mode**. Nhấp phải biểu tượng server → **Copy Server ID**. Nếu chỉ dùng vài kênh, nhấp phải từng kênh → **Copy Channel ID**.
+5. Cấu hình backend theo bảng sau. Trên máy, thêm vào `.env` ở thư mục gốc, cài `requirements.txt`, build frontend và khởi động lại Su Studio. Trên Vercel, vào **Project → Settings → Environment Variables**, chọn môi trường Production rồi redeploy. Không đưa token vào Git, biến `VITE_*`, trình duyệt hoặc tin nhắn.
+
+| Biến backend | Giá trị |
+|---|---|
+| `DISCORD_BOT_TOKEN` | Token bot ở bước 2, bỏ tiền tố `Bot `. |
+| `DISCORD_GUILD_ID` | ID server ở bước 4, giữ nguyên chuỗi chữ số. |
+| `DISCORD_CHANNEL_IDS` | Tuỳ chọn. Danh sách ID kênh cha cách nhau bằng dấu phẩy. Thread thuộc các kênh đó cũng được phép. Để trống để hiện các kênh văn bản và thông báo mà API server trả về. |
+
+Tất cả người dùng được phép vào dashboard đều dùng chung quyền của bot. Nên giới hạn các kênh cần dùng. Bộ lọc kênh không thu hẹp danh sách thành viên của server. Chỉ dùng backend local trên máy cá nhân. Bản public yêu cầu Firebase Auth như Office.
+
+### Kiểm tra và sử dụng
+
+- Mở lại **Chat**. Tên server thật, tên bot và danh sách kênh thay cho bản xem thử. Chọn kênh để đọc 50 tin gần nhất, bấm **Xem tin cũ hơn** nếu cần. Tin mới được kiểm tra mỗi 5 giây khi trang hiển thị. Danh sách kênh, thread đang hoạt động và tối đa 1.000 thành viên được cập nhật mỗi phút.
+- Chọn thành viên hoặc gõ `@` rồi chọn người muốn nhắc. Nhấn Enter để gửi, Shift+Enter để xuống dòng. Chỉ nhắc tài khoản cá nhân. Bot không ping `@everyone`, `@here` hoặc cả role. Mỗi tin hỗ trợ một tệp tối đa 4 MB.
+- Di chuột lên tin để trả lời, tạo thread hoặc thả reaction Unicode. Trên điện thoại, dùng hai nút cạnh tên kênh để mở danh sách kênh và thành viên. Nút mở Discord đưa đến kênh gốc.
+- Nếu chỉ thấy tên người gửi, kiểm tra **Message Content Intent**. Nếu không mở được server, kiểm tra bot token, server ID, **Server Members Intent** và quyền ở từng kênh. Nếu bị giới hạn tần suất, đợi trước khi thử lại. Khi gửi bị mất kết nối, kiểm tra kênh trước khi gửi lại.
+- Tab chỉ gọi Discord qua backend. Tin nhắn không được ghi vào Supabase, Firestore hay repo báo cáo.
 
 ## Dashboard trên Vercel
 
