@@ -202,64 +202,66 @@ export default function Office({ data, save, busy, dark, markRead, markAllRead }
             <Scene dark={dark} counts={counts} staff={staff} select={select} />
           </Suspense>
         </section>
-        <section className="panel profile">
-          <div className="row">
-            <div>
-              <h2>
-                {index === 0 && <Crown aria-label="Trưởng nhóm" />}
-                {person.name}
-              </h2>
-              <p>{person.role}</p>
-              <button
-                type="button"
-                className="staff-code"
-                title="Bấm để đổi mã nhân sự"
-                onClick={() => setEditing(true)}
-              >
-                Mã nhân sự: <code>{person.code || person.id}</code>
+        <div className="profile-slot">
+          <section className="panel profile">
+            <div className="row">
+              <div>
+                <h2>
+                  {index === 0 && <Crown aria-label="Trưởng nhóm" />}
+                  {person.name}
+                </h2>
+                <p>{person.role}</p>
+                <button
+                  type="button"
+                  className="staff-code"
+                  title="Bấm để đổi mã nhân sự"
+                  onClick={() => setEditing(true)}
+                >
+                  Mã nhân sự: <code>{person.code || person.id}</code>
+                </button>
+              </div>
+              <button className="icon" aria-label="Sửa hồ sơ" onClick={() => setEditing(true)}>
+                <Pencil />
               </button>
             </div>
-            <button className="icon" aria-label="Sửa hồ sơ" onClick={() => setEditing(true)}>
-              <Pencil />
-            </button>
-          </div>
-          {report ? (
-            <>
-              {history.length > 1 && (
-                <select
-                  aria-label="Lịch sử báo cáo"
-                  value={report._meta.path}
-                  onChange={(e) => {
-                    const nextPath = e.target.value;
-                    setPath(nextPath);
-                    readIfUnread(history.find((r) => r._meta.path === nextPath));
-                  }}
-                >
-                  {history.map((r, i) => (
-                    <option key={r._meta.path} value={r._meta.path}>
-                      {!r._meta.read ? '● ' : ''}
-                      {i === 0 ? 'Mới nhất · ' : ''}
-                      {vnDate(r.received_at, true)} · {(r.summary || r.content || '').slice(0, 45)}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <Detail report={report} />
-            </>
-          ) : (
-            <div className="empty">
-              <Bot size={42} />
-              <b>Chưa có báo cáo</b>
-            </div>
-          )}
-          {github.repo && (
-            <a className="repo" href={'https://github.com/' + github.repo} target="_blank" rel="noreferrer">
-              <Github />
-              {github.repo}
-              <ArrowUpRight />
-            </a>
-          )}
-        </section>
+            {report ? (
+              <>
+                {history.length > 1 && (
+                  <select
+                    aria-label="Lịch sử báo cáo"
+                    value={report._meta.path}
+                    onChange={(e) => {
+                      const nextPath = e.target.value;
+                      setPath(nextPath);
+                      readIfUnread(history.find((r) => r._meta.path === nextPath));
+                    }}
+                  >
+                    {history.map((r, i) => (
+                      <option key={r._meta.path} value={r._meta.path}>
+                        {!r._meta.read ? '● ' : ''}
+                        {i === 0 ? 'Mới nhất · ' : ''}
+                        {vnDate(r.received_at, true)} · {(r.summary || r.content || '').slice(0, 45)}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <Detail key={report._meta.path} report={report} />
+              </>
+            ) : (
+              <div className="empty">
+                <Bot size={42} />
+                <b>Chưa có báo cáo</b>
+              </div>
+            )}
+            {github.repo && (
+              <a className="repo" href={'https://github.com/' + github.repo} target="_blank" rel="noreferrer">
+                <Github />
+                {github.repo}
+                <ArrowUpRight />
+              </a>
+            )}
+          </section>
+        </div>
       </div>
       <section className="panel feed">
         <div className="row section-title">

@@ -760,23 +760,39 @@
     bottom: 12px;
     gap: 6px;
   }
+  .profile-slot {
+    position: relative;
+    align-self: stretch;
+    min-width: 0;
+  }
   .profile {
+    position: absolute;
+    inset: 0;
     display: flex;
     flex-direction: column;
-    align-self: stretch;
     overflow-wrap: anywhere;
   }
   .profile > .row {
+    flex-shrink: 0;
     padding: 20px 24px;
     border-bottom: 1px solid var(--edge);
   }
+  .profile > .empty {
+    min-height: 0;
+  }
   .report-view {
     flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--edge) transparent;
     border-bottom: 1px solid var(--edge);
   }
   .meta-bar {
+    flex-shrink: 0;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -909,6 +925,7 @@
     flex: 1;
   }
   .profile select {
+    flex-shrink: 0;
     position: relative;
     z-index: 1;
     margin: 16px 22px;
@@ -1082,6 +1099,7 @@
     margin-top: 6px;
   }
   .repo {
+    flex-shrink: 0;
     justify-content: center;
     padding: 15px;
   }
@@ -1244,6 +1262,13 @@
     .analytics,
     .office {
       grid-template-columns: 1fr;
+    }
+    .profile-slot {
+      position: static;
+    }
+    .profile {
+      position: static;
+      max-height: 75vh;
     }
     & header .wrap {
       gap: 10px;
