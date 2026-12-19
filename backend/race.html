@@ -49,7 +49,7 @@ main{
 #chart-unit:empty{display:none}
 #race{flex:1 1 auto;min-height:0;width:100%;display:flex;align-items:center;justify-content:center}
 #race svg{overflow:visible}
-#race .domain,#race .controls,#race .overlays,#race .dateCounterText{display:none}
+#race .axis,#race .domain,#race .controls,#race .overlays,#race .dateCounterText{display:none}
 #race .tick line{stroke:var(--grid);stroke-width:2}
 #race .tick text{fill:var(--muted);font:24px Vietnam;font-variant-numeric:tabular-nums;transform:translateY(-14px)}
 #race .bar{
@@ -188,6 +188,39 @@ function steppedTimeLabel(story, seg, frac) {
   return new Date(d0 + offset * dayMs).toISOString().slice(0, 10);
 }
 
+// Plan ranges from the entire storyboard. Nearby peaks share one scale, and
+// a single dip between two large peaks should not cause a zoom out and back.
+function axisRanges(story, peaks, divisions) {
+  const largest = Math.max(...peaks) || 1;
+  function ceiling(peak) {
+    const target = peak / divisions;
+    const power = 10 ** Math.floor(Math.log10(target));
+    const multiplier = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 9, 10].find(n => n * power >= target);
+    const upper = (multiplier || 10) * power * divisions;
+    return story.data_mode === 'percent' ? Math.min(100, upper) : upper;
+  }
+  if (story.scale_mode === 'fixed') return peaks.map(() => ceiling(largest));
+
+  const ranges = [];
+  const smoothed = peaks.map((peak, i) =>
+    Math.max(peak, Math.min(peaks[i - 1] || 0, peaks[i + 1] || 0)));
+  for (let start = 0; start < peaks.length;) {
+    let lo = Infinity, hi = 0, end = start;
+    while (end < peaks.length) {
+      const peak = smoothed[end];
+      const nextLo = peak ? Math.min(lo, peak) : lo;
+      const nextHi = Math.max(hi, peak);
+      if (nextHi > 2.25 * nextLo) break;
+      lo = nextLo;
+      hi = nextHi;
+      end++;
+    }
+    const limit = ceiling(hi || largest);
+    while (start < end) ranges[start++] = limit;
+  }
+  return ranges;
+}
+
 async function mount(story, tickDuration, music) {
   await Promise.all(['Vietnam', 'VietnamBlack'].map((f) => document.fonts.load('40px ' + f)));
   const topN = Math.min(story.top_n, story.series.length);
@@ -278,15 +311,14 @@ async function mount(story, tickDuration, music) {
   const plotLeft = nameX + nameColW + nameGap;
 
   const maxVal = Math.max(...story.series.flatMap((s) => s.values), 1);
-  const format = (value, axis = false) => {
-    const rounded = story.decimals === 0 && !axis ? Math.round(value) : Number(value);
-    return Number(rounded).toLocaleString('vi-VN', {
-      minimumFractionDigits: axis ? 0 : story.decimals,
-      maximumFractionDigits: axis ? 2 : story.decimals,
-      notation: (story.compact || (axis && maxVal >= 1000000)) && Math.abs(rounded) >= 10000 ? 'compact' : 'standard',
-    });
+  const valueText = value => {
+    const rounded = story.decimals === 0 ? Math.round(value) : value;
+    return rounded.toLocaleString('vi-VN', {
+      minimumFractionDigits: story.decimals,
+      maximumFractionDigits: story.decimals,
+      notation: story.compact && rounded >= 10000 ? 'compact' : 'standard',
+    }) + (story.data_mode === 'percent' ? '%' : '');
   };
-  const valueText = value => format(value) + (story.data_mode === 'percent' ? '%' : '');
   // Include compact suffix changes and interpolation just below a power of ten.
   const probes = [0, maxVal];
   for (let n = 10; n <= maxVal; n *= 10) probes.push(n - 1, n);
@@ -340,9 +372,49 @@ async function mount(story, tickDuration, music) {
   const dates = racer.getAllDates();
   if (dates.length !== story.periods.length) throw Error('Mốc thời gian bị trùng.');
   const svg = get('#race svg');
-  if (!story.show_grid) {
-    const axis = svg.querySelector('.axis');
-    if (axis) axis.style.display = 'none';
+  // Keep RacingBars' row transitions. Replace its changing tick join with
+  // persistent, equally spaced guides whose anchors never move across frames.
+  const maxDivisions = Math.max(2, Math.min(6, Math.floor(plotWidth / 106)));
+  // Use whole percentage intervals when the upper limit reaches 100%.
+  const divisions = story.data_mode === 'percent' && maxVal >= 80
+    ? (maxDivisions >= 5 ? 5 : maxDivisions >= 4 ? 4 : 2) : maxDivisions;
+  const peaks = story.periods.map((_, i) => Math.max(...story.series.map(s => s.values[i])));
+  const ranges = axisRanges(story, peaks, divisions);
+  const tickLabels = [];
+  const spacing = plotWidth / divisions;
+  const formatter = new Intl.NumberFormat('vi-VN', {
+    maximumSignificantDigits: 4,
+    notation: story.compact || maxVal >= 1e6 ? 'compact' : 'standard',
+  });
+  if (story.show_grid) {
+    const axis = document.createElementNS(svg.namespaceURI, 'g');
+    axis.classList.add('stable-axis');
+    svg.prepend(axis);
+    for (let i = 0; i <= divisions; i++) {
+      const tick = document.createElementNS(svg.namespaceURI, 'g');
+      tick.classList.add('tick');
+      tick.setAttribute('transform', 'translate(' + (plotLeft + i * spacing) + ',' + plotTop + ')');
+      const line = document.createElementNS(svg.namespaceURI, 'line');
+      line.setAttribute('y2', chartH - plotTop - marginBottom);
+      const label = document.createElementNS(svg.namespaceURI, 'text');
+      label.setAttribute('text-anchor', 'middle');
+      label.setAttribute('y', -3);
+      tick.append(line, label);
+      axis.append(tick);
+      tickLabels.push(label);
+    }
+  }
+  let previousLimit;
+  function drawAxis(limit, opacity) {
+    for (const label of tickLabels.slice(1)) label.style.opacity = opacity;
+    if (limit === previousLimit) return;
+    previousLimit = limit;
+    tickLabels.forEach((label, i) => {
+      const text = formatter.format(limit * i / divisions);
+      if (label.textContent === text) return;
+      label.textContent = text;
+      squeeze(label, Math.min(spacing - 22, 2 * (chartW - plotLeft - plotWidth - 4)));
+    });
   }
 
   const seriesByName = new Map(story.series.map((s) => [s.name, s]));
@@ -390,7 +462,40 @@ async function mount(story, tickDuration, music) {
   let previousNotePeriod = -1;
   let previousYearText = '';
 
-  window.frame = (elapsed, total, seg, frac) => {
+  function updateScale(seg, frac, seconds) {
+    const from = ranges[seg], to = ranges[seg + 1];
+    if (from === to) {
+      drawAxis(from, 1);
+      return from;
+    }
+    // Make room before growth, but keep the larger scale until a decline
+    // is almost complete. This envelope covers all linear value tweens.
+    const span = Math.min(.45, .36 / seconds);
+    const growing = to > from;
+    const t = Math.min(1, (growing ? frac : 1 - frac) / span);
+    const small = Math.min(from, to), large = Math.max(from, to);
+    // Fade numbers only at a settled scale. Shorten the initial fade if
+    // there is too little headroom to hold the smaller scale during growth.
+    const index = growing ? seg : seg + 1;
+    const peak = peaks[index];
+    const fade = Math.min(.24, (small - peak) / ((large - peak) * span));
+    if (t <= fade) {
+      drawAxis(small, fade ? 1 - t / fade : 1);
+      return small;
+    }
+    if (t >= .76) {
+      drawAxis(large, (t - .76) / .24);
+      return large;
+    }
+    // The zero mark and gridlines stay visible through the zoom.
+    const progress = (t - fade) / (.76 - fade);
+    drawAxis(progress < .5 ? small : large, 0);
+    const zoom = progress + progress * progress * (1 - progress);
+    return small + (large - small) * zoom;
+  }
+
+  window.frame = (elapsed, total, seg, frac, seconds = 1) => {
+    const limit = updateScale(seg, frac, seconds);
     const rows = [...svg.querySelectorAll('.label')];
     const bars = new Map([...svg.querySelectorAll('.bar')].map(el => [el.__data__.name, el]));
     const values = new Map([...svg.querySelectorAll('.valueLabel')].map(el => [el.__data__.name, el]));
@@ -407,14 +512,15 @@ async function mount(story, tickDuration, music) {
       const bar = bars.get(name), value = values.get(name), icon = icons.get(name);
       label.setAttribute('x', nameX);
       squeeze(label, nameColW);
-      // An exiting bar may still carry a previous value under the new scale.
-      // Clamp the rendered width without changing the library's tween input.
-      const width = Math.max(0, Math.min(Number(bar?.getAttribute('width') || 0), plotWidth));
-      if (bar) bar.style.width = width + 'px';
+      const series = seriesByName.get(name);
+      const live = (1 - frac) * series.values[seg] + frac * series.values[seg + 1];
+      const width = plotWidth * Math.min(1, live / limit);
+      if (bar) {
+        bar.style.x = plotLeft + 'px';
+        bar.style.width = width + 'px';
+      }
       if (value && story.show_values) {
-        const series = seriesByName.get(name);
-        const a = series.values[seg], b = series.values[seg + 1];
-        value.textContent = valueText(a + (b - a) * frac);
+        value.textContent = valueText(live);
         squeeze(value, valueRoom);
         value.setAttribute('x', plotLeft + width + valueGap);
       }
@@ -424,7 +530,6 @@ async function mount(story, tickDuration, music) {
 
     // Keep the library's order and motion. Pack colliding rows forward, then
     // back from the bottom edge, so a rank swap never costs a visible name.
-    const area = svg.getBoundingClientRect();
     let cursor = plotTop;
     for (const row of layout) {
       row.boxes = row.parts.map(el => el.getBBox());
@@ -449,17 +554,6 @@ async function mount(story, tickDuration, music) {
         bar.style.transform = 'translateY(' + offset + 'px) scaleY(var(--ratio))';
         bar.style.opacity = !story.highlight.length || story.highlight.includes(name) ? 1 : .42;
       }
-    }
-
-    const ticks = [...svg.querySelectorAll('.tick text')].sort((a, b) => a.__data__ - b.__data__);
-    let right = -Infinity;
-    for (const tick of ticks) {
-      tick.textContent = format(tick.__data__, true);
-      const visible = parseFloat(getComputedStyle(tick.parentNode).opacity) >= 0.55;
-      const rect = tick.getBoundingClientRect();
-      const show = visible && rect.left > right + 30 && rect.left >= area.left && rect.right <= area.right;
-      tick.style.visibility = show ? 'visible' : 'hidden';
-      if (show) right = rect.right;
     }
 
     // Nhãn thời gian theo bước nhảy time_step (hoặc mốc gốc)

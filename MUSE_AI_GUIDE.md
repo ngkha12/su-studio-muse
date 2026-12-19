@@ -469,7 +469,7 @@ Xem [examples/browser_story.json](examples/browser_story.json) (mẫu `modern` `
 | `periods` | `list[str]` | bắt buộc | `2..200` mốc **tăng dần, không trùng**, định dạng `YYYY`, `YYYY-MM` hoặc `YYYY-MM-DD` |
 | `series` | `list[Series]` | bắt buộc | `2..100` ứng viên, tên `name` duy nhất |
 | `top_n` | int | `20` | `1..24` số hàng hiển thị (tự giới hạn theo số ứng viên; từ 10 hàng trở lên tự thu gọn chữ) |
-| `scale_mode` | enum | `"auto"` | `"auto"` (phóng to/thu nhỏ trục liên tục từng frame) \| `"fixed"` (giữ nguyên thang đo toàn video) |
+| `scale_mode` | enum | `"auto"` | `"auto"` (cố định vị trí vạch chia, giữ chung thang đo khi giá trị dẫn đầu dao động nhẹ, chỉ đổi nhãn lúc chuyển thang) \| `"fixed"` (giữ nguyên thang đo toàn video) |
 | `decimals` | int \| `null` | `1` (`percent`) / `0` (`absolute`) | `0..4` chữ số thập phân (ưu tiên `0` hàng đơn vị cho `absolute`) |
 | `compact` | bool | `false` | `false` giữ đủ số hàng đơn vị (vd `145.823`); `true` rút gọn K/M/B |
 | `show_grid` | bool | `true` | Hiện lưới trục dọc |

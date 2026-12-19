@@ -84,3 +84,58 @@ class RaceLayoutTest(unittest.TestCase):
                         self.assertEqual(names, count, f"frame {frame}")
                     page.close()
             browser.close()
+
+    def test_stable_axis(self):
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            for mode, peaks, changes in [
+                ("auto", [48, 41, 55, 63, 48], 0),
+                ("auto", [5000, 60, 4800], 0),
+                ("auto", [3360, 5670, 28130, 19040, 4860], 2),
+                ("fixed", [0, 30, 50000, 3], 0),
+                ("auto", [0, 0, 0], 0),
+            ]:
+                with self.subTest(scale=mode, peaks=peaks):
+                    page = browser.new_page(viewport={"width": 1080, "height": 1920})
+                    now = datetime(2025, 1, 1, tzinfo=UTC)
+                    page.clock.install(time=now)
+                    page.clock.pause_at(now + timedelta(seconds=2))
+                    page.goto((BASE_DIR / "backend/race.html").as_uri())
+                    story = DataStory(
+                        title="Nhãn trục", source_label="Mẫu", scale_mode=mode,
+                        data_mode="absolute", periods=[str(2000+i) for i in range(len(peaks))],
+                        series=[dict(name="Leader", color="#123456", values=peaks),
+                                dict(name="Zero", color="#987654", values=[0]*len(peaks))],
+                    )
+                    cfg = story.model_dump()
+                    cfg["theme"] = story.resolved_theme()
+                    page.evaluate("s=>mount(s,1000,'')", cfg)
+                    page.clock.run_for(1000)
+                    anchors = previous = None
+                    switches = 0
+                    for i in range(30 * (len(peaks)-1) + 1):
+                        if i:
+                            page.clock.run_for(round(i*1000/30)-round((i-1)*1000/30))
+                        seg = min(i//30, len(peaks)-2)
+                        xs, labels, width = page.evaluate("""([i,seg,frac]) => {
+                          window.frame(i,120,seg,frac,1);
+                          const ticks = [...document.querySelectorAll('.stable-axis .tick')];
+                          const bar = [...document.querySelectorAll('.bar')].find(b=>b.__data__.name==='Leader');
+                          return [ticks.map(t=>t.querySelector('line').getBoundingClientRect().left),
+                                  ticks.map(t=>t.textContent),bar.getBoundingClientRect().width];
+                        }""", [i, seg, i/30 - seg])
+                        self.assertGreaterEqual(len(xs), 3)
+                        if anchors is None:
+                            anchors = xs
+                        self.assertEqual(xs, anchors)
+                        if previous is not None and labels != previous:
+                            switches += 1
+                        previous = labels
+                        if i % 30 == 0:
+                            limit = float(labels[-1].replace(".", "").replace(",", "."))
+                            self.assertGreaterEqual(limit, peaks[i//30])
+                            expected = peaks[i//30] * (xs[-1]-xs[0]) / limit
+                            self.assertAlmostEqual(width, expected, delta=.1)
+                    self.assertEqual(switches, changes)
+                    page.close()
+            browser.close()

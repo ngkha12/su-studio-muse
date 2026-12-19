@@ -469,7 +469,9 @@ async def render_data_story(payload: dict, cfg: RenderConfig, job_id: str, progr
                 if target_ms > elapsed_ms:
                     await page.clock.run_for(target_ms - elapsed_ms)
                     elapsed_ms = target_ms
-                period_idx = await page.evaluate("args=>frame(...args)", [f, frames - 1, seg, frac])
+                period_idx = await page.evaluate(
+                    "args=>frame(...args)", [f, frames - 1, seg, frac, seg_lengths[seg] * story.transition_fraction]
+                )
                 proc.stdin.write(await page.screenshot(type="jpeg", quality=94))
                 await proc.stdin.drain()
                 if f % FPS == 0:
