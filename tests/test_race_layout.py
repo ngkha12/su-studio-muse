@@ -10,6 +10,12 @@ from backend.data_story import DataStory
 
 CHECK = r"""() => {
   const chart = document.querySelector('#race').getBoundingClientRect();
+  for (const el of document.querySelectorAll('#race, #note, #year, h1, #source, #chart-unit')) {
+    const r = el.getBoundingClientRect();
+    if (!r.width) continue;
+    if (r.left < 80 || r.right > 1080 - 96 || el.scrollWidth > el.clientWidth)
+      throw Error('Outside horizontal safe area: ' + (el.id || el.tagName) + ' ' + JSON.stringify(r));
+  }
   const boxes = [];
   // getBoundingClientRect includes the invisible portion of an exiting row.
   const clip = document.querySelector('#race-plot-clip rect');
@@ -238,19 +244,30 @@ class RaceLayoutTest(unittest.TestCase):
                 with self.subTest(top_n=top_n):
                     page = browser.new_page(viewport={"width": 1080, "height": 1920})
                     page.goto((BASE_DIR / "backend/race.html").as_uri())
-                    rows = [dict(name=f"Mục {i}", color="#2563eb", values=[100 - i, 120 - i]) for i in range(top_n)]
+                    rows = [
+                        dict(name=f"Quốc gia {i}", color="#2563eb", values=[100 - i, 120 - i])
+                        for i in range(top_n)
+                    ]
                     story = DataStory(
-                        title="Tiêu đề kiểm tra vùng an toàn",
-                        source_label="Nguồn mẫu",
+                        title="Các nền kinh tế có tổng sản phẩm quốc nội lớn nhất thế giới",
+                        source_label="World Bank – World Development Indicators – GDP (USD)",
                         data_mode="absolute",
+                        unit="tỷ USD",
                         periods=["2020", "2025"],
-                        notes={"2020": "Ghi chú kiểm tra mép trên."},
+                        notes={
+                            "2020": "Ghi chú kiểm tra mép trên.",
+                            "2025": "Quốc gia nào dẫn đầu bảng xếp hạng GDP toàn thế giới?",
+                        },
+                        date_labels={"2025": "Cuối năm 2025"},
                         series=rows,
                         top_n=top_n,
                     )
                     cfg = story.model_dump()
                     cfg["theme"] = story.resolved_theme()
                     page.evaluate("s => mount(s, 1000, '')", cfg)
+                    for f in (0, 30):
+                        page.evaluate("f => window.frame(f, 30, 0, f/30, 1)", f)
+                        page.evaluate(CHECK)
                     box = page.evaluate("""() => {
                         const note = document.querySelector('#note').getBoundingClientRect();
                         const year = document.querySelector('#year').getBoundingClientRect();

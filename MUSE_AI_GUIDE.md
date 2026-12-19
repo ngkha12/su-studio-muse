@@ -510,10 +510,11 @@ Chế độ siêu nhanh (~3–8s cục bộ / ~18s trên CI — bỏ qua FFmpeg,
 
 ### 6.2. Nhịp 2 — `mode: "data_story"` (Biên tập & xuất Bar Chart Race MP4 9:16)
 
-Chạy thư viện **RacingBars 0.5.1** theo đồng hồ Playwright **chạy liên tục từng khung hình (`30 FPS`)** — thanh biểu đồ và trục X co dãn mượt liên tục không đứng hình snapshot, số liệu nội suy tăng/giảm từng hàng đơn vị theo mỗi frame (`tabular-nums`). Bố cục **3 phần tinh gọn có khóa cứng vùng an toàn TikTok** (`150px` lề trên + `260px` lề dưới không bao giờ đặt chữ, chiều cao Header & Footer khóa cứng sau khi tính toán cục bộ nên không bao giờ nhảy khung):
-- **Header màu riêng (lề trên cố định `150px`):** **CHỈ chứa Comment (`notes`, nếu có) + Năm / Mốc thời gian** (hỗ trợ bước nhảy `time_step`). **Bỏ hoàn toàn dòng subtitle** trên khung hình.
-- **Nội dung nền trắng mặc định (`background: "#FFFFFF"`):** thanh bar **vuông vức** (`radius: 0`), **không số thứ tự** (`show_rank: false`), ưu tiên cột **[Icon / Cờ / Logo] + Tên**, và **đơn vị (`unit`) đặt nổi (`float`) ở góc dưới bên phải ngay trong lãnh thổ chart**.
-- **Footer màu riêng (lề dưới cố định `260px`):** **CHỈ chứa Title + Nguồn (`show_source: true | false`)**. **Tắt vĩnh viễn dòng credit nhạc trên khung hình video** (`music_credit` vẫn tự động xuất vào `manifest.json` và `caption` để dán vào mô tả khi đăng).
+Video 1080 × 1920, 30 FPS. Renderer giữ **lề trái 80 px, phải 96 px, trên 230 px và dưới 280 px** cho nội dung ở mọi `top_n`. Lề phải rộng hơn để chừa chỗ cho các nút TikTok. M004 không cần thêm khoảng trắng vào nhãn hay chỉnh padding trong JSON. Khi duyệt bản render, kiểm tra khung có tên dài nhất và giá trị lớn nhất. Giữ nguyên khung 9:16 khi đăng, tránh phóng to làm mất lề.
+
+- **Header** hiển thị ghi chú (`notes`, nếu có) và mốc thời gian (`time_step`). Video ẩn `subtitle`.
+- **Biểu đồ** mặc định có nền trắng, thanh vuông góc và ẩn số thứ tự (`show_rank: false`). Cờ hoặc logo nằm trước tên. Đơn vị (`unit`) nằm ở dòng riêng dưới biểu đồ, căn phải.
+- **Footer** hiển thị tiêu đề và nguồn nếu bật `show_source`. Thông tin nhạc (`music_credit`) nằm trong `manifest.json` và `caption`. Renderer cố định chiều cao header và footer để biểu đồ không nhảy khi đổi mốc thời gian.
 
 Xem [examples/browser_story.json](examples/browser_story.json) (mẫu `modern` `%`), [examples/race_countries.json](examples/race_countries.json) (mẫu `classy` kem-đen cờ quốc gia + số nguyên hàng đơn vị) và [examples/race_absolute.json](examples/race_absolute.json) (mẫu `playful` Top 20 co giãn trục).
 
