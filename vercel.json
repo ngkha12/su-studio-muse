@@ -27,6 +27,10 @@
       "dest": "/frontend/assets/$1"
     },
     {
+      "src": "/(favicon\\.ico|muse-(?:16|32|180)\\.png)",
+      "dest": "/frontend/$1"
+    },
+    {
       "src": "/",
       "status": 302,
       "headers": {
