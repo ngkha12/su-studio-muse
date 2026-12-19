@@ -1,0 +1,35 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { series, offset, demo } from '../frontend/src/dashboard/analytics.js';
+
+test('Vietnam dates across new year, including missing samples and follower losses', () => {
+  const today = '2026-01-01';
+  assert.equal(offset(today, -1), '2025-12-31');
+  const accounts = [10, 20, 30, 40, 50].map((n) => ({
+    history: [
+      { day: offset(today, -7), followers: n - 4, likes: 100, posts: 4 },
+      { day: offset(today, -1), followers: n + 1, likes: 100, posts: 4 },
+      { day: today, followers: n, likes: 120, posts: 5 },
+    ],
+  }));
+  const current = (lag = 0, key = 'followers') => series(accounts, today, 1, key, lag)[0].value;
+  assert.equal(current(), 150);
+  assert.equal(current(1), -5);
+  assert.equal(current(7), 20);
+  assert.equal(current(0, 'likes'), 600);
+  accounts[0].history.splice(1, 1);
+  assert.equal(current(1), null);
+  assert.equal(current(7), 20);
+  accounts[1].history.pop();
+  assert.equal(current(), null);
+  assert.equal(current(7), null);
+});
+
+test('five demo accounts have independent full 90 day weekly trends', () => {
+  const today = '2026-02-01',
+    accounts = demo(today);
+  assert.equal(accounts.length, 5);
+  for (const account of accounts) {
+    assert.ok(series([account], today, 90, 'followers', 7).every((p) => Number.isFinite(p.value)));
+  }
+});

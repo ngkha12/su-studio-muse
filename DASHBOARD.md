@@ -1,0 +1,71 @@
+# Su Studio Dashboard
+
+Mở Su Studio như thường lệ, chọn **Dashboard** hoặc truy cập [TikTok](http://127.0.0.1:8000/dashboard) và [Văn phòng Muse](http://127.0.0.1:8000/dashboard#office). Dùng đúng địa chỉ `127.0.0.1` khi đăng nhập. Máy chủ chỉ dành cho máy cá nhân, không mở cổng 8000 ra Internet.
+
+Nút mặt trăng hoặc mặt trời trên thanh điều hướng đổi giao diện sáng và tối cho cả hai tab. Lần đầu mở, dashboard theo giao diện của hệ điều hành. Trình duyệt ghi nhớ lựa chọn của bạn.
+
+## Thiết lập TikTok trên máy Mac
+
+1. Đăng nhập [TikTok for Developers](https://developers.tiktok.com/apps/) và tạo app trong **Manage apps → Connect an app**. Chọn nền tảng **Desktop** cho bản Studio chạy cục bộ. Cung cấp thông tin và website chính thức của bạn nếu cổng đăng ký yêu cầu. [Hướng dẫn đăng ký ứng dụng](https://developers.tiktok.com/docs/en/getting-started-create-an-app).
+2. Chuyển sang **Sandbox → Create Sandbox**. Bật **Login Kit** và **Display API** trong sandbox này. Chọn các quyền `user.info.basic`, `user.info.stats`, `video.list`.
+3. Trong Login Kit chọn Desktop, dán chính xác Redirect URI dưới đây, gồm cả dấu gạch chéo cuối. Bấm **Apply changes**. Studio dùng [Login Kit Desktop và PKCE](https://developers.tiktok.com/docs/en/login-kit-desktop) để nhận callback trên máy.
+
+   ```text
+   http://127.0.0.1:8000/dashboard/tiktok/callback/
+   ```
+
+4. Vào **Sandbox settings → Target users → Add account**. Đăng nhập và chấp thuận trên TikTok cho từng tài khoản. [Sandbox hỗ trợ tối đa 10 tài khoản thử](https://developers.tiktok.com/docs/en/add-a-sandbox). TikTok có thể cần đến một giờ để cập nhật danh sách.
+5. Sao chép **Client key** và **Client secret** của đúng Sandbox vào **Dashboard → Kết nối TikTok** rồi bấm **Lưu cấu hình**. Su Studio lưu hai biến `TIKTOK_CLIENT_KEY` và `TIKTOK_CLIENT_SECRET` trong `.env` tại thư mục dự án. Không gửi secret vào chat, GitHub hoặc JSON báo cáo.
+6. Chọn **Tiếp tục với TikTok** rồi cho phép cả ba quyền. Sau khi quay về, kiểm tra tên kênh. Đổi tài khoản trên TikTok rồi vào **Quản lý kênh** để lặp lại cho 4 tài khoản còn lại. Kết nối cùng tài khoản sẽ cập nhật quyền và giữ lịch sử. Nếu bị từ chối, kiểm tra đúng sandbox, tài khoản thử, quyền và URI, sau đó bắt đầu lại trong cùng trình duyệt.
+
+### Đọc số liệu
+
+- Chưa có tài khoản sẽ hiện **Dữ liệu mẫu**. Dữ liệu này chỉ tạo trong trình duyệt, tự ẩn khi kết nối. Chọn kênh để lọc cả biểu đồ và video. Chọn **Tất cả** để xem tổng.
+- Studio lấy [thống kê kênh](https://developers.tiktok.com/docs/en/tiktok-api-v2-get-user-info) khi kết nối, khi mở máy chủ, mỗi giờ khi máy chủ chạy và khi bấm **Đồng bộ**. Bản cuối trong ngày theo UTC+7 thay thế các lần đo trước của ngày đó. Không cần giữ tab mở. Máy ngủ hoặc tắt Studio cả ngày sẽ thiếu mốc ngày đó.
+- Follower ròng bằng tổng hôm nay trừ tổng đúng 1 hoặc 7 ngày trước, gồm cả lượt bỏ theo dõi. Ví dụ ngày 19 có 1.020 và ngày 12 có 980 thì tăng 40 trong 7 ngày. Hôm nay có thể chưa kết thúc. Khi xem tổng, tất cả kênh được chọn phải có số liệu ở cả hai mốc. Dấu “—” nghĩa là thiếu dữ liệu. API không cung cấp lịch sử trước lần đo đầu tiên qua các endpoint này.
+- Chọn một trong bốn chỉ số và khoảng 7, 30 hoặc 90 ngày cho biểu đồ. Bảng video hiển thị [các video công khai](https://developers.tiktok.com/docs/en/tiktok-api-v2-video-list) và [số lượt tích lũy](https://developers.tiktok.com/docs/en/tiktok-api-v2-video-object) ở lần đồng bộ video thành công gần nhất. Nhấn tiêu đề cột để sắp xếp. Nhấn tên video để mở trên TikTok. Ảnh bìa có thể hết hạn, bấm đồng bộ để lấy lại.
+- Lịch sử, hồ sơ, bản sao báo cáo và token nằm trong `storage/auth/dashboard.sqlite`, quyền đọc ghi của chủ file. Không chia sẻ file này hay `.env`. Studio [làm mới token](https://developers.tiktok.com/docs/en/oauth-user-access-token-management) theo hạn TikTok trả về. Nếu hết quyền, kết nối lại cùng kênh. **Ngắt kết nối** sẽ yêu cầu xác nhận, thu hồi quyền và xóa lịch sử kênh trên máy.
+
+## Gửi báo cáo từ 5 Muse
+
+Repo nhận báo cáo là [su-studio-reports](https://github.com/ngkha12/su-studio-reports), nhánh `main`, riêng tư. Giữ các lệnh dựng video ở repo render hiện có. Mỗi lần báo cáo tạo một file JSON riêng, thời điểm nhận do GitHub Actions ghi.
+
+| Mã agent cố định | Tên mặc định | Chức vụ |
+|---|---|---|
+| threads | Muse | Chief of Staff & Head of Threads Content |
+| reddit | Rumi | Reddit Channel Manager |
+| data | Atlas | Data Content Lead |
+| chess | Gambit | Chess Content Lead |
+| trivia | Pip | Trivia Content Lead |
+
+1. Tạo [fine-grained token](https://github.com/settings/personal-access-tokens/new) cho bên gửi. Chọn **Only select repositories → su-studio-reports**, đặt **Contents → Read and write**. Có thể cấp một token riêng cho từng Muse để thu hồi độc lập. Tất cả token có quyền này đều đọc và sửa được các báo cáo trong repo. Cất token trong kho bí mật của công cụ gọi GitHub. Không dùng token đăng nhập CLI của máy cho Muse.
+2. Trong [Văn phòng Muse](http://127.0.0.1:8000/dashboard#office), bấm robot hoặc bong bóng phía trên để xem báo cáo. Dùng bút chì để đổi tên, chức vụ hoặc màu. Chọn **Gửi báo cáo → Sao chép JSON** để lấy mẫu đúng mã agent. Viết tối đa 50 từ, nêu kết quả trong một câu và thêm bước tiếp theo hoặc vướng mắc nếu cần. Sau đó gửi [repository_dispatch](https://docs.github.com/en/rest/repos/repos#create-a-repository-dispatch-event) tới repo riêng. Xem [mẫu chi tiết](integrations/muse/README.md).
+3. Ví dụ chạy thử trên máy đã đăng nhập GitHub CLI. Mỗi lần chạy sẽ gửi một báo cáo có nhãn thử nghiệm.
+
+   ```sh
+   gh api -X POST repos/ngkha12/su-studio-reports/dispatches --input integrations/muse/example.json
+   ```
+
+4. Kiểm tra [Actions](https://github.com/ngkha12/su-studio-reports/actions). Sau khi thành công, bấm **Đồng bộ** hoặc đợi máy chủ tự đọc mỗi 5 phút. Tab đang mở làm mới từ máy chủ mỗi 30 giây. Chọn bản báo cáo trong lịch sử từng Muse. Giao diện đọc tối đa 500 báo cáo gần nhất của toàn bộ nhóm. Kho lưu bản gốc nằm dưới `reports/YYYY/MM/` trên GitHub. Bản sao đã tải về máy vẫn còn nếu file trên GitHub bị xóa.
+
+Số trong bong bóng là số báo cáo chưa đọc của từng Muse trong lịch sử đang hiển thị. Chọn **Đánh dấu đã đọc** để giảm số đếm. Nếu còn báo cáo, nút **Đã đọc, xem tin tiếp** mở bản chưa đọc kế tiếp. Trạng thái lưu trên máy chạy Studio. Báo cáo có nội dung sửa đổi trên GitHub sẽ hiện là chưa đọc sau khi đồng bộ.
+
+### Cấu hình đọc GitHub trên máy khác
+
+Đăng nhập GitHub CLI bằng tài khoản có quyền đọc repo rồi thêm vào `.env` và khởi động lại Studio.
+
+```dotenv
+MUSE_REPORTS_REPO=ngkha12/su-studio-reports
+MUSE_REPORTS_USE_GH=1
+```
+
+Nếu không dùng GitHub CLI, thay dòng thứ hai bằng `MUSE_REPORTS_TOKEN` có quyền **Contents → Read-only** trên repo báo cáo. Bản sao [workflow](integrations/muse/report.yml) dành cho đường dẫn `.github/workflows/report.yml` trong repo riêng.
+
+## Kiểm tra sau khi sửa code
+
+```sh
+npm ci --prefix frontend
+npm run build --prefix frontend
+.venv/bin/python -m unittest discover -s tests
+node --test tests/dashboard.test.mjs
+```

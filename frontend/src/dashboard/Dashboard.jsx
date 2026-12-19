@@ -1,0 +1,311 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Blocks,
+  Moon,
+  Sun,
+  Clapperboard,
+  RefreshCw,
+  Plus,
+  Github,
+  ExternalLink,
+  Unplug,
+  Settings2,
+} from 'lucide-react';
+import { siTiktok } from 'simple-icons';
+import '@fontsource/be-vietnam-pro/400.css';
+import '@fontsource/be-vietnam-pro/500.css';
+import '@fontsource/be-vietnam-pro/600.css';
+import '@fontsource/be-vietnam-pro/700.css';
+import './dashboard.css';
+import { Modal } from './Modal';
+import TikTok from './TikTok';
+import Office from './Office';
+import Sky from './Sky';
+import { vnDate } from './analytics';
+
+async function request(path = '', method = 'GET', body) {
+  const res = await fetch('/api/dashboard' + path, {
+    method,
+    headers: {
+      'X-Su-Dashboard': '1',
+      'Content-Type': 'application/json',
+    },
+    body: body && JSON.stringify(body),
+  });
+  if (!res.headers.get('content-type')?.includes('json'))
+    throw Error('Không truy cập được máy chủ dashboard.');
+  const result = await res.json();
+  if (!res.ok)
+    throw Error(typeof result.detail === 'string' ? result.detail : 'Kiểm tra lại thông tin đã nhập.');
+  return result;
+}
+
+function Connections({ data, run, close, busy, error }) {
+  const [edit, setEdit] = useState(false);
+  return (
+    <Modal title="Kết nối TikTok" close={close}>
+      {data.accounts.map((a) => (
+        <div key={a.id} className="row connection">
+          <span>{a.name || 'Kênh chưa cập nhật'}</span>
+          <button
+            className="btn"
+            disabled={busy}
+            onClick={() => {
+              if (confirm('Thu hồi quyền và xóa lịch sử kênh này trên máy?'))
+                run(async () => {
+                  await request('/tiktok/' + encodeURIComponent(a.id), 'DELETE');
+                  return request();
+                });
+            }}
+          >
+            <Unplug />
+            Ngắt kết nối
+          </button>
+        </div>
+      ))}
+      {error && (
+        <p className="warning" role="alert">
+          {error}
+        </p>
+      )}
+      {data.configured && !edit ? (
+        <>
+          <p>
+            Đăng nhập đúng tài khoản TikTok trước khi cấp quyền. Lặp lại cho từng kênh. Kết nối lại cùng tài
+            khoản sẽ giữ lịch sử.
+          </p>
+          <button
+            className="btn primary"
+            disabled={busy}
+            onClick={() =>
+              run(async () => {
+                location.assign((await request('/tiktok/start', 'POST')).url);
+              })
+            }
+          >
+            Tiếp tục với TikTok <ExternalLink />
+          </button>
+          <button className="btn" onClick={() => setEdit(true)}>
+            Sửa cấu hình ứng dụng
+          </button>
+        </>
+      ) : (
+        <>
+          <ol>
+            <li>
+              Tạo ứng dụng <b>Desktop</b> trên{' '}
+              <a href="https://developers.tiktok.com/apps/" target="_blank" rel="noreferrer">
+                TikTok for Developers
+              </a>
+              . Chọn Sandbox, bật Login Kit và Display API.
+            </li>
+            <li>
+              Thêm <code>user.info.basic</code>, <code>user.info.stats</code> và <code>video.list</code>.
+              Đăng ký Redirect URI sau trong Login Kit.
+            </li>
+          </ol>
+          <code>http://127.0.0.1:8000/dashboard/tiktok/callback/</code>
+          <p>
+            Thêm 5 tài khoản vào Target users, lưu cấu hình và nhập thông tin Sandbox. Studio lưu hai giá
+            trị vào file .env trên máy.
+          </p>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const body = Object.fromEntries(new FormData(e.currentTarget));
+              if (await run(() => request('/tiktok/app', 'PUT', body))) setEdit(false);
+            }}
+          >
+            <label>
+              Client key
+              <input name="key" autoComplete="off" required />
+            </label>
+            <label>
+              Client secret
+              <input name="secret" type="password" autoComplete="new-password" required />
+            </label>
+            <button className="btn primary" disabled={busy}>
+              Lưu cấu hình
+            </button>
+          </form>
+        </>
+      )}
+    </Modal>
+  );
+}
+
+export default function Dashboard() {
+  const [theme, setTheme] = useState(
+    () =>
+      localStorage.getItem('su-theme') ||
+      (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
+  );
+  const dark = theme === 'dark';
+  const toggleTheme = () => {
+    const next = dark ? 'light' : 'dark';
+    localStorage.setItem('su-theme', next);
+    setTheme(next);
+  };
+  const [office, setOffice] = useState(location.hash === '#office');
+  const [data, setData] = useState();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [modal, setModal] = useState(false);
+  const running = useRef(false);
+  async function run(fn, quiet = false) {
+    if (running.current) return;
+    running.current = true;
+    if (!quiet) setBusy(true);
+    try {
+      const result = await fn();
+      if (result) setData(result);
+      if (!quiet) setError('');
+      return true;
+    } catch (e) {
+      setError(e.message);
+      return false;
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  }
+  useEffect(() => {
+    document.title = 'Su Studio · Dashboard';
+    const switchPage = () => {
+      setOffice(location.hash === '#office');
+      setModal(false);
+    };
+    addEventListener('hashchange', switchPage);
+    const outcome = location.hash;
+    if (outcome.startsWith('#tiktok-')) history.replaceState(null, '', '/dashboard');
+    run(async () => {
+      const result = await request();
+      if (outcome === '#tiktok-denied' || outcome === '#tiktok-failed') {
+        setData(result);
+        throw Error(
+          outcome === '#tiktok-denied'
+            ? 'Bạn chưa cấp quyền TikTok.'
+            : 'Kết nối thất bại. Kiểm tra Client key, secret, ba quyền và callback Desktop rồi thử lại.',
+        );
+      }
+      return result;
+    });
+    const poll = setInterval(() => {
+      if (!document.hidden) run(() => request(), true);
+    }, 30000);
+    return () => {
+      clearInterval(poll);
+      removeEventListener('hashchange', switchPage);
+    };
+  }, []);
+  const demo = !data?.accounts.length;
+  const github = data?.github;
+  const updated = office ? github?.updated : Math.min(...(data?.accounts.map((a) => a.updated) || [0]));
+  return (
+    <div className="dash" data-theme={theme}>
+      <Sky dark={dark} />
+      <header>
+        <div className="wrap row">
+          <a className="brand" href="/">
+            Su Studio
+          </a>
+          <nav>
+            <a href="#channels" aria-current={!office && 'page'}>
+              <svg viewBox="0 0 24 24" fill="currentColor">
+                <path d={siTiktok.path} />
+              </svg>
+              TikTok
+            </a>
+            <a href="#office" aria-current={office && 'page'}>
+              <Blocks />
+              Văn phòng Muse
+            </a>
+          </nav>
+          <div className="utilities">
+            <button
+              className="icon"
+              title={dark ? 'Chế độ sáng' : 'Chế độ tối'}
+              aria-label={dark ? 'Chế độ sáng' : 'Chế độ tối'}
+              onClick={toggleTheme}
+            >
+              {dark ? <Sun /> : <Moon />}
+            </button>
+            <a href="/" className="studio">
+              <Clapperboard />
+              Phòng dựng
+            </a>
+          </div>
+        </div>
+      </header>
+      <main className="wrap">
+        <div className="heading row">
+          <div>
+            <h1>
+              {office ? 'Văn phòng Muse' : 'Tổng quan TikTok'}
+              {!office && data && demo && <span className="sample">Dữ liệu mẫu</span>}
+            </h1>
+            {data && (
+              <p>
+                {!office && demo
+                  ? 'Kết nối kênh đầu tiên để bắt đầu lưu lịch sử thực tế.'
+                  : (office ? '5 Muse' : data.accounts.length + ' kênh') +
+                    ' · ' +
+                    (updated ? 'Cập nhật lúc ' + vnDate(updated * 1000, true) : 'Chờ cập nhật')}
+              </p>
+            )}
+          </div>
+          {data && (
+            <div className="actions">
+              {(office || !demo) && (
+                <button
+                  className="btn"
+                  disabled={busy}
+                  onClick={() => run(() => request('/sync/' + (office ? 'github' : 'tiktok'), 'POST'))}
+                >
+                  <RefreshCw className={busy ? 'spin' : ''} />
+                  Đồng bộ
+                </button>
+              )}
+              {office ? (
+                <button className="btn primary" onClick={() => setModal(true)}>
+                  <Github />
+                  Hướng dẫn Muse
+                </button>
+              ) : (
+                <button className="btn primary" onClick={() => setModal(true)}>
+                  {demo ? <Plus /> : <Settings2 />}
+                  {demo ? 'Kết nối TikTok' : 'Quản lý kênh'}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        {error && (
+          <p role="alert" className="warning">
+            {error} <button onClick={() => run(() => request())}>Tải lại</button>
+          </p>
+        )}
+        {!data ? (
+          !error && <p>Đang tải dữ liệu…</p>
+        ) : office ? (
+          <Office
+            dark={dark}
+            markRead={({ path, sha }) => run(() => request('/reports/read', 'POST', { path, sha }))}
+            data={data}
+            busy={busy}
+            modal={modal}
+            close={() => setModal(false)}
+            save={(id, profile) => run(() => request('/staff/' + id, 'PUT', profile))}
+          />
+        ) : (
+          <>
+            <TikTok data={data} />
+            {modal && (
+              <Connections error={error} data={data} run={run} busy={busy} close={() => setModal(false)} />
+            )}
+          </>
+        )}
+      </main>
+    </div>
+  );
+}

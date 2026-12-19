@@ -1,0 +1,10 @@
+{
+  "event_type": "muse_report",
+  "client_payload": {
+    "payload": {
+      "agent": "threads",
+      "summary": "Đã gửi báo cáo thử từ GitHub đến văn phòng Muse.",
+      "test": true
+    }
+  }
+}

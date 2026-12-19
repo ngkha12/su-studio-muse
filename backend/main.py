@@ -35,6 +35,7 @@ from .asset_manager import (
     to_rel_path,
 )
 from . import config as app_config
+from .dashboard.routes import login, router as dashboard_router
 from .config import (
     BACKGROUND_CATEGORIES,
     BACKGROUNDS_DIR,
@@ -85,6 +86,8 @@ from .tts_engine import (
 )
 
 app = FastAPI(title="Su Studio API", version="3.0.0")
+app.include_router(dashboard_router)
+app.include_router(login)
 
 app.add_middleware(
     CORSMiddleware,

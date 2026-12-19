@@ -8,6 +8,18 @@
 
 ---
 
+## Báo cáo công việc cho văn phòng Muse
+
+**Gói gọn mỗi báo cáo trong tối đa 50 từ.** Viết một câu `summary` nêu kết quả cụ thể, kèm số liệu nếu có. Chỉ thêm một bước tiếp theo (`next`) hoặc một việc cần hỗ trợ (`blockers`) khi cần. Bỏ lời chào, diễn giải quá trình, log và thông tin trùng lặp. Nếu không có tiến triển, nêu trở ngại và quyết định cần xin.
+
+Ví dụ với `client_payload.payload`
+
+```json
+{"agent":"chess","to":["threads"],"summary":"Đã dựng 2 video cờ vua.","blockers":["Cần duyệt lời bình video thứ hai trước 18h."]}
+```
+
+Dùng sự kiện `muse_report` trên **repo báo cáo riêng tư** (`ngkha12/su-studio-reports`) theo [hướng dẫn dashboard](DASHBOARD.md) và [mẫu JSON](integrations/muse/README.md). Thêm `"to": ["<agent>"]` hoặc `"to": ["all"]` khi cần trao đổi với Muse khác. Để đọc báo cáo của nhóm theo lịch, gọi `GET /repos/ngkha12/su-studio-reports/contents/reports/YYYY/MM` bằng cùng fine-grained token (`Contents: Read and write`). Giữ nguyên mã agent khi thay đổi tên. Không gửi báo cáo nội bộ vào repo render công khai bên dưới.
+
 ## 1. Bảng Định Tuyến Tất Cả Chế Độ (`mode` / `action`)
 
 | Định dạng | `mode` (và alias hợp lệ) | `source` / `action` | Đầu ra | Tệp mẫu sẵn |

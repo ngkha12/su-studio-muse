@@ -1,0 +1,83 @@
+export const format = (value) => (value == null ? '—' : value.toLocaleString('vi-VN'));
+export const signed = (value) => (value > 0 ? '+' : '') + format(value);
+export const vnDate = (value, time = false) =>
+  new Date(value).toLocaleString('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    ...(time && { hour: '2-digit', minute: '2-digit' }),
+  });
+export const offset = (day, n) => new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10);
+
+// Only compare like-for-like sets of channels. Absence is never a zero.
+export function totals(accounts) {
+  const days = new Map();
+  for (const account of accounts) {
+    for (const row of account.history) {
+      const total = days.get(row.day) || { count: 0, followers: 0, likes: 0, posts: 0 };
+      for (const key of ['followers', 'likes', 'posts']) total[key] += row[key];
+      total.count++;
+      days.set(row.day, total);
+    }
+  }
+  return new Map([...days].filter(([, v]) => v.count === accounts.length));
+}
+
+export function series(accounts, today, count, metric, lag = 0) {
+  const values = totals(accounts);
+  return Array.from({ length: count }, (_, i) => {
+    const day = offset(today, i + 1 - count);
+    const now = values.get(day)?.[metric];
+    const before = lag ? values.get(offset(day, -lag))?.[metric] : 0;
+    return { day, value: now == null || before == null ? null : now - before };
+  });
+}
+
+export function demo(today) {
+  const names = [
+    'Chuyện trên Threads',
+    'Reddit kể gì?',
+    'Data Chuyển Động',
+    'Cờ Hay Mỗi Ngày',
+    'Đố Vui Cùng Su',
+  ];
+  const titles = [
+    [
+      'Lần đầu đi làm, bạn đã tiêu tháng lương đầu tiên thế nào?',
+      'Một lời khuyên bạn ước mình biết sớm hơn',
+    ],
+    ['Ngày tệ nhất lại thành một kỷ niệm đẹp', 'Bí mật của người bạn cùng phòng'],
+    ['Top 10 nền kinh tế lớn nhất thế giới qua 30 năm', 'Cuộc đua thị phần trình duyệt web'],
+    ['Thí hậu chiếu hết trong 3 nước', 'Đòn ghim khiến đối thủ phải đầu hàng'],
+    ['Bạn nhận ra bao nhiêu quốc kỳ trong 15 giây?', 'Đoán tên thành phố qua 3 gợi ý'],
+  ];
+  return names.map((name, i) => {
+    let followers = [42300, 33120, 23560, 18240, 9100][i];
+    const history = Array.from({ length: 97 }, (_, j) => {
+      followers -= Math.round(
+        (100 - i * 16) *
+          (0.7 + Math.sin(j * 2.13 + i) * 0.72 + Math.cos(j * 0.56) * 0.53 + (j % 9 === 4 ? 2.3 : 0)),
+      );
+      return {
+        day: offset(today, -j),
+        followers,
+        likes: followers * (17 + i * 2) + 52000,
+        posts: 156 - i * 17 - Math.floor(j * 0.62),
+      };
+    }).reverse();
+    const videos = Array.from({ length: 2 }, (_, j) => {
+      const views = [87200, 56270, 181320, 135804, 63453][i] - j * 30572;
+      return {
+        id: i + '-' + j,
+        title: titles[i][j],
+        create_time: Date.parse(offset(today, -i - j * 5)) / 1000,
+        view_count: views,
+        like_count: Math.round(views / (8.7 - i * 0.73)),
+        share_count: Math.round(views / 178),
+        comment_count: Math.round(views / 216),
+      };
+    });
+    return { id: String(i), name, history, videos, sample: true };
+  });
+}

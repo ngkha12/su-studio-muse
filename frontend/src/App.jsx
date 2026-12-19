@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Clapperboard, FolderKanban, Settings, Sparkles, X } from 'lucide-react';
+import { ChartNoAxesCombined, Clapperboard, FolderKanban, Settings, Sparkles, X } from 'lucide-react';
 import { api } from './api';
 import MuseTab from './components/MuseTab';
 import AssetsTab from './components/AssetsTab';
@@ -113,12 +113,10 @@ export default function App() {
             })}
           </nav>
 
-          <div className="hidden xl:flex items-center gap-2 text-xs font-mono">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border bg-emerald-500/10 text-emerald-300 border-emerald-500/25">
-              <Sparkles className="w-3 h-3" />
-              Muse AI Render Engine v3
-            </span>
-          </div>
+          <a href="/dashboard" target="_blank" rel="noopener" aria-label="Dashboard"
+            className="inline-flex items-center gap-2 text-xs font-semibold border border-white/15 text-[#C4F82A] rounded-lg p-2 hover:bg-white/10">
+            <ChartNoAxesCombined size={16}/><span className="hidden sm:block">Dashboard</span>
+          </a>
         </div>
       </header>
 

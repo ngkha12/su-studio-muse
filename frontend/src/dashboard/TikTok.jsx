@@ -1,0 +1,369 @@
+import { useMemo, useState } from 'react';
+import {
+  Users,
+  UserPlus,
+  Heart,
+  Clapperboard,
+  Search,
+  ArrowDown,
+  ArrowUp,
+  ChartNoAxesColumn,
+  Crown,
+  Zap,
+  ChevronDown,
+  ExternalLink,
+  Play,
+} from 'lucide-react';
+import { siThreads, siReddit } from 'simple-icons';
+import { demo, format, signed, vnDate, series } from './analytics';
+
+const palette = ['#bcd5ef', '#f4cfa0', '#eab8ae', '#d3c6ea', '#f2c9dc'];
+const metrics = [
+  ['followers', 0, 'Người theo dõi', Users],
+  ['followers', 1, 'Follower ròng · 1 ngày', UserPlus],
+  ['followers', 7, 'Follower ròng · 7 ngày', UserPlus],
+  ['likes', 0, 'Tổng lượt tim', Heart],
+];
+const columns = {
+  view_count: 'Lượt xem',
+  like_count: 'Lượt tim',
+  comment_count: 'Bình luận',
+  share_count: 'Chia sẻ',
+  create_time: 'Ngày đăng',
+};
+const tones = ['var(--blue)', 'var(--orange)', 'var(--purple)', 'var(--rose)'];
+const shortDay = (day) => day.slice(8) + '/' + day.slice(5, 7);
+
+function Picture({ account, index, cover }) {
+  const [failed, setFailed] = useState('');
+  const url = cover ? cover.cover_image_url : account.avatar;
+  const Icon = [null, null, ChartNoAxesColumn, Crown, Zap][index] || Play;
+  return (
+    <span className={cover ? 'art' : 'avatar'} style={{ '--tone': palette[index % 5] }}>
+      {url && failed !== url ? (
+        <img src={url} alt="" onError={() => setFailed(url)} referrerPolicy="no-referrer" />
+      ) : account.sample && index < 2 ? (
+        <svg viewBox="0 0 24 24" fill="currentColor">
+          <path d={(index === 0 ? siThreads : siReddit).path} />
+        </svg>
+      ) : account.sample || cover ? (
+        <Icon />
+      ) : (
+        account.name?.slice(0, 1) || '?'
+      )}
+    </span>
+  );
+}
+
+function Chart({ items, lag, color }) {
+  const [hover, setHover] = useState(null);
+  const values = items.map((d) => d.value).filter((x) => x != null);
+  if (!values.length)
+    return (
+      <div className="empty">
+        {lag
+          ? 'Cần số liệu ở hai ngày cách nhau ' + lag + ' ngày để so sánh.'
+          : 'Chưa có dữ liệu cho khoảng thời gian này.'}
+      </div>
+    );
+  const low = Math.min(...values),
+    high = Math.max(...values);
+  const step = Math.max(1, Math.ceil((high - low) / 4));
+  const bottom = Math.floor((high + low) / 2) - step * 2;
+  const x = (i) => (1000 * i) / (items.length - 1);
+  const y = (n) => 220 - ((n - bottom) * 50) / step;
+  const lines = [];
+  items.forEach(({ value }, i) => {
+    if (value == null) return;
+    if (items[i - 1]?.value == null) lines.push([]);
+    lines.at(-1).push([x(i), y(value)]);
+  });
+  const last = items.findLastIndex((d) => d.value != null);
+  const chosen = hover ?? last;
+  return (
+    <div className="graph" style={{ '--tone': color }}>
+      {[0, 1, 2, 3, 4].map((i) => (
+        <div key={i} className="guide" style={{ top: (20 + i * 50) / 2.4 + '%' }}>
+          <span>{format(bottom + (4 - i) * step)}</span>
+        </div>
+      ))}
+      <svg
+        preserveAspectRatio="none"
+        viewBox="0 0 1000 240"
+        role="img"
+        aria-label={'Từ ' + format(values[0]) + ' đến ' + format(values.at(-1))}
+      >
+        <defs>
+          <linearGradient id="glow" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor={color} stopOpacity=".32" />
+            <stop offset="1" stopColor={color} stopOpacity=".01" />
+          </linearGradient>
+        </defs>
+        {lines.map((points, i) => {
+          const d = 'M' + points.join(' L');
+          return (
+            <g key={i}>
+              <path
+                d={d + ' L' + points.at(-1)[0] + ',240 L' + points[0][0] + ',240 Z'}
+                fill="url(#glow)"
+              />
+              <path
+                d={d}
+                fill="none"
+                stroke={color}
+                strokeWidth="3"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            </g>
+          );
+        })}
+      </svg>
+      {items.map(({ day, value }, i) => (
+        <button
+          key={day}
+          className="point"
+          style={{ left: x(i) / 10 + '%', width: 100 / (items.length - 1) + '%' }}
+          aria-label={day + ' ' + format(value)}
+          onPointerEnter={() => setHover(i)}
+          onPointerLeave={() => setHover(null)}
+          onFocus={() => setHover(i)}
+          onBlur={() => setHover(null)}
+        >
+          {(i === chosen || (items[i - 1]?.value == null && items[i + 1]?.value == null)) &&
+            value != null && <i style={{ top: y(value) / 2.4 + '%' }} />}
+          {hover === i && (
+            <span
+              className="hint"
+              style={{
+                left: i / (items.length - 1) < 0.2 ? '100%' : i / (items.length - 1) > 0.8 ? '0%' : '50%',
+              }}
+            >
+              {shortDay(day)} · {value == null ? 'Chưa có' : lag ? signed(value) : format(value)}
+            </span>
+          )}
+        </button>
+      ))}
+      {Array.from({ length: 7 }, (_, i) => {
+        const j = Math.round((i * (items.length - 1)) / 6);
+        return (
+          <span className="tick" key={i} style={{ left: x(j) / 10 + '%' }}>
+            {shortDay(items[j].day)}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+function Videos({ accounts, selected }) {
+  const [sort, setSort] = useState('like_count');
+  const [asc, setAsc] = useState(false);
+  const [query, setQuery] = useState('');
+  const [limit, setLimit] = useState(10);
+  const videos = accounts
+    .flatMap((a, index) =>
+      selected && a.id !== selected
+        ? []
+        : a.videos.map((v) => ({
+            ...v,
+            account: a,
+            index,
+            label: v.title || v.video_description || 'Video ' + v.id,
+          })),
+    )
+    .filter((v) => (v.label + ' ' + v.account.name).toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((a, b) => (a[sort] - b[sort]) * (asc ? 1 : -1));
+  return (
+    <section className="panel videos">
+      <div className="row section-title">
+        <h2>
+          Hiệu suất video <small>{format(videos.length)}</small>
+        </h2>
+        <label className="search">
+          <Search />
+          <input
+            aria-label="Tìm video"
+            placeholder="Tìm video hoặc kênh"
+            type="search"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setLimit(10);
+            }}
+          />
+        </label>
+      </div>
+      <div className="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Video</th>
+              {Object.entries(columns).map(([key, name]) => (
+                <th key={key} aria-sort={key === sort ? (asc ? 'ascending' : 'descending') : 'none'}>
+                  <button
+                    onClick={() => {
+                      setSort(key);
+                      setAsc(sort === key ? !asc : false);
+                    }}
+                  >
+                    {name}
+                    {sort === key && (asc ? <ArrowUp /> : <ArrowDown />)}
+                  </button>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {videos.slice(0, limit).map((v) => (
+              <tr key={v.id}>
+                <td>
+                  <div className="video">
+                    <Picture account={v.account} index={v.index} cover={v} />
+                    <div>
+                      {v.share_url?.startsWith('https://') ? (
+                        <a href={v.share_url} target="_blank" rel="noreferrer">
+                          {v.label} <ExternalLink />
+                        </a>
+                      ) : (
+                        <strong>{v.label}</strong>
+                      )}
+                      <p>{v.account.name}</p>
+                    </div>
+                  </div>
+                </td>
+                {Object.keys(columns).map((k) => (
+                  <td key={k} className={sort === k ? 'highlight' : ''}>
+                    {k === 'create_time' ? vnDate(v[k] * 1000) : format(v[k])}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {!videos.length && (
+        <p className="empty">{query ? 'Không tìm thấy video phù hợp.' : 'Chưa có video công khai.'}</p>
+      )}
+      {videos.length > limit && (
+        <button className="more btn" onClick={() => setLimit(limit + 20)}>
+          Xem thêm <ChevronDown />
+        </button>
+      )}
+    </section>
+  );
+}
+
+export default function TikTok({ data }) {
+  const { today } = data;
+  const accounts = useMemo(
+    () => (data.accounts.length ? data.accounts : demo(today)),
+    [data.accounts, today],
+  );
+  const [id, setId] = useState('');
+  const chosen = accounts.find((a) => a.id === id);
+  const selected = chosen ? [chosen] : accounts;
+  const [metric, setMetric] = useState(0);
+  const [key, lag, title] = metrics[metric];
+  const [range, setRange] = useState(30);
+  const items = series(selected, today, range, key, lag);
+
+  const latestTotal =
+    series(selected, today, 97, 'followers').findLast((item) => item.value != null)?.day || today;
+  const color = tones[metric];
+  return (
+    <>
+      {accounts.map(
+        (a) =>
+          a.error && (
+            <p className="warning" key={a.id}>
+              {a.name} · {a.error}
+            </p>
+          ),
+      )}
+      {latestTotal !== today && (
+        <p className="warning">
+          Tổng số liệu gần nhất của các kênh đã chọn tính đến {vnDate(latestTotal)}. Hãy đồng bộ để cập nhật
+          hôm nay.
+        </p>
+      )}
+      <div className="kpis panel">
+        {metrics.map(([k, l, label, Icon], i) => {
+          const value = series(selected, l ? today : latestTotal, 1, k, l)[0].value;
+          return (
+            <button
+              key={i}
+              aria-pressed={metric === i}
+              onClick={() => setMetric(i)}
+              style={{ '--tone': tones[i] }}
+            >
+              <span>
+                <Icon />
+                {label}
+              </span>
+              <strong>{l ? signed(value) : format(value)}</strong>
+            </button>
+          );
+        })}
+      </div>
+      <div className="analytics">
+        <section className="panel trend">
+          <div className="section-title row">
+            <div>
+              <h2>{metric === 0 ? 'Tăng trưởng follower' : title}</h2>
+              <p>
+                {chosen?.name || 'Tất cả kênh'} · {lag ? 'Thay đổi ròng' : 'Tổng theo ngày'}
+              </p>
+            </div>
+            <div className="switch">
+              {[7, 30, 90].map((n) => (
+                <button aria-pressed={n === range} onClick={() => setRange(n)} key={n}>
+                  {n} ngày
+                </button>
+              ))}
+            </div>
+          </div>
+          <Chart key={range + '-' + metric + '-' + id} items={items} lag={lag} color={color} />
+        </section>
+        <section className="panel channels">
+          <div className="row section-title">
+            <h2>
+              Kênh TikTok <small>{accounts.length}</small>
+            </h2>
+            <button className="all" aria-pressed={!chosen} onClick={() => setId('')}>
+              Tất cả
+            </button>
+          </div>
+          <div className="channel-list">
+            {accounts.map((a, i) => {
+              const latest = a.history.at(-1);
+              const delta = series([a], today, 1, 'followers', 7)[0].value;
+              return (
+                <button
+                  key={a.id}
+                  aria-pressed={id === a.id}
+                  onClick={() => setId(id === a.id ? '' : a.id)}
+                >
+                  <Picture account={a} index={i} />
+                  <span>
+                    <strong>{a.name || 'Chờ kết nối'}</strong>
+                    <small>{format(latest?.posts)} video</small>
+                  </span>
+                  <span className="channel-stat">
+                    {format(latest?.followers)}
+                    <small
+                      style={{ color: delta == null ? '' : delta < 0 ? 'var(--rose)' : 'var(--blue)' }}
+                    >
+                      {signed(delta)} / 7 ngày
+                    </small>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+      <Videos accounts={accounts} selected={chosen?.id} />
+    </>
+  );
+}

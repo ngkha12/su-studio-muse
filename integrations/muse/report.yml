@@ -1,0 +1,45 @@
+name: Muse work report
+on:
+  repository_dispatch:
+    types: [muse_report]
+
+permissions:
+  contents: write
+
+jobs:
+  receive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Validate and archive JSON
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import base64, datetime, json, os, random, subprocess, time
+          from pathlib import Path
+
+          event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+          report = event["client_payload"]["payload"]
+          agent = report["agent"]
+          if agent not in ("threads", "reddit", "data", "chess", "trivia"):
+              raise ValueError("Unknown agent")
+          if not isinstance(report.get("summary"), str) or not report["summary"].strip():
+              raise ValueError("summary is required")
+          now = datetime.datetime.now(datetime.timezone.utc)
+          report["received_at"] = now.isoformat()
+          path = f'reports/{now:%Y/%m}/{agent}-{os.environ["GITHUB_RUN_ID"]}.json'
+          url = f'repos/{os.environ["GITHUB_REPOSITORY"]}/contents/{path}'
+          content = json.dumps(report, ensure_ascii=False, indent=2).encode()
+          body = json.dumps({"message": f"Report from {agent}",
+                             "content": base64.b64encode(content).decode()})
+          # Parallel reports may advance main while GitHub is updating the tree.
+          for attempt in range(5):
+              result = subprocess.run(["gh", "api", "--silent", "-X", "PUT", url, "--input", "-"],
+                                      input=body, text=True)
+              if result.returncode == 0:
+                  break
+              time.sleep(2 ** attempt + random.random())
+          else:
+              raise RuntimeError("Could not archive report")
+          PY
