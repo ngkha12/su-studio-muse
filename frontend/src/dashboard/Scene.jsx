@@ -206,18 +206,18 @@ function build(canvas, staff, onSelect, labels, control, dark) {
   // MASTER FLOOR PLAN — 6 ARCHITECTURAL ZONES
   // ============================================================================
 
-  // --- ZONE A: EXECUTIVE SUITE (Head Muse 0 + Unified L-Shaped Library & Divider Cabinet) ---
+  // --- ZONE A: EXECUTIVE SUITE (Head Muse 0 + Left-Arm L-Shaped Library, open toward Team) ---
   props.executiveLCabinet();
-  props.certificate(-10.1, 3.12, -5.12, sun, true); // Golden Play Button
-  props.certificate(-10.1, 2.0, -5.12, coral, false);
+  props.certificate(-10.75, 3.12, -5.12, sun, true); // Golden Play Button
+  props.certificate(-10.75, 2.0, -5.12, coral, false);
 
-  const lead = table(-6.3, -0.85, 4.67, 1.92, 0.16);
+  const lead = table(-5.45, -0.88, 4.67, 1.92, 0.16);
   box(lead, ink, 0, 0.74, 0.84, 4.2, 0.71, 0.12, 0.04);
   box(lead, sun, 0, 0.95, 0.91, 4.1, 0.044, 0.04);
   props.deskPhone(lead, 1.68, 1.33, -0.25, -0.3);
-  plants.deskSucculent(-4.5, -0.58, 1.39, white);
+  plants.deskSucculent(-3.65, -0.61, 1.39, white);
 
-  plants.snakePlant(-2.85, 0.48);
+  plants.snakePlant(-9.22, 0.48);
 
   // Executive Reading Lounge (front of Head's desk)
   box(office, dark ? '#8d9bb3' : '#c4d2e3', -7.25, 0.091, 3.4, 5.6, 0.055, 4.25, 0.03);
@@ -239,7 +239,7 @@ function build(canvas, staff, onSelect, labels, control, dark) {
   box(chair, cobalt, 0, 0.92, -0.62, 1.65, 1.35, 0.38, 0.16);
   box(chair, '#5b86c6', 0, 0.74, 0.12, 1.25, 0.32, 1.15, 0.14);
   box(chair, '#e7b35a', 0, 1.12, -0.32, 0.68, 0.62, 0.26, 0.12);
-  plants.monstera(-9.75, 1.25);
+  plants.monstera(-10.15, 2.2);
   lamp(-9.75, 5.2, 0.96);
 
   // --- ZONE B: OPEN TEAM BULLPEN (Muses 1–4) ---
@@ -350,7 +350,7 @@ function build(canvas, staff, onSelect, labels, control, dark) {
   // ============================================================================
   const desks = staff.map(({ color }, i) => {
     const [x, z, angle] = [
-      [-6.46, -1.71, 0.16],
+      [-5.62, -1.74, 0.16],
       [1.09, -1.42, 0],
       [4.98, -1.42, 0],
       [-0.88, 1.73, Math.PI / 2],
@@ -705,8 +705,15 @@ export default function Scene({ staff, select, counts, dark }) {
       setFullscreen(active);
     };
     const onKey = (e) => {
+      const tag = e.target?.tagName;
+      const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable;
       if (e.key === 'Escape' && fullscreen && !document.fullscreenElement && !document.webkitFullscreenElement) {
         setFullscreen(false);
+        return;
+      }
+      if (!typing && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault();
+        control.current.rotate?.(e.key === 'ArrowRight' ? 0.18 : -0.18);
       }
     };
     document.addEventListener('fullscreenchange', syncNative);

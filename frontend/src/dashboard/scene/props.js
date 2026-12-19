@@ -64,24 +64,24 @@ export function createProps(kit, plants, office, dark) {
   }
 
   /**
-   * Unified L-shaped architectural Executive Library & Room-Divider Cabinet:
-   * - Back arm runs along back wall behind Head's desk (x: -9.10 .. -2.47, z: -4.72)
-   * - Side arm connects seamlessly at corner (-2.85, -4.34) and runs forward to z = -0.04,
-   *   cleanly separating Head's office from the Team Bullpen.
-   * - Vertical stiles terminate strictly below the top cap shelf (zero coplanar z-fighting!).
+   * Unified L-shaped architectural Executive Library & Side Cabinet:
+   * - Back arm runs along back wall behind Head's desk (x: -9.60 .. -2.97, z: -4.72)
+   * - Side arm connects seamlessly at the LEFT corner (-9.22, -4.34) and runs forward to z = -0.04,
+   *   framing Chief's corner while keeping Chief <-> Team completely open and connected!
+   * - Vertical stiles terminate strictly below the top cap shelf (zero coplanar z-fighting).
    */
   function executiveLCabinet() {
     const L = group(office, 0, 0, 0);
     const d = 0.76;
 
-    // --- BACK ARM (x = -5.785, w = 6.63 -> spans [-9.10, -2.47], z = -4.72 -> [-5.10, -4.34]) ---
-    const back = group(L, -5.785, 0, -4.72);
+    // --- BACK ARM (x = -6.285, w = 6.63 -> spans [-9.60, -2.97], z = -4.72 -> [-5.10, -4.34]) ---
+    const back = group(L, -6.285, 0, -4.72);
     const bw = 6.63;
     // Closed lower credenza (0.06..1.02) + counter shelf (1.02..1.10)
     box(back, ink, 0, 0.54, 0, bw, 0.96, d, 0.05);
     box(back, top, 0, 1.06, 0.02, bw + 0.06, 0.08, d + 0.06, 0.025);
     for (const hx of [-2.4, -0.8, 0.8, 2.4]) box(back, sun, hx, 0.78, d / 2 + 0.025, 0.04, 0.24, 0.04, 0.01);
-    // Back panel + vertical bay dividers strictly between 1.10 and 2.90 (never poke through top cap 2.90..2.99!)
+    // Back panel + vertical bay dividers strictly between 1.10 and 2.90
     box(back, ink, 0, 2.0, -d / 2 + 0.05, bw - 0.04, 1.8, 0.1, 0.02);
     const bCols = 4;
     const bColW = (bw - 0.14) / bCols;
@@ -135,17 +135,17 @@ export function createProps(kit, plants, office, dark) {
       }
     }
 
-    // --- SIDE ARM (x = -2.85, z: -4.34 .. -0.04 -> len = 4.30, center z = -2.19) ---
-    // Flush against back arm's front edge (z = -4.34) with identical heights & zero overlap!
+    // --- LEFT SIDE ARM (x = -9.22, z: -4.34 .. -0.04 -> len = 4.30, center z = -2.19) ---
+    // Flush against back arm's front edge (z = -4.34) on the LEFT side of Chief's office!
     const sideLen = 4.3;
-    const side = group(L, -2.85, 0, -2.19);
+    const side = group(L, -9.22, 0, -2.19);
     // Closed lower credenza (0.06..1.02) + counter shelf flush at z = -4.29 (zero L-corner overlap!)
     box(side, ink, 0, 0.54, 0, d, 0.96, sideLen, 0.05);
     box(side, top, 0, 1.06, 0.05, d + 0.06, 0.08, sideLen, 0.025);
     for (const face of [-1, 1]) {
       for (const dz of [-1.25, 0, 1.25]) box(side, sun, face * (d / 2 + 0.025), 0.78, dz, 0.04, 0.24, 0.04, 0.01);
     }
-    // Vertical stiles strictly between 1.10 and 2.90 (never poke through top cap 2.90..2.99!)
+    // Vertical stiles strictly between 1.10 and 2.90
     const sCols = 3;
     const sStep = (sideLen - 0.14) / sCols;
     for (let c = 0; c <= sCols; c++) {
@@ -161,7 +161,7 @@ export function createProps(kit, plants, office, dark) {
     for (let r = 0; r < 5; r++) {
       box(side, sun, 0, 2.0, -0.44 + r * 0.22, 0.028, 1.76, 0.028);
     }
-    // Curated display objects visible from both Executive & Team sides
+    // Curated display objects visible from both Executive & Left Studio sides
     for (let b = 0; b < 4; b++) {
       const h = 0.34 + (b % 2) * 0.07;
       box(side, [cobalt, white, coral, sun][b], 0, 1.1 + h / 2, -1.68 + b * 0.13, 0.42, h, 0.1, 0.012);
@@ -173,30 +173,23 @@ export function createProps(kit, plants, office, dark) {
     for (let b = 0; b < 3; b++) {
       box(side, [navy, white, sun][b], 0, 2.54, 1.18 + b * 0.13, 0.4, 0.36, 0.1, 0.012);
     }
-    // Tabletop succulents resting cleanly on the L-cabinet top (y = 2.99)
-    plants.deskSucculent(-2.85, -0.55, 2.99, white);
-    plants.deskSucculent(-7.85, -4.72, 2.99, white);
-    trophy(L, -4.2, 2.99, -4.72, 1.05, sun);
+    // Tabletop succulents & trophy resting cleanly on the L-cabinet top (y = 2.99)
+    plants.deskSucculent(-9.22, -0.55, 2.99, white);
+    plants.deskSucculent(-4.2, -4.72, 2.99, white);
+    trophy(L, -6.9, 2.99, -4.72, 1.05, sun);
     return L;
   }
 
   /**
-   * Rich lived-in studio items for the central island of the Team Table (x=3.0, z=0.84, top y=1.385).
-   * Carefully placed inside x∈[1.2, 4.8], z∈[0.18, 2.25] so all 4 bot monitors & hands stay 100% clear.
+   * Spacious, cleanly separated studio items across the Team Table (x=3.0, z=0.84, top y=1.385).
+   * Every item keeps >= 0.90m center-to-center spacing with zero overlaps against each other or the 4 bots.
    */
   function teamTableProps(cx = 3.0, cz = 0.84, surfaceY = 1.385) {
     const tb = group(office, cx, surfaceY, cz);
 
-    // 1) Central Power & USB Desk Hub strip with subtle status LEDs
-    box(tb, navy, 0, 0.04, 0.02, 1.35, 0.075, 0.28, 0.02);
-    box(tb, metal, 0, 0.08, 0.02, 1.15, 0.015, 0.18, 0.01);
-    for (let i = 0; i < 4; i++) {
-      box(tb, '!#6ef5b8', -0.42 + i * 0.28, 0.088, 0.02, 0.05, 0.015, 0.05);
-    }
-
-    // 2) Architect Studio Desk Lamp (articulated navy arm + warm brass shade + gentle glow)
-    const dl = group(tb, -0.78, 0, -0.26);
-    dl.rotation.y = 0.45;
+    // 1) North-center left (-0.55, -1.55): Architect Studio Desk Lamp
+    const dl = group(tb, -0.55, 0, -1.55);
+    dl.rotation.y = -0.35;
     ball(dl, navy, 0, 0.04, 0, 0.2, 0.045, 0.2);
     const arm1 = box(dl, metal, -0.06, 0.34, 0, 0.04, 0.62, 0.04, 0.01);
     arm1.rotation.z = 0.22;
@@ -207,93 +200,82 @@ export function createProps(kit, plants, office, dark) {
     ball(shade, sun, 0, 0.04, 0, 0.2, 0.14, 0.2);
     ball(shade, '!#fff1c2', 0, -0.02, 0, 0.14, 0.08, 0.14);
     if (dark) {
-      const lampLight = new T.PointLight(0xffd79b, 3.6, 4.2);
+      const lampLight = new T.PointLight(0xffd79b, 3.6, 4.5);
       lampLight.position.set(0.35, 0.58, 0);
       dl.add(lampLight);
     }
 
-    // 3) Desk Phone for the Team Bullpen
-    deskPhone(tb, -1.25, 0, 0.05, 0.28);
+    // 2) North-center right (+0.52, -1.55): Mini Gold Team Trophy
+    trophy(tb, 0.52, 0, -1.55, 0.82, sun);
 
-    // 4) Two Ceramic Pen Cups packed with colorful markers/pens
-    function penCup(px, pz, cupCol) {
-      const pc = group(tb, px, 0, pz);
-      box(pc, cupCol, 0, 0.13, 0, 0.2, 0.26, 0.2, 0.06);
-      const pens = [
-        [-0.04, 0.02, 0.18, 0.12, coral],
-        [0.04, -0.02, -0.14, -0.15, sun],
-        [0.0, 0.04, 0.06, -0.18, white],
-        [-0.03, -0.04, -0.2, 0.08, skyBlue],
-      ];
-      for (const [dx, dz, rz, rx, col] of pens) {
-        const pen = box(pc, col, dx, 0.28, dz, 0.03, 0.26, 0.03, 0.01);
-        pen.rotation.z = rz;
-        pen.rotation.x = rx;
-      }
+    // 3) Center (0.0, -0.22): Slim Power & USB Hub Strip
+    box(tb, navy, 0, 0.04, -0.22, 1.32, 0.075, 0.26, 0.02);
+    box(tb, metal, 0, 0.08, -0.22, 1.12, 0.015, 0.16, 0.01);
+    for (let i = 0; i < 4; i++) {
+      box(tb, '!#6ef5b8', -0.42 + i * 0.28, 0.088, -0.22, 0.05, 0.015, 0.05);
     }
-    penCup(-1.42, 0.55, cobalt);
-    penCup(1.42, -0.45, white);
 
-    // 5) Insulated Tumblers / Water Bottles with straws
-    function tumbler(tx, tz, col) {
-      const tm = group(tb, tx, 0, tz);
-      box(tm, col, 0, 0.21, 0, 0.2, 0.42, 0.2, 0.08);
-      box(tm, navy, 0, 0.43, 0, 0.21, 0.05, 0.21, 0.04);
-      box(tm, white, 0.02, 0.54, 0, 0.025, 0.2, 0.025).rotation.z = -0.15;
+    // 4) West-mid (-1.85, -0.32): Ceramic Pen Cup with markers
+    const pc = group(tb, -1.85, 0, -0.32);
+    box(pc, cobalt, 0, 0.13, 0, 0.2, 0.26, 0.2, 0.06);
+    for (const [dx, dz, rz, rx, col] of [
+      [-0.04, 0.02, 0.18, 0.12, coral],
+      [0.04, -0.02, -0.14, -0.15, sun],
+      [0.0, 0.04, 0.06, -0.18, white],
+      [-0.03, -0.04, -0.2, 0.08, skyBlue],
+    ]) {
+      const pen = box(pc, col, dx, 0.28, dz, 0.03, 0.26, 0.03, 0.01);
+      pen.rotation.z = rz;
+      pen.rotation.x = rx;
     }
-    tumbler(-1.62, -0.52, coral);
-    tumbler(1.62, 0.62, skyBlue);
 
-    // 6) Open Spiral Sketchbook + Sticky Note Pads + Resting Pen
-    const nb = group(tb, -0.48, 0, 0.72);
-    nb.rotation.y = 0.22;
-    box(nb, navy, 0, 0.02, 0, 0.76, 0.03, 0.54, 0.01);
-    box(nb, white, -0.18, 0.04, 0, 0.34, 0.025, 0.48, 0.008);
-    box(nb, white, 0.18, 0.04, 0, 0.34, 0.025, 0.48, 0.008);
-    box(nb, coral, 0.2, 0.065, 0.06, 0.03, 0.03, 0.36, 0.01).rotation.y = 0.45;
-    // Sticky note stacks (sun yellow & coral pink)
-    box(tb, '#f6d56a', 0.18, 0.035, 0.84, 0.22, 0.06, 0.22, 0.01).rotation.y = -0.18;
-    box(tb, '#f2a2b0', 0.42, 0.03, 0.92, 0.22, 0.05, 0.22, 0.01).rotation.y = 0.32;
+    // 5) West-front (-1.92, +0.72): Insulated Tumbler with straw
+    const tm = group(tb, -1.92, 0, 0.72);
+    box(tm, coral, 0, 0.21, 0, 0.2, 0.42, 0.2, 0.08);
+    box(tm, navy, 0, 0.43, 0, 0.21, 0.05, 0.21, 0.04);
+    box(tm, white, 0.02, 0.54, 0, 0.025, 0.2, 0.025).rotation.z = -0.15;
 
-    // 7) Over-Ear Headphones resting on a sleek T-stand
-    const hp = group(tb, 1.32, 0, 0.85);
-    hp.rotation.y = -0.52;
+    // 6) East-mid (+1.78, -0.32): Team Desk Phone
+    deskPhone(tb, 1.78, 0, -0.32, -0.38);
+
+    // 7) East-front (+1.92, +0.75): Over-Ear Headphones on T-stand
+    const hp = group(tb, 1.92, 0, 0.75);
+    hp.rotation.y = -0.58;
     ball(hp, navy, 0, 0.025, 0, 0.18, 0.03, 0.18);
     box(hp, metal, 0, 0.25, 0, 0.045, 0.46, 0.045);
     box(hp, navy, 0, 0.48, 0, 0.26, 0.05, 0.1, 0.02);
-    // Headband arc + earcups
     box(hp, coral, 0, 0.51, 0, 0.34, 0.06, 0.09, 0.03);
     for (const sx of [-0.18, 0.18]) {
       box(hp, coral, sx, 0.38, 0, 0.06, 0.24, 0.08, 0.02);
       ball(hp, navy, sx * 0.95, 0.28, 0, 0.09, 0.13, 0.12);
     }
 
-    // 8) Mini Bluetooth Speaker + Snack Tray with Cookies & Coffee Mug + Mini Team Trophy
-    const spk = group(tb, 0.05, 0, -0.48);
-    spk.rotation.y = -0.15;
-    box(spk, coral, 0, 0.12, 0, 0.56, 0.22, 0.2, 0.06);
-    box(spk, navy, 0, 0.12, 0.095, 0.46, 0.15, 0.03, 0.02);
-    // Snack tray + cookies + mug
-    const tray = group(tb, 0.82, 0, 0.42);
+    // 8) Center-south (0.0, +0.78): Desk Succulent centerpiece with wide breathing room
+    plants.deskSucculent(cx, cz + 0.78, surfaceY, ink);
+
+    // 9) South-left (-1.28, +1.58): Open Spiral Sketchbook + Resting Pen + Sticky Notes
+    const nb = group(tb, -1.28, 0, 1.58);
+    nb.rotation.y = 0.2;
+    box(nb, navy, 0, 0.02, 0, 0.76, 0.03, 0.54, 0.01);
+    box(nb, white, -0.18, 0.04, 0, 0.34, 0.025, 0.48, 0.008);
+    box(nb, white, 0.18, 0.04, 0, 0.34, 0.025, 0.48, 0.008);
+    box(nb, coral, 0.2, 0.065, 0.06, 0.03, 0.03, 0.36, 0.01).rotation.y = 0.45;
+    box(tb, '#f6d56a', -0.62, 0.035, 1.72, 0.22, 0.06, 0.22, 0.01).rotation.y = -0.18;
+
+    // 10) South-center (+0.05, +1.76): Mini Bluetooth Speaker
+    const spk = group(tb, 0.05, 0, 1.76);
+    spk.rotation.y = 0.08;
+    box(spk, coral, 0, 0.11, 0, 0.56, 0.21, 0.2, 0.06);
+    box(spk, navy, 0, 0.11, 0.095, 0.46, 0.14, 0.03, 0.02);
+
+    // 11) South-right (+1.28, +1.58): Snack Tray with Cookies & Coffee Mug
+    const tray = group(tb, 1.28, 0, 1.58);
+    tray.rotation.y = -0.14;
     box(tray, white, 0, 0.025, 0, 0.68, 0.04, 0.48, 0.03);
     ball(tray, sun, -0.14, 0.06, -0.05, 0.1, 0.035, 0.1);
     ball(tray, '#c98842', 0.02, 0.06, 0.06, 0.1, 0.035, 0.1);
     ball(tray, sun, -0.05, 0.09, 0.0, 0.095, 0.035, 0.095);
     box(tray, cobalt, 0.2, 0.13, -0.02, 0.16, 0.2, 0.16, 0.05);
-    // Mini gold trophy & framed team photo stand
-    trophy(tb, 0.92, 0, -0.52, 0.78, sun);
-    const photo = group(tb, 0.56, 0, -0.52);
-    photo.rotation.y = -0.3;
-    photo.rotation.x = -0.2;
-    box(photo, ink, 0, 0.18, 0, 0.34, 0.38, 0.04, 0.015);
-    box(photo, white, 0, 0.18, 0.025, 0.27, 0.3, 0.015);
-    ball(photo, cobalt, -0.05, 0.2, 0.036, 0.06, 0.06, 0.01);
-    ball(photo, coral, 0.06, 0.18, 0.036, 0.055, 0.055, 0.01);
-
-    // 9) Tissue box + Desk Succulent centerpiece
-    box(tb, white, -0.82, 0.1, 0.48, 0.46, 0.18, 0.26, 0.04);
-    box(tb, skyBlue, -0.82, 0.22, 0.48, 0.16, 0.09, 0.04, 0.01).rotation.z = 0.25;
-    plants.deskSucculent(cx, cz + 0.56, surfaceY, ink);
 
     return tb;
   }
