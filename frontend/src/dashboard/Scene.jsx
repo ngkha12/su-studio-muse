@@ -280,6 +280,7 @@ function build(canvas, staff, onSelect, labels, control, dark) {
     box(desk, metal, -0.18, 1, -1.14, 1.56, 1.75, 0.36, 0.18);
     box(desk, color, -0.18, 0.97, -0.7, 1.22, 1.1, 0.78, 0.25);
     const head = group(desk, -0.18, 2.12, -0.64);
+    head.rotation.order = 'YXZ';
     box(head, white, 0, 0, 0, 1.39, 1.08, 1.06, 0.32);
     box(head, '#1c2638', 0, 0, 0.41, 1.22, 0.83, 0.4, 0.19);
     for (const j of [-1, 1]) {
@@ -367,7 +368,13 @@ function build(canvas, staff, onSelect, labels, control, dark) {
     for (let j = 0; j < 3; j++)
       box(desk, j === 1 ? color : white, 0.95, 1.38 + 0.07 * j, 0.95, 0.62, 0.065, 0.4).rotation.y =
         -0.2 + j * 0.12;
-    return { desk, head, hands, arms };
+    // The screen and the head share the same local X axis at every desk.
+    const screen = new T.Vector3(0, 0.65, 0.075);
+    monitor.updateMatrix();
+    screen.applyMatrix4(monitor.matrix);
+    const screenPitch = Math.atan2(head.position.y - screen.y, screen.z - head.position.z);
+    head.rotation.x = screenPitch;
+    return { desk, head, hands, arms, screenPitch };
   });
   const ray = new T.Raycaster();
   function hit(e) {
@@ -387,8 +394,7 @@ function build(canvas, staff, onSelect, labels, control, dark) {
     return obj?.userData.agent;
   }
   canvas.onclick = (e) => {
-    const i = hit(e);
-    if (i != null) onSelect(i);
+    if (!didDrag) onSelect(hit(e) ?? null);
   };
   canvas.onpointermove = (e) => {
     canvas.style.cursor = hit(e) == null ? 'grab' : 'pointer';
@@ -396,6 +402,7 @@ function build(canvas, staff, onSelect, labels, control, dark) {
   let angle = control.current.angle ?? -0.1,
     target = angle,
     dragging,
+    didDrag = false,
     width,
     height,
     frame,
@@ -409,12 +416,15 @@ function build(canvas, staff, onSelect, labels, control, dark) {
   });
   visibility.observe(canvas);
   canvas.onpointerdown = (e) => {
+    didDrag = false;
     if (hit(e) == null) dragging = [e.clientX, target];
   };
   canvas.addEventListener('pointermove', drag);
   function drag(e) {
-    if (e.buttons && dragging)
-      target = T.MathUtils.clamp(dragging[1] + (e.clientX - dragging[0]) * 0.004, -0.34, 0.34);
+    if (!e.buttons || !dragging) return;
+    const dx = e.clientX - dragging[0];
+    if (Math.abs(dx) > 4) didDrag = true;
+    if (didDrag) target = T.MathUtils.clamp(dragging[1] + dx * 0.004, -0.34, 0.34);
   }
   canvas.onpointerup = canvas.onpointerleave = () => {
     dragging = null;
@@ -485,7 +495,8 @@ function build(canvas, staff, onSelect, labels, control, dark) {
     camera.lookAt(0, 1.7, 0);
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
-    desks.forEach(({ head, desk, hands, arms }, i) => {
+    const cameraPitch = -Math.atan2(camera.position.y - 1.7, 20);
+    desks.forEach(({ head, desk, hands, arms, screenPitch }, i) => {
       const active = control.current.index === i;
       const phase = t * 0.001 + i * 1.71;
       const typing = reduce ? 0 : T.MathUtils.smoothstep(Math.sin(phase * 1.15), -0.45, 0.35);
@@ -497,9 +508,11 @@ function build(canvas, staff, onSelect, labels, control, dark) {
         hand.rotation.x = -0.22 * stroke;
       });
       head.position.y = 2.12 + (reduce ? 0 : 0.028 * Math.sin(phase * 2.1));
-      head.rotation.x = typing * 0.09;
-      const look = active ? angle - desk.rotation.y : i >= 3 ? -desk.rotation.y * 0.54 : 0.17;
-      head.rotation.y = reduce ? look : T.MathUtils.lerp(head.rotation.y, look, 0.14);
+      const pitch = active ? cameraPitch : screenPitch + typing * 0.035;
+      const yaw = active ? angle - desk.rotation.y : 0;
+      const turn = reduce ? 1 : 0.18;
+      head.rotation.x = T.MathUtils.lerp(head.rotation.x, pitch, turn);
+      head.rotation.y = T.MathUtils.lerp(head.rotation.y, yaw, turn);
     });
     if (dirty) {
       placeTags();
@@ -528,13 +541,19 @@ function build(canvas, staff, onSelect, labels, control, dark) {
   };
 }
 
-export default function Scene({ staff, index, select, counts, dark }) {
+export default function Scene({ staff, select, counts, dark }) {
   const ref = useRef(),
     labels = useRef([]),
     control = useRef({});
   const [fallback, setFallback] = useState(false);
-  control.current.index = index;
-  control.current.select = select;
+  const [focused, setFocused] = useState(null);
+  function toggleFocus(i) {
+    const next = i === focused ? null : i;
+    setFocused(next);
+    if (next !== null) select(next);
+  }
+  control.current.index = focused;
+  control.current.select = toggleFocus;
   const colors = staff.map((p) => p.color).join();
   useEffect(() => {
     if (!ref.current.getContext('webgl2', { alpha: true, antialias: true })) {
@@ -557,8 +576,8 @@ export default function Scene({ staff, index, select, counts, dark }) {
           ref={(el) => {
             labels.current[i] = el;
           }}
-          aria-pressed={i === index}
-          onClick={() => select(i)}
+          aria-pressed={i === focused}
+          onClick={() => toggleFocus(i)}
         >
           {i === 0 && <Crown />}
           <span>{p.name}</span>

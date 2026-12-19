@@ -102,7 +102,7 @@ Repo nhận báo cáo là [su-studio-reports](https://github.com/ngkha12/su-stud
 
 4. Kiểm tra [Actions](https://github.com/ngkha12/su-studio-reports/actions). Sau khi thành công, bấm **Đồng bộ** hoặc đợi máy chủ tự đọc mỗi 5 phút. Tab đang mở làm mới từ máy chủ mỗi 30 giây. Chọn bản báo cáo trong lịch sử từng Muse. Giao diện đọc tối đa 500 báo cáo gần nhất của toàn bộ nhóm. Kho lưu bản gốc nằm dưới `reports/YYYY/MM/` trên GitHub. Bản sao đã tải về máy vẫn còn nếu file trên GitHub bị xóa.
 
-Số trong bong bóng là số báo cáo chưa đọc của từng Muse trong lịch sử đang hiển thị. Chọn **Đánh dấu đã đọc** để giảm số đếm. Nếu còn báo cáo, nút **Đã đọc, xem tin tiếp** mở bản chưa đọc kế tiếp. Trạng thái lưu trên máy chạy Studio. Báo cáo có nội dung sửa đổi trên GitHub sẽ hiện là chưa đọc sau khi đồng bộ.
+Số trên bảng tên là số báo cáo chưa đọc của từng Muse. Mở báo cáo để đánh dấu đã đọc hoặc bấm **Đánh dấu tất cả đã đọc** để áp dụng cho toàn bộ kho, kể cả các báo cáo nằm ngoài 12 dòng gần nhất. Báo cáo mới hoặc đã sửa sẽ hiện là chưa đọc. Bấm vào Muse hoặc bảng tên để Muse nhìn bạn. Bấm lại hoặc bấm vào vùng trống để Muse quay về màn hình mà vẫn giữ báo cáo đang xem.
 
 ### Cấu hình đọc GitHub trên máy khác
 

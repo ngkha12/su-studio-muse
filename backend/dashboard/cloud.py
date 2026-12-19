@@ -115,21 +115,25 @@ def mark_read(repo, path, sha):
 
 def mark_read_batch(repo, refs=None):
     db_client = client()
+    if refs:
+        requested = {report_ref(repo, path): sha for path, sha in refs}
+        docs = db_client.get_all(list(requested), field_paths=["sha", "read_sha"])
+    else:
+        docs = reports(repo).select(["sha", "read_sha"]).stream()
     batch = db_client.batch()
     changed = 0
-    if refs:
-        for path, sha in refs:
-            ref = report_ref(repo, path)
-            doc = ref.get()
-            if doc.exists and doc.get("sha") == sha and doc.get("read_sha") != sha:
-                batch.update(ref, {"read_sha": sha})
-                changed += 1
-    else:
-        for snap in root().collection("reports").stream():
-            row = snap.to_dict() or {}
-            if row.get("sha") and row.get("read_sha") != row.get("sha"):
-                batch.update(snap.reference, {"read_sha": row["sha"]})
-                changed += 1
+    for snap in docs:
+        row = snap.to_dict() or {}
+        sha = row.get("sha")
+        if not sha or row.get("read_sha") == sha or (refs and requested.get(snap.reference) != sha):
+            continue
+        batch.update(snap.reference, {"read_sha": sha})
+        changed += 1
+        if changed == 499:  # Reserve one write for the dashboard revision.
+            touch(batch)
+            batch.commit()
+            batch = db_client.batch()
+            changed = 0
     if changed:
         touch(batch)
         batch.commit()

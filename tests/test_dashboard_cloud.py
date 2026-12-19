@@ -63,6 +63,31 @@ class CloudDashboardTests(unittest.TestCase):
             self.assertEqual(self.api.put(url+"/staff/chess", headers=headers, json=profile).status_code, 409)
             self.assertEqual(self.api.get(url, headers=headers).json()["staff"][2]["code"], "xyz")
 
+    @patch.object(routes, "_verify_firebase")
+    def test_mark_all_survives_reload_and_only_marks_current_repo(self, _verify):
+        url = "/api/dashboard"
+        headers = {"X-Su-Dashboard": "1", "Authorization": "Bearer test"}
+        repo = github.REPO
+        for i in range(14):
+            self.cloud.save_report(repo, f"{i}.json", f"v{i}", i, "{}")
+        self.cloud.save_report("another/repo", "0.json", "v0", 0, "{}")
+        before = self.api.get(url, headers=headers)
+        headers["If-None-Match"] = before.headers["ETag"]
+        marked = self.api.post(url + "/reports/read-batch", headers=headers, json={"items": []})
+        self.assertEqual(marked.status_code, 200)
+        reloaded = self.api.get(url, headers=headers)
+        self.assertEqual(reloaded.status_code, 200)
+        rows = reloaded.json()["reports"]
+        self.assertEqual(len(rows), 14)
+        self.assertTrue(all(r["_meta"]["read"] for r in rows))
+        self.assertFalse(self.cloud.view("another/repo")["reports"][0]["_meta"]["read"])
+        self.cloud.save_report(repo, "0.json", "v0", 0, "{}")
+        self.cloud.save_report(repo, "1.json", "edited", 1, "{}")
+        self.cloud.save_report(repo, "new.json", "first", 20, "{}")
+        unread = {r["_meta"]["path"] for r in self.api.get(url, headers=headers).json()["reports"]
+                  if not r["_meta"]["read"]}
+        self.assertEqual(unread, {"1.json", "new.json"})
+
     def test_new_instance_and_repeated_migration(self):
         from google.api_core.exceptions import AlreadyExists
         from google.cloud import firestore
