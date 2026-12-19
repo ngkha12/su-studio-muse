@@ -116,11 +116,42 @@ function build(canvas, staff, onSelect, labels, control, dark) {
   box(office, ink, -18.8, 2.19, -5.33, 34.3, 4.23, 0.16);
   for (let i = 0; i < 118; i++) box(office, '#344a6d', -30.0 + i * 0.24, 2.19, -5.2, 0.165, 4.22, 0.12);
   const clock = group(office, -2.83, 3.02, -5.06);
-  ball(clock, sun, 0, 0, 0, 0.76, 0.76, 0.08);
-  ball(clock, white, 0, 0, 0.04, 0.7, 0.7, 0.08);
-  box(clock, navy, 0.17, 0.065, 0.14, 0.42, 0.05, 0.03).rotation.z = 0.4;
-  box(clock, navy, -0.14, 0.21, 0.14, 0.05, 0.56, 0.03).rotation.z = 0.62;
-  ball(clock, sun, 0, 0, 0.17, 0.068);
+  ball(clock, sun, 0, 0, 0, 0.78, 0.78, 0.08);
+  ball(clock, white, 0, 0, 0.04, 0.71, 0.71, 0.08);
+  // 12 vạch giờ quanh mặt đồng hồ
+  for (let m = 0; m < 12; m++) {
+    const a = (m / 12) * Math.PI * 2;
+    const major = m % 3 === 0;
+    const tick = box(
+      clock,
+      major ? navy : metal,
+      Math.sin(a) * 0.57,
+      Math.cos(a) * 0.57,
+      0.11,
+      major ? 0.045 : 0.025,
+      major ? 0.12 : 0.075,
+      0.02,
+    );
+    tick.rotation.z = -a;
+  }
+  // 3 kim xoay quanh tâm thực tế theo giờ Việt Nam (UTC+7)
+  const hourHand = group(clock, 0, 0, 0.13);
+  box(hourHand, navy, 0, 0.17, 0, 0.06, 0.38, 0.025, 0.01);
+  const minuteHand = group(clock, 0, 0, 0.15);
+  box(minuteHand, navy, 0, 0.24, 0, 0.042, 0.54, 0.025, 0.01);
+  const secondHand = group(clock, 0, 0, 0.17);
+  box(secondHand, coral, 0, 0.22, 0, 0.022, 0.62, 0.018);
+  ball(clock, sun, 0, 0, 0.19, 0.068);
+  function updateClockVN() {
+    const vnMs = Date.now() + 7 * 3600000;
+    const sec = (vnMs / 1000) % 60;
+    const min = (vnMs / 60000) % 60;
+    const hr = (vnMs / 3600000) % 12;
+    secondHand.rotation.z = -(sec / 60) * Math.PI * 2;
+    minuteHand.rotation.z = -(min / 60) * Math.PI * 2;
+    hourHand.rotation.z = -(hr / 12) * Math.PI * 2;
+  }
+  updateClockVN();
   function bookcase(x, z, w) {
     const shelf = group(office, x, 0, z);
     box(shelf, ink, 0, 0.82, 0, w, 1.52, 0.82, 0.07);
@@ -504,15 +535,246 @@ function build(canvas, staff, onSelect, labels, control, dark) {
   studioChair(lounge2, 0.1, 2.05, Math.PI, sun);
 
   // Cây xanh & đèn sàn bổ sung quanh chu vi mở rộng
-  plant(19.6, -3.8, 1.3);
+  plant(23.8, -4.1, 1.32);
   plant(21.0, 4.6, 1.22);
   plant(11.4, 8.4, 1.15);
-  plant(-18.6, 2.4, 1.28);
+  plant(-21.8, 1.4, 1.28);
   plant(-16.2, 8.8, 1.18);
-  plant(-2.2, 9.6, 1.08);
+  plant(0.6, 9.6, 1.08);
   lamp(19.4, -0.6, 0.98);
   lamp(-15.0, 0.8, 0.96);
   lamp(10.8, 6.2, 0.94);
+
+  // --- CÁC HẠNG MỤC LẤP KÍN KHOẢNG TRỐNG & CHI TIẾT STUDIO ---
+  // Helper: Cúp giải thưởng (vàng / bạc / đồng)
+  function trophy(parent, x, y, z, s = 1, col = sun) {
+    const tr = group(parent, x, y, z);
+    tr.scale.setScalar(s);
+    box(tr, navy, 0, 0.06, 0, 0.24, 0.12, 0.24, 0.02);
+    box(tr, col, 0, 0.17, 0, 0.08, 0.14, 0.08);
+    box(tr, col, 0, 0.34, 0, 0.24, 0.24, 0.2, 0.06);
+    for (const side of [-1, 1]) {
+      box(tr, col, side * 0.16, 0.36, 0, 0.07, 0.14, 0.04, 0.015);
+    }
+  }
+
+  // Helper: Điện thoại bàn văn phòng
+  function deskPhone(parent, x, y, z, rotY = 0) {
+    const ph = group(parent, x, y, z);
+    ph.rotation.y = rotY;
+    box(ph, navy, 0, 0.07, 0, 0.44, 0.11, 0.36, 0.03);
+    box(ph, '!#8cd1ff', 0.08, 0.135, -0.06, 0.18, 0.02, 0.11, 0.01);
+    for (let r = 0; r < 3; r++)
+      for (let c = 0; c < 3; c++)
+        box(ph, white, 0.02 + c * 0.055, 0.132, 0.04 + r * 0.042, 0.036, 0.02, 0.028);
+    // Ống nghe đặt ngang bên trái máy
+    box(ph, ink, -0.14, 0.15, 0, 0.1, 0.08, 0.36, 0.035);
+    box(ph, navy, -0.14, 0.13, -0.13, 0.11, 0.09, 0.09, 0.03);
+    box(ph, navy, -0.14, 0.13, 0.13, 0.11, 0.09, 0.09, 0.03);
+  }
+
+  // Helper: Khung bằng chứng nhận / giải thưởng treo tường
+  function certificate(x, y, z, accentCol = sun, isAward = false) {
+    const cf = group(office, x, y, z);
+    box(cf, isAward ? sun : ink, 0, 0, 0, 1.15, 0.88, 0.08, 0.025);
+    box(cf, isAward ? navy : white, 0, 0, 0.045, 1.0, 0.74, 0.025);
+    if (isAward) {
+      // Nút Play thưởng kênh
+      box(cf, sun, 0, 0.05, 0.07, 0.44, 0.3, 0.03, 0.06);
+      box(cf, white, 0.02, 0.05, 0.09, 0.14, 0.14, 0.02);
+      box(cf, white, 0, -0.22, 0.07, 0.56, 0.06, 0.02);
+    } else {
+      box(cf, ink, 0, 0.2, 0.065, 0.58, 0.06, 0.015);
+      box(cf, metal, 0, 0.06, 0.065, 0.74, 0.035, 0.015);
+      box(cf, metal, 0, -0.04, 0.065, 0.68, 0.035, 0.015);
+      box(cf, metal, -0.12, -0.14, 0.065, 0.46, 0.035, 0.015);
+      // Con dấu sáp & ruy-băng
+      ball(cf, accentCol, 0.28, -0.18, 0.072, 0.09, 0.09, 0.02);
+      box(cf, coral, 0.28, -0.27, 0.068, 0.06, 0.12, 0.015);
+    }
+  }
+
+  // H) Kệ sách thứ 3 dưới cửa sổ phòng họp + dàn cúp trên các tủ sách
+  bookcase(20.6, -4.75, 4.8);
+  trophy(office, -6.9, 1.67, -4.65, 1.15, sun);
+  trophy(office, -6.2, 1.67, -4.65, 0.95, '#cfd8e3');
+  trophy(office, -5.6, 1.67, -4.65, 0.85, '#d68c59');
+  trophy(office, 3.2, 1.67, -4.75, 1.1, sun);
+  trophy(office, 3.85, 1.67, -4.75, 0.92, '#cfd8e3');
+  trophy(office, 19.3, 1.67, -4.75, 1.2, sun);
+  trophy(office, 20.1, 1.67, -4.75, 1.0, '#cfd8e3');
+  trophy(office, 20.85, 1.67, -4.75, 0.9, '#d68c59');
+  trophy(office, -10.8, 1.67, -4.65, 1.05, sun);
+
+  // I) Chứng nhận & Bằng khen / Nút Play treo tường (cánh trái & cánh phải)
+  certificate(-9.9, 3.1, -5.12, coral, false);
+  certificate(-8.2, 3.1, -5.12, sun, true);
+  certificate(-6.5, 3.1, -5.12, cobalt, false);
+  certificate(24.2, 3.15, -5.36, sun, true);
+  certificate(25.9, 3.15, -5.36, coral, false);
+  certificate(24.2, 2.05, -5.36, cobalt, false);
+  certificate(25.9, 2.05, -5.36, sun, false);
+
+  // J) Khu sau / trái Booth họp: Kệ tổ ong lục giác treo tường + tủ cúp phía dưới
+  const honey = group(office, -20.8, 2.85, -5.1);
+  const hexCenters = [
+    [0, 0],
+    [-0.92, 0],
+    [0.92, 0],
+    [-0.46, 0.8],
+    [0.46, 0.8],
+    [-0.46, -0.8],
+    [0.46, -0.8],
+  ];
+  for (const [idx, [hx, hy]] of hexCenters.entries()) {
+    const cell = group(honey, hx, hy, 0);
+    for (let s = 0; s < 6; s++) {
+      const a = (s * Math.PI) / 3;
+      const edge = box(cell, idx % 2 ? sun : top, Math.cos(a) * 0.44, Math.sin(a) * 0.44, 0.14, 0.06, 0.52, 0.34, 0.015);
+      edge.rotation.z = a;
+    }
+    if (idx === 0) trophy(cell, 0, -0.34, 0.16, 0.82, sun);
+    else if (idx === 1) box(cell, coral, 0, -0.22, 0.16, 0.26, 0.26, 0.26, 0.05);
+    else if (idx === 2) ball(cell, skyBlue, 0, -0.2, 0.16, 0.18, 0.18, 0.18);
+    else if (idx === 3) trophy(cell, 0, -0.34, 0.16, 0.72, '#cfd8e3');
+    else if (idx === 4) box(cell, cobalt, 0, -0.2, 0.16, 0.34, 0.22, 0.2, 0.04);
+    else if (idx === 5) trophy(cell, 0, -0.34, 0.16, 0.72, '#d68c59');
+  }
+  // Tủ trưng bày cúp ngay dưới kệ tổ ong (lấp khoảng trống sau booth)
+  const trophyCab = group(office, -20.8, 0, -4.5);
+  box(trophyCab, ink, 0, 0.65, 0, 3.6, 1.25, 1.05, 0.07);
+  box(trophyCab, top, 0, 1.32, 0, 3.72, 0.12, 1.15, 0.04);
+  trophy(trophyCab, -1.1, 1.38, 0.05, 1.25, sun);
+  trophy(trophyCab, -0.35, 1.38, 0.05, 1.05, '#cfd8e3');
+  trophy(trophyCab, 0.35, 1.38, 0.05, 0.95, '#d68c59');
+  trophy(trophyCab, 1.1, 1.38, 0.05, 1.15, sun);
+
+  // K) Bình nước nóng lạnh (2 máy: 1 cạnh booth trái & 1 cạnh quầy cà phê phải)
+  function waterDispenser(x, z, rotY = 0) {
+    const wd = group(office, x, 0, z);
+    wd.rotation.y = rotY;
+    box(wd, white, 0, 0.85, 0, 0.66, 1.62, 0.66, 0.07);
+    box(wd, navy, 0, 0.42, 0.28, 0.54, 0.62, 0.14, 0.04);
+    box(wd, ink, 0, 1.15, 0.24, 0.52, 0.46, 0.22, 0.04);
+    // 2 vòi nóng (đỏ) & lạnh (xanh) + khay hứng
+    box(wd, coral, -0.12, 1.28, 0.36, 0.07, 0.1, 0.08, 0.02);
+    box(wd, cobalt, 0.12, 1.28, 0.36, 0.07, 0.1, 0.08, 0.02);
+    box(wd, metal, 0, 0.96, 0.34, 0.48, 0.05, 0.16, 0.01);
+    // Bình nước 20L úp ngược phía trên
+    ball(wd, skyBlue, 0, 1.98, 0, 0.26, 0.34, 0.26);
+    ball(wd, 'glass', 0, 2.02, 0, 0.3, 0.4, 0.3);
+    box(wd, cobalt, 0, 1.68, 0, 0.34, 0.12, 0.34, 0.04);
+    // Ống đựng cốc giấy bên hông
+    box(wd, white, 0.38, 1.25, 0.08, 0.14, 0.42, 0.14, 0.04);
+  }
+  waterDispenser(-19.5, -1.6, Math.PI / 2);
+  waterDispenser(12.75, -4.45, 0);
+
+  // L) Đàn Piano đứng (Upright Studio Piano) & ghế đàn ở cánh trái (x = -19.6, z = 4.6)
+  const piano = group(office, -19.6, 0, 4.6);
+  piano.rotation.y = 0.72;
+  box(piano, navy, 0, 1.05, -0.22, 2.7, 2.05, 0.72, 0.08);
+  box(piano, ink, 0, 2.1, -0.22, 2.78, 0.1, 0.78, 0.03);
+  box(piano, navy, 0, 1.06, 0.24, 2.66, 0.26, 0.56, 0.05);
+  for (const sx of [-1.22, 1.22]) box(piano, navy, sx, 0.52, 0.36, 0.18, 1.0, 0.22, 0.04);
+  // Hàng phím trắng & nhóm phím đen chuẩn 2-3
+  box(piano, white, 0, 1.21, 0.34, 2.38, 0.06, 0.34, 0.015);
+  for (let k = 0; k < 18; k++) {
+    if (k % 7 === 2 || k % 7 === 6) continue;
+    box(piano, '#151c2b', -1.04 + k * 0.124, 1.26, 0.25, 0.065, 0.06, 0.2, 0.01);
+  }
+  // Giá nhạc + bản nhạc + 3 pedal vàng đồng
+  box(piano, white, 0, 1.56, 0.17, 0.86, 0.52, 0.03, 0.01).rotation.x = -0.18;
+  for (const px of [-0.22, 0, 0.22]) box(piano, sun, px, 0.14, 0.22, 0.07, 0.05, 0.2, 0.015);
+  // Ghế đàn piano bọc nệm san hô
+  const bench = group(piano, 0, 0, 1.25);
+  for (const dx of [-0.52, 0.52])
+    for (const dz of [-0.24, 0.24]) box(bench, navy, dx, 0.36, dz, 0.1, 0.7, 0.1, 0.02);
+  box(bench, coral, 0, 0.76, 0, 1.26, 0.18, 0.66, 0.06);
+  // Máy đếm nhịp nhỏ trên nóc đàn
+  box(piano, sun, 0.88, 2.32, -0.18, 0.18, 0.34, 0.16, 0.03);
+
+  // M) Bàn Bida (Pool Table) ở khu giải trí trung tâm-trước (x = -3.4, z = 9.4)
+  const pool = group(office, -3.4, 0, 9.4);
+  for (const dx of [-1.7, 1.7])
+    for (const dz of [-0.85, 0.85]) {
+      box(pool, navy, dx, 0.56, dz, 0.26, 1.08, 0.26, 0.05);
+      box(pool, sun, dx, 0.12, dz, 0.28, 0.16, 0.28, 0.03);
+    }
+  box(pool, ink, 0, 1.12, 0, 4.15, 0.34, 2.32, 0.08);
+  box(pool, '#256d5b', 0, 1.27, 0, 3.68, 0.08, 1.86, 0.02);
+  // 6 lỗ bi
+  for (const px of [-1.78, 0, 1.78])
+    for (const pz of [-0.88, 0.88]) ball(pool, '#111827', px, 1.31, pz, 0.14, 0.03, 0.14);
+  // Cụm bi tam giác + bi cái trắng
+  ball(pool, white, -1.05, 1.38, 0.08, 0.085);
+  const rackCols = [sun, cobalt, coral, '#1e293b', skyBlue, coral, sun, cobalt, white, '#a855f7'];
+  let bIdx = 0;
+  for (let row = 0; row < 4; row++) {
+    for (let j = 0; j <= row; j++) {
+      ball(pool, rackCols[bIdx++ % rackCols.length], 0.58 + row * 0.155, 1.38, (j - row / 2) * 0.175, 0.082);
+    }
+  }
+  // 2 cây cơ bida đặt trên thành bàn
+  const cue1 = box(pool, sun, -0.35, 1.36, 1.02, 2.3, 0.045, 0.045, 0.015);
+  cue1.rotation.y = 0.08;
+  const cue2 = box(pool, top, 0.3, 1.36, -1.02, 2.2, 0.045, 0.045, 0.015);
+  cue2.rotation.y = -0.12;
+
+  // N) Bàn Bi-lắc (Foosball Table) ở khu giải trí cánh phải-trước (x = 14.6, z = 9.4)
+  const foos = group(office, 14.6, 0, 9.4);
+  for (const dx of [-1.1, 1.1])
+    for (const dz of [-0.62, 0.62]) box(foos, navy, dx, 0.52, dz, 0.16, 1.02, 0.16, 0.03);
+  box(foos, ink, 0, 1.12, 0, 2.65, 0.38, 1.52, 0.07);
+  box(foos, '#3a7d5c', 0, 1.23, 0, 2.38, 0.06, 1.28, 0.01);
+  box(foos, white, 0, 1.265, 0, 0.04, 0.01, 1.26);
+  // Khung thành 2 đầu
+  for (const gx of [-1.24, 1.24]) box(foos, navy, gx, 1.24, 0, 0.12, 0.22, 0.48, 0.02);
+  // 6 thanh thép ngang + tay cầm + cầu thủ 2 đội (san hô vs xanh dương)
+  const rodXs = [-0.95, -0.57, -0.19, 0.19, 0.57, 0.95];
+  rodXs.forEach((rx, rIdx) => {
+    const isRed = rIdx % 2 === 0;
+    box(foos, metal, rx, 1.36, 0, 0.035, 0.035, 2.18);
+    box(foos, isRed ? coral : cobalt, rx, 1.36, isRed ? 1.12 : -1.12, 0.08, 0.08, 0.22, 0.02);
+    const players = rIdx === 0 || rIdx === 5 ? [0] : [-0.36, 0, 0.36];
+    for (const pz of players) {
+      box(foos, isRed ? coral : cobalt, rx, 1.35, pz, 0.09, 0.2, 0.09, 0.02);
+      ball(foos, white, rx, 1.48, pz, 0.055);
+    }
+  });
+  ball(foos, white, 0, 1.29, 0, 0.055);
+
+  // O) Lối đi lát gạch / Pathway gần camera nhất chạy ngang toàn studio (z = 13.4)
+  const path = group(office, 0, 0, 13.4);
+  box(path, dark ? '#7e8ba4' : '#cbd6e6', 0, 0.075, 0, 72, 0.05, 2.8, 0.02);
+  for (const dz of [-1.42, 1.42]) {
+    box(path, ink, 0, 0.095, dz, 72, 0.07, 0.14);
+    box(path, sun, 0, 0.135, dz, 72, 0.025, 0.05);
+  }
+  // Các phiến đá bước chân dọc pathway & cột đèn lùn dẫn lối
+  for (let p = -14; p <= 14; p++) {
+    box(path, dark ? '#99a7be' : '#e8eef5', p * 2.35, 0.105, 0, 1.75, 0.03, 2.15, 0.04);
+  }
+  for (const bx of [-18, -10.5, -3, 4.5, 12, 19.5]) {
+    const bol = group(path, bx, 0.08, 1.78);
+    box(bol, navy, 0, 0.38, 0, 0.22, 0.72, 0.22, 0.05);
+    box(bol, '!#ffe6ad', 0, 0.64, 0, 0.24, 0.14, 0.24, 0.03);
+    box(bol, sun, 0, 0.75, 0, 0.24, 0.05, 0.24, 0.02);
+  }
+  // Bồn cây dài trang trí dọc rìa ngoài lối đi
+  for (const px of [-14.2, -6.8, 0.8, 8.2, 15.8]) {
+    const pl = group(path, px, 0.08, 2.05);
+    box(pl, white, 0, 0.32, 0, 3.2, 0.58, 0.72, 0.1);
+    box(pl, ink, 0, 0.58, 0, 3.0, 0.08, 0.56, 0.03);
+    for (let j = 0; j < 7; j++) {
+      ball(pl, ['#4f7a5c', '#6a8f66', '#89a079'][j % 3], -1.2 + j * 0.4, 0.86 + (j % 2) * 0.12, 0, 0.26, 0.32, 0.24);
+    }
+  }
+
+  // Đặt điện thoại bàn ở phòng họp, booth cách âm & kệ thiết bị trái
+  deskPhone(meet, 1.55, 1.35, 0.42, -0.35);
+  deskPhone(booth, 0.75, 1.3, 0.55, -Math.PI / 2);
+  deskPhone(credenza, 0.12, 1.5, 0, Math.PI / 2);
   function table(x, z, w, d, angle) {
     const t = group(office, x, 0.055, z);
     t.rotation.y = angle;
@@ -528,6 +790,7 @@ function build(canvas, staff, onSelect, labels, control, dark) {
   const lead = table(-5, -0.91, 4.67, 1.92, 0.21);
   box(lead, ink, 0, 0.74, 0.84, 4.2, 0.71, 0.12, 0.04);
   box(lead, sun, 0, 0.95, 0.91, 4.1, 0.044, 0.04);
+  deskPhone(lead, 1.68, 1.33, -0.25, -0.3);
   table(3, 0.84, 7.64, 4.46, 0);
   plant(3, 1.46, 0.56, 1.39);
   const desks = staff.map(({ color }, i) => {
@@ -781,10 +1044,11 @@ function build(canvas, staff, onSelect, labels, control, dark) {
     camera.right = (half * width) / height;
     camera.left = -camera.right;
     camera.position.set(22 * Math.sin(angle), 17.5, 22 * Math.cos(angle));
-    camera.lookAt(0, 1.7, T.MathUtils.clamp((zoom - 1) / 0.28, 0, 1) * 1.1);
+    camera.lookAt(0, 1.7, T.MathUtils.clamp((zoom - 1) / 0.28, 0, 1) * 1.5);
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
     const cameraPitch = -Math.atan2(camera.position.y - 1.7, 22);
+    updateClockVN();
     if (!reduce) {
       for (const fan of fans) {
         fan.blades.rotation.z = t * 0.011 + fan.phase;
