@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { series, offset, demo, totalViews, viewSeries } from '../frontend/src/dashboard/analytics.js';
+import { series, offset, demo, totalViews, viewSeries, videoTotals } from '../frontend/src/dashboard/analytics.js';
 
 test('Vietnam dates across new year, including missing samples and follower losses', () => {
   const today = '2026-01-01';
@@ -37,4 +37,8 @@ test('five demo accounts have independent full 90 day weekly trends', () => {
   assert.equal(views.at(-1).value, totalViews(accounts));
   assert.equal(totalViews([{ videos: [] }]), null);
   assert.ok(viewSeries([{ videos: [] }], today, 7).every((p) => p.value === null));
+  const allVideos = accounts.flatMap((a) => a.videos);
+  const sum = videoTotals(allVideos);
+  assert.equal(sum.view_count, totalViews(accounts));
+  assert.ok(sum.like_count > 0 && sum.comment_count > 0 && sum.share_count > 0);
 });

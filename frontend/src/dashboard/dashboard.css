@@ -596,6 +596,26 @@
   & tr:hover {
     background: var(--soft);
   }
+  & tr.summary-row,
+  & tr.summary-row:hover {
+    background: color-mix(in srgb, var(--accent) 7%, var(--soft));
+  }
+  & tr.summary-row td {
+    font-weight: 700;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+    border-bottom: 1px solid var(--edge);
+  }
+  & tr.summary-row td.highlight {
+    color: var(--accent);
+  }
+  .summary-count {
+    display: inline-block;
+    margin-left: 8px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--muted);
+  }
   & th:first-child,
   & td:first-child {
     text-align: left;

@@ -52,6 +52,17 @@ export function totalViews(accounts) {
   return found ? sum : null;
 }
 
+export function videoTotals(videos) {
+  const sum = { view_count: 0, like_count: 0, comment_count: 0, share_count: 0 };
+  for (const v of videos) {
+    for (const key of Object.keys(sum)) {
+      const n = Number(v[key]);
+      if (Number.isFinite(n)) sum[key] += n;
+    }
+  }
+  return sum;
+}
+
 export function viewSeries(accounts, today, count) {
   const dated = [];
   for (const a of accounts) {

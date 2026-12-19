@@ -16,7 +16,7 @@ import {
   Play,
 } from 'lucide-react';
 import { siThreads, siReddit } from 'simple-icons';
-import { demo, format, signed, vnDate, series, totalViews, viewSeries } from './analytics';
+import { demo, format, signed, vnDate, series, totalViews, viewSeries, videoTotals } from './analytics';
 
 const palette = ['#bcd5ef', '#f4cfa0', '#eab8ae', '#d3c6ea', '#f2c9dc'];
 const metrics = [
@@ -175,6 +175,7 @@ function Videos({ accounts, selected }) {
     )
     .filter((v) => (v.label + ' ' + v.account.name).toLowerCase().includes(query.trim().toLowerCase()))
     .sort((a, b) => (a[sort] - b[sort]) * (asc ? 1 : -1));
+  const totals = videoTotals(videos);
   return (
     <section className="panel videos">
       <div className="row section-title">
@@ -216,6 +217,19 @@ function Videos({ accounts, selected }) {
             </tr>
           </thead>
           <tbody>
+            {videos.length > 0 && (
+              <tr className="summary-row">
+                <td>
+                  <strong>Tổng cộng</strong>
+                  <span className="summary-count">{format(videos.length)} video</span>
+                </td>
+                {Object.keys(columns).map((k) => (
+                  <td key={k} className={sort === k ? 'highlight' : ''}>
+                    {k === 'create_time' ? '—' : format(totals[k])}
+                  </td>
+                ))}
+              </tr>
+            )}
             {videos.slice(0, limit).map((v) => (
               <tr key={v.id}>
                 <td>
