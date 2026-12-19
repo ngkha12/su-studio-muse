@@ -206,11 +206,10 @@ function build(canvas, staff, onSelect, labels, control, dark) {
   // MASTER FLOOR PLAN — 6 ARCHITECTURAL ZONES
   // ============================================================================
 
-  // --- ZONE A: EXECUTIVE SUITE (Head Muse 0 + Tall Room-Divider Cabinet) ---
-  props.studioBookcase(-6.5, -4.72, 5.2, true); // Full-height 4-tier executive library
+  // --- ZONE A: EXECUTIVE SUITE (Head Muse 0 + Unified L-Shaped Library & Divider Cabinet) ---
+  props.executiveLCabinet();
   props.certificate(-10.1, 3.12, -5.12, sun, true); // Golden Play Button
   props.certificate(-10.1, 2.0, -5.12, coral, false);
-  props.certificate(-2.85, 3.12, -5.12, cobalt, false);
 
   const lead = table(-6.3, -0.85, 4.67, 1.92, 0.16);
   box(lead, ink, 0, 0.74, 0.84, 4.2, 0.71, 0.12, 0.04);
@@ -218,9 +217,7 @@ function build(canvas, staff, onSelect, labels, control, dark) {
   props.deskPhone(lead, 1.68, 1.33, -0.25, -0.3);
   plants.deskSucculent(-4.5, -0.58, 1.39, white);
 
-  // Tall architectural room-divider cabinet directly to the right of Head's desk!
-  props.tallDivider(-2.85, -1.75, 3.35);
-  plants.snakePlant(-2.85, 0.38);
+  plants.snakePlant(-2.85, 0.48);
 
   // Executive Reading Lounge (front of Head's desk)
   box(office, dark ? '#8d9bb3' : '#c4d2e3', -7.25, 0.091, 3.4, 5.6, 0.055, 4.25, 0.03);
@@ -254,7 +251,7 @@ function build(canvas, staff, onSelect, labels, control, dark) {
 
   box(office, dark ? '#8796ad' : '#d2dceb', 3.0, 0.085, 1.15, 10.6, 0.05, 7.2, 0.03);
   table(3.0, 0.84, 7.64, 4.46, 0);
-  plants.deskSucculent(3.0, 1.46, 1.39, ink);
+  props.teamTableProps(3.0, 0.84, 1.385);
   lamp(8.8, -1.75, 0.98);
   plants.monstera(8.75, 4.55);
 
