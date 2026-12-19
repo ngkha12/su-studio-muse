@@ -113,6 +113,28 @@ def mark_read(repo, path, sha):
     _mark(client().transaction(), report_ref(repo, path), sha)
 
 
+def mark_read_batch(repo, refs=None):
+    db_client = client()
+    batch = db_client.batch()
+    changed = 0
+    if refs:
+        for path, sha in refs:
+            ref = report_ref(repo, path)
+            doc = ref.get()
+            if doc.exists and doc.get("sha") == sha and doc.get("read_sha") != sha:
+                batch.update(ref, {"read_sha": sha})
+                changed += 1
+    else:
+        for snap in root().collection("reports").stream():
+            row = snap.to_dict() or {}
+            if row.get("sha") and row.get("read_sha") != row.get("sha"):
+                batch.update(snap.reference, {"read_sha": row["sha"]})
+                changed += 1
+    if changed:
+        touch(batch)
+        batch.commit()
+
+
 def save_report(repo, path, sha, stamp, payload):
     ref = report_ref(repo, path)
     batch = client().batch()

@@ -225,6 +225,18 @@ export default function Dashboard() {
   const [modal, setModal] = useState(false);
   const running = useRef(false);
   const revision = useRef(null);
+  const pendingReads = useRef(new Set());
+  const applyPendingReads = (payload) => {
+    if (!payload?.reports || !pendingReads.current.size) return payload;
+    return {
+      ...payload,
+      reports: payload.reports.map((r) =>
+        pendingReads.current.has(r._meta.path + '::' + r._meta.sha)
+          ? { ...r, _meta: { ...r._meta, read: true } }
+          : r,
+      ),
+    };
+  };
   useEffect(() => watchAuth((u) => setUser(u || null)), []);
   async function run(fn, quiet = false) {
     if (running.current) return;
@@ -234,7 +246,7 @@ export default function Dashboard() {
       const result = await fn();
       if (result) {
         revision.current = result.revision;
-        setData(result);
+        setData(applyPendingReads(result));
       }
       if (!quiet) setError('');
       return true;
@@ -244,6 +256,62 @@ export default function Dashboard() {
     } finally {
       running.current = false;
       setBusy(false);
+    }
+  }
+  async function markRead(path, sha) {
+    const key = path + '::' + sha;
+    if (pendingReads.current.has(key)) return;
+    pendingReads.current.add(key);
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            reports: prev.reports.map((r) =>
+              r._meta.path === path && r._meta.sha === sha ? { ...r, _meta: { ...r._meta, read: true } } : r,
+            ),
+          }
+        : prev,
+    );
+    try {
+      const result = await request('/reports/read', 'POST', { path, sha });
+      pendingReads.current.delete(key);
+      if (result) {
+        revision.current = result.revision;
+        setData(applyPendingReads(result));
+      }
+    } catch (e) {
+      pendingReads.current.delete(key);
+      setError(e.message);
+    }
+  }
+  async function markReadBatch(items = []) {
+    const targets = items.length
+      ? items
+      : (data?.reports || []).filter((r) => !r._meta.read).map((r) => ({ path: r._meta.path, sha: r._meta.sha }));
+    if (!targets.length) return;
+    const keys = targets.map((t) => t.path + '::' + t.sha);
+    keys.forEach((k) => pendingReads.current.add(k));
+    const keySet = new Set(keys);
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            reports: prev.reports.map((r) =>
+              keySet.has(r._meta.path + '::' + r._meta.sha) ? { ...r, _meta: { ...r._meta, read: true } } : r,
+            ),
+          }
+        : prev,
+    );
+    try {
+      const result = await request('/reports/read-batch', 'POST', { items });
+      keys.forEach((k) => pendingReads.current.delete(k));
+      if (result) {
+        revision.current = result.revision;
+        setData(applyPendingReads(result));
+      }
+    } catch (e) {
+      keys.forEach((k) => pendingReads.current.delete(k));
+      setError(e.message);
     }
   }
   useEffect(() => {
@@ -380,6 +448,8 @@ export default function Dashboard() {
             data={data}
             busy={busy}
             save={(id, profile) => run(() => request('/staff/' + id, 'PUT', profile))}
+            markRead={markRead}
+            markReadBatch={markReadBatch}
           />
         ) : (
           <>

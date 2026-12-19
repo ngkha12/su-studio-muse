@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from 'react';
-import { Pencil, Github, Clock3, ArrowUpRight, Bot, Crown } from 'lucide-react';
+import { Pencil, Github, Clock3, ArrowUpRight, Bot, Crown, CheckCheck, CheckSquare, Square } from 'lucide-react';
 import { Modal } from './Modal';
 import { vnDate } from './analytics';
 
@@ -123,7 +123,7 @@ function Editor({ person, save, busy, close }) {
   );
 }
 
-function Detail({ report }) {
+function Detail({ report, onMarkRead }) {
   const { _meta, agent, received_at, summary, content, markdown, body, status, test, to, ...rest } = report;
   const md = [content, markdown, body].find((v) => typeof v === 'string' && v.trim());
   const labels = { done: 'Đã hoàn thành', next: 'Tiếp theo', metrics: 'Kết quả', blockers: 'Vướng mắc' };
@@ -138,6 +138,16 @@ function Detail({ report }) {
         <span className="meta-tag">@{agent}</span>
         {status && <span className="meta-tag accent">{display(status)}</span>}
         {test === true && <span className="meta-tag">Thử nghiệm</span>}
+        {!_meta.read && onMarkRead && (
+          <button
+            type="button"
+            className="mark-one"
+            onClick={() => onMarkRead(_meta.path, _meta.sha)}
+          >
+            <CheckCheck />
+            Đánh dấu đã đọc
+          </button>
+        )}
       </div>
       <div className="report-body">
         {summary && <h3>{summary}</h3>}
@@ -170,21 +180,59 @@ function Detail({ report }) {
 
 const owns = (person, agent) => agent === (person.code || person.id) || agent === person.id;
 
-export default function Office({ data, save, busy, dark }) {
+export default function Office({ data, save, busy, dark, markRead, markReadBatch }) {
   const [index, setIndex] = useState(0);
   const [editing, setEditing] = useState(false);
   const [path, setPath] = useState(null);
+  const [selecting, setSelecting] = useState(false);
+  const [selectedPaths, setSelectedPaths] = useState([]);
   const { staff, github, reports } = data;
   const person = staff[index];
-  const counts = staff.map((p) => reports.filter((r) => owns(p, r.agent)).length);
+  // Số thông báo (callout) trên mỗi Muse chỉ đếm báo cáo CHƯA ĐỌC.
+  const counts = staff.map((p) => reports.filter((r) => owns(p, r.agent) && !r._meta.read).length);
+  const unreadTotal = reports.filter((r) => !r._meta.read).length;
+  const feedItems = reports.slice(0, 12);
+  const readIfUnread = (r) => {
+    if (r && !r._meta.read && markRead) markRead(r._meta.path, r._meta.sha);
+  };
   const select = (i) => {
     setIndex(i);
     setPath(null);
+    const latest = reports.find((r) => owns(staff[i], r.agent));
+    readIfUnread(latest);
   };
   const history = reports.filter((r) => owns(person, r.agent));
   const report = history.find((r) => r._meta.path === path) || history[0];
   const findStaff = (agent) => staff.findIndex((p) => owns(p, agent));
   const color = (agent) => staff[findStaff(agent)]?.color;
+  const selectedSet = new Set(selectedPaths);
+  const allFeedSelected = feedItems.length > 0 && feedItems.every((r) => selectedSet.has(r._meta.path));
+  const selectedUnread = reports.filter((r) => selectedSet.has(r._meta.path) && !r._meta.read);
+
+  const toggleSelectItem = (itemPath) => {
+    setSelectedPaths((prev) =>
+      prev.includes(itemPath) ? prev.filter((p) => p !== itemPath) : [...prev, itemPath],
+    );
+  };
+  const toggleSelectAll = () => {
+    setSelectedPaths(allFeedSelected ? [] : feedItems.map((r) => r._meta.path));
+  };
+  const exitSelect = () => {
+    setSelecting(false);
+    setSelectedPaths([]);
+  };
+  const handleMarkSelectedOrAll = async () => {
+    if (!markReadBatch) return;
+    if (selecting && selectedPaths.length > 0 && !allFeedSelected) {
+      const items = selectedUnread.map((r) => ({ path: r._meta.path, sha: r._meta.sha }));
+      if (items.length) await markReadBatch(items);
+      exitSelect();
+    } else if (unreadTotal > 0) {
+      await markReadBatch([]);
+      exitSelect();
+    }
+  };
+
   return (
     <>
       {github.error && <p className="warning">{github.error}</p>}
@@ -221,17 +269,22 @@ export default function Office({ data, save, busy, dark }) {
                 <select
                   aria-label="Lịch sử báo cáo"
                   value={report._meta.path}
-                  onChange={(e) => setPath(e.target.value)}
+                  onChange={(e) => {
+                    const nextPath = e.target.value;
+                    setPath(nextPath);
+                    readIfUnread(history.find((r) => r._meta.path === nextPath));
+                  }}
                 >
                   {history.map((r, i) => (
                     <option key={r._meta.path} value={r._meta.path}>
+                      {!r._meta.read ? '● ' : ''}
                       {i === 0 ? 'Mới nhất · ' : ''}
                       {vnDate(r.received_at, true)} · {(r.summary || r.content || '').slice(0, 45)}
                     </option>
                   ))}
                 </select>
               )}
-              <Detail report={report} />
+              <Detail report={report} onMarkRead={markRead} />
             </>
           ) : (
             <div className="empty">
@@ -250,25 +303,90 @@ export default function Office({ data, save, busy, dark }) {
       </div>
       <section className="panel feed">
         <div className="row section-title">
-          <h2>Luồng báo cáo</h2>
+          <div className="feed-title">
+            <h2>Luồng báo cáo</h2>
+            {unreadTotal > 0 && <span className="unread-pill">{unreadTotal} chưa đọc</span>}
+          </div>
+          {reports.length > 0 && (
+            <div className="feed-actions">
+              {selecting ? (
+                <>
+                  <button type="button" className="btn subtle" onClick={toggleSelectAll}>
+                    {allFeedSelected ? 'Bỏ chọn tất cả' : 'Chọn tất cả'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn subtle"
+                    disabled={selectedPaths.length > 0 && !allFeedSelected ? selectedUnread.length === 0 : unreadTotal === 0}
+                    onClick={handleMarkSelectedOrAll}
+                  >
+                    <CheckCheck />
+                    {selectedPaths.length > 0 && !allFeedSelected
+                      ? `Đánh dấu đã đọc (${selectedUnread.length})`
+                      : 'Đánh dấu tất cả đã đọc'}
+                  </button>
+                  <button type="button" className="btn subtle" onClick={exitSelect}>
+                    Xong
+                  </button>
+                </>
+              ) : (
+                <>
+                  {unreadTotal > 0 && (
+                    <button type="button" className="btn subtle" onClick={handleMarkSelectedOrAll}>
+                      <CheckCheck />
+                      Đánh dấu tất cả đã đọc
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn subtle"
+                    onClick={() => {
+                      setSelecting(true);
+                      setSelectedPaths([]);
+                    }}
+                  >
+                    <CheckSquare />
+                    Chọn
+                  </button>
+                </>
+              )}
+            </div>
+          )}
         </div>
         {reports.length ? (
           <ol>
-            {reports.slice(0, 12).map((r) => {
+            {feedItems.map((r) => {
               const i = findStaff(r.agent);
               const preview = r.summary || (typeof r.content === 'string' ? r.content.split('\n')[0] : '');
+              const isSelected = selectedSet.has(r._meta.path);
               return (
                 <li key={r._meta.path}>
                   <button
-                    aria-current={report === r ? 'true' : undefined}
+                    type="button"
+                    className={selecting && isSelected ? 'selected' : undefined}
+                    aria-current={!selecting && report === r ? 'true' : undefined}
                     onClick={() => {
+                      if (selecting) {
+                        toggleSelectItem(r._meta.path);
+                        return;
+                      }
                       if (i >= 0) setIndex(i);
                       setPath(r._meta.path);
+                      readIfUnread(r);
                     }}
                   >
-                    <i style={{ background: color(r.agent) || 'var(--accent)' }} />
+                    {selecting ? (
+                      <span className="feed-check" aria-hidden="true">
+                        {isSelected ? <CheckSquare /> : <Square />}
+                      </span>
+                    ) : (
+                      <i style={{ background: color(r.agent) || 'var(--accent)' }} />
+                    )}
                     <span>
-                      <strong>{staff[i]?.name || r.agent}</strong>
+                      <strong>
+                        {staff[i]?.name || r.agent}
+                        {!r._meta.read && <span className="dot" title="Chưa đọc" aria-label="Chưa đọc" />}
+                      </strong>
                       <small>{preview}</small>
                     </span>
                     <time>{vnDate(r.received_at, true)}</time>

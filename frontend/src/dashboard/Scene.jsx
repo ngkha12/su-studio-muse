@@ -552,8 +552,8 @@ export default function Scene({ staff, index, select, counts, dark }) {
         <button
           key={p.id}
           className="tag"
-          aria-label={p.name + ', ' + counts[i] + ' báo cáo'}
-          title={p.name + ' · ' + counts[i] + ' báo cáo'}
+          aria-label={p.name + (counts[i] > 0 ? ', ' + counts[i] + ' báo cáo chưa đọc' : ', đã đọc hết')}
+          title={p.name + (counts[i] > 0 ? ' · ' + counts[i] + ' chưa đọc' : ' · Đã đọc hết')}
           ref={(el) => {
             labels.current[i] = el;
           }}
@@ -562,7 +562,7 @@ export default function Scene({ staff, index, select, counts, dark }) {
         >
           {i === 0 && <Crown />}
           <span>{p.name}</span>
-          {counts[i] > 0 && <b>{counts[i]}</b>}
+          {counts[i] > 0 && <b className="unread">{counts[i]}</b>}
         </button>
       ))}
       {!fallback && (

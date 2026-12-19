@@ -778,6 +778,27 @@
     font-size: 12px;
     color: var(--muted);
   }
+  .mark-one {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 99px;
+    border: 1px solid var(--edge);
+    background: var(--panel);
+    color: var(--text);
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+  .mark-one:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .mark-one svg {
+    width: 13px;
+    height: 13px;
+  }
   .meta-tag {
     display: inline-flex;
     align-items: center;
@@ -1000,6 +1021,56 @@
     height: 7px;
     border-radius: 50%;
     background: var(--unread);
+    flex-shrink: 0;
+  }
+  .feed-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .unread-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 99px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: white;
+    background: var(--unread);
+  }
+  &[data-theme='dark'] .unread-pill {
+    color: #1a1020;
+  }
+  .feed-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .feed-actions .btn.subtle {
+    height: 32px;
+    padding: 0 11px;
+    font-size: 12px;
+  }
+  .feed-actions .btn.subtle svg {
+    width: 14px;
+    height: 14px;
+  }
+  .feed li button.selected {
+    background: var(--soft);
+  }
+  .feed-check {
+    display: inline-flex;
+    align-items: center;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+  .feed li button.selected .feed-check {
+    color: var(--accent);
+  }
+  .feed-check svg {
+    width: 16px;
+    height: 16px;
   }
   & dialog h3 {
     font-size: 14px;

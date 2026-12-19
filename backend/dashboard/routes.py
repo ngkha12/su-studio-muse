@@ -130,9 +130,20 @@ class ReportRef(BaseModel):
     sha: str
 
 
+class ReportBatchRef(BaseModel):
+    items: list[ReportRef] = Field(default_factory=list, max_length=500)
+
+
 @router.post("/reports/read")
 async def mark_read(ref: ReportRef):
     await asyncio.to_thread(store.backend().mark_read, github.REPO, ref.path, ref.sha)
+    return await overview()
+
+
+@router.post("/reports/read-batch")
+async def mark_read_batch(body: ReportBatchRef):
+    refs = [(item.path, item.sha) for item in body.items] or None
+    await asyncio.to_thread(store.backend().mark_read_batch, github.REPO, refs)
     return await overview()
 
 

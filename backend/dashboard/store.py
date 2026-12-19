@@ -124,6 +124,18 @@ def mark_read(repo, path, sha):
                     (repo, path, sha))
 
 
+def mark_read_batch(repo, refs=None):
+    with db() as con:
+        if refs:
+            con.executemany("""INSERT OR REPLACE INTO report_reads(repo,path,sha)
+                               SELECT repo,path,sha FROM reports WHERE repo=? AND path=? AND sha=?""",
+                            [(repo, path, sha) for path, sha in refs])
+        else:
+            con.execute("""INSERT OR REPLACE INTO report_reads(repo,path,sha)
+                           SELECT repo,path,sha FROM reports WHERE repo=?""",
+                        (repo,))
+
+
 def credentials(account=None):
     with db() as con:
         return [json.loads(row[0]) for row in con.execute(

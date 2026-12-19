@@ -142,4 +142,8 @@ class DashboardTest(unittest.TestCase):
             with store.db() as con:
                 con.execute("UPDATE reports SET sha='revised'")
             self.assertFalse(store.view(repo)["reports"][0]["_meta"]["read"])
+            # Đánh dấu tất cả đã đọc bằng read-batch (items rỗng = toàn bộ)
+            res_all = self.client.post(URL + "/reports/read-batch", headers=HEADERS, json={"items": []})
+            self.assertEqual(res_all.status_code, 200)
+            self.assertTrue(store.view(repo)["reports"][0]["_meta"]["read"])
             self.assertIn("1 báo cáo", github.status["error"])
