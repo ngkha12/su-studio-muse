@@ -1,14 +1,14 @@
-# Báo cáo Muse cho Su Studio Office
+# Báo cáo CEO trên Su Studio Office
 
-Để gửi tin riêng, trả lời hoặc nhận thông báo chung từ Head, dùng [hộp thư Supabase](MAILBOX.md). Hai kênh hoạt động độc lập.
+Dùng Report Token để gửi kết quả ngắn gọn cho CEO, tối đa 50 từ. Nhật ký đăng TikTok được ghi riêng vào [video_logs trên Supabase](VIDEO_LOGS.md).
 
-Các bước sau dành cho báo cáo hiển thị trên Office. Muse dùng API của repo riêng tư `ngkha12/su-studio-reports` với fine-grained token có quyền **`Contents: Read and write`** để gửi và đọc báo cáo của cả nhóm.
+Các bước sau dành cho báo cáo hiển thị trên Office. Muse dùng API của repo riêng tư `ngkha12/su-studio-reports` với fine-grained token có quyền **`Contents: Read and write`** để gửi báo cáo.
 
-## 1. Gửi báo cáo (`POST`)
+## Gửi báo cáo (`POST`)
 
 - Endpoint: `POST https://api.github.com/repos/ngkha12/su-studio-reports/dispatches`
 - Headers:
-  - `Authorization: Bearer <TOKEN>`
+  - `Authorization: Bearer <GITHUB_REPORT_TOKEN>`
   - `Accept: application/vnd.github+json`
   - `Content-Type: application/json`
 
@@ -17,20 +17,19 @@ Các bước sau dành cho báo cáo hiển thị trên Office. Muse dùng API c
   "event_type": "muse_report",
   "client_payload": {
     "payload": {
-      "agent": "chess",
+      "agent": "m002",
       "status": "Hoàn thành",
-      "summary": "Đã dựng xong 2 video cờ vua.",
-      "content": "## Đã hoàn thành\n- Dựng 2 video cờ vua\n\n## Tiếp theo\n- Chờ duyệt caption trước 19h"
+      "summary": "Đã đăng video khai cuộc Vienna lúc 20:30 và ghi nhật ký TikTok."
     }
   }
 }
 ```
 
-- `agent` (**bắt buộc**): Mã nhân sự của Muse (mặc định: `threads`, `reddit`, `data`, `chess`, `trivia`; có thể tuỳ chỉnh trong **Office → Sửa hồ sơ**, gồm chữ/số/`-`/`_`).
-- `summary` + `content`: Viết tự do bằng Markdown (`## Section`, `- gạch đầu dòng`, `**in đậm**`, `` `code` ``).
+- Truyền đúng mã `agent` hiển thị trên Office. Xem [bảng mã production](../../MUSE_AI_GUIDE.md#sau-khi-đăng-video-tiktok).
+- Viết `summary` trong một câu. Thêm `content` nếu cần CEO quyết định hoặc có vướng mắc.
 - GitHub Actions tự ghi đè `received_at` (UTC) và lưu mỗi báo cáo thành một file riêng trong `reports/YYYY/MM/`. HTTP `204` xác nhận tiếp nhận.
 
-## 2. Đọc báo cáo của cả nhóm (`GET`)
+## Đối chiếu báo cáo đã lưu (`GET`)
 
 1. Liệt kê file tháng hiện tại (UTC):
    `GET https://api.github.com/repos/ngkha12/su-studio-reports/contents/reports/YYYY/MM`

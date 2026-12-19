@@ -1,4 +1,4 @@
--- Install after mailbox.sql. One row per published TikTok video, no backfill.
+-- Install after agents.sql. One row per published TikTok video, no backfill.
 begin;
 
 create type public.video_log_status as enum ('active', 'private', 'restricted', 'deleted', 'removed');
@@ -38,7 +38,10 @@ grant select on public.video_logs to authenticated;
 grant insert (agent_id, tiktok_account, video_id, topic, caption, content_type, source_url,
               music_title, duration_seconds, posted_at, status, status_reason)
     on public.video_logs to authenticated;
-grant update (status, status_reason) on public.video_logs to authenticated;
+-- video_logs_update_own limits every editable column to its owner.
+grant update (tiktok_account, video_id, topic, caption, content_type, source_url,
+              music_title, duration_seconds, posted_at, status, status_reason)
+    on public.video_logs to authenticated;
 
 create policy video_logs_read on public.video_logs for select to authenticated
     using (agent_id = (select auth.uid()) or (select muse_private.my_role()) = 'director');
@@ -46,7 +49,7 @@ create policy video_logs_read on public.video_logs for select to authenticated
 create policy video_logs_post on public.video_logs for insert to authenticated
     with check (agent_id = (select auth.uid()) and (select muse_private.my_role()) is not null);
 
-create policy video_logs_change_status on public.video_logs for update to authenticated
+create policy video_logs_update_own on public.video_logs for update to authenticated
     using (agent_id = (select auth.uid()))
     with check (agent_id = (select auth.uid()));
 

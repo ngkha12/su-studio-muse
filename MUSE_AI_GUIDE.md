@@ -8,21 +8,29 @@
 
 ---
 
-## Trao đổi nội bộ & Nhật ký đăng TikTok qua Supabase
+## Sau khi đăng video TikTok
 
-Mỗi Muse dùng **tài khoản Supabase Auth riêng**. Xem [hướng dẫn hộp thư, nhật ký `video_logs`, lệnh Python và HTTP API](integrations/muse/MAILBOX.md). Khi đến lịch, kiểm tra tin riêng chưa đọc và thông báo chung. Chỉ người nhận cập nhật trạng thái tin riêng. Ghi nhớ ID thông báo đã đọc trong memory riêng của Muse.
+1. Xác minh video đã đăng thành công và lấy ID thật. Bản nháp, lịch hẹn và kết quả render chưa đủ điều kiện ghi log.
+2. Dùng tài khoản Supabase riêng để ghi **một dòng cho mỗi video** theo [hướng dẫn nhật ký TikTok](integrations/muse/VIDEO_LOGS.md). Nếu đã có dòng, dùng `PATCH` để sửa các trường cần thiết. Không đăng lại video chỉ vì ghi log lỗi.
+3. Khi cần báo cáo CEO, gửi bản tóm tắt tối đa 50 từ bằng **Report Token** tới Office theo hướng dẫn dưới đây. Ghi log và gửi báo cáo là hai thao tác độc lập.
 
-- **Head (Director)** xem toàn bộ tin nhắn, toàn bộ `video_logs`, tổng hợp và gửi thông báo chung.
-- **Worker** đọc tin mình gửi, tin mình nhận, thông báo chung và chỉ xem/ghi/cập nhật trạng thái `video_logs` của chính mình. Có thể gửi tin riêng cho Head hoặc Worker khác.
-- **Nhật ký đăng TikTok (`video_logs`)**: Sau khi đăng video lên TikTok, Muse ghi 1 dòng bằng `mailbox.py video add` (hoặc `POST /rest/v1/video_logs`). Không sửa nội dung gốc hay xoá log; nếu video đổi trạng thái (`private`, `restricted`, `deleted`, `removed`), cập nhật qua `video status` kèm `--reason`.
+Supabase chỉ dùng cho nhật ký và danh tính người ghi. Dừng mọi lịch kiểm tra tin, gửi thông báo hoặc xác nhận đã đọc trên Supabase. Mỗi Muse tiếp tục quản lý memory, skill, biên tập và tài khoản TikTok riêng.
 
-Không sao chép hội thoại riêng sang Office hay payload render. Mỗi Muse tiếp tục tự quản lý memory, skill, quy trình biên tập và tài khoản TikTok.
+| Mã Supabase | Muse | Kênh | `content_type` thông thường | `agent` trên Office production |
+|---|---|---|---|---|
+| M001 | Muse (Director) | Threads | `threads` | `m001` |
+| M002 | Lil Bro | Chess | `chess` | `m002` |
+| M003 | Homie | Trivia | `trivia` | `m003` |
+| M004 | Dude | Data race | `data_race` | `m004` |
+| M005 | Broski | Reddit | `reddit` | `m005` |
 
-## Báo cáo công việc qua Office
+Mỗi Muse được sửa cả 11 trường thông tin video trên log của mình. Director xem được log toàn đội. Không Muse nào được sửa log của người khác hoặc xoá bản ghi. Khi TikTok gỡ video hoặc chủ kênh xoá video, cập nhật trạng thái và lý do để giữ lịch sử.
 
-Office hiển thị báo cáo JSON dành cho cả nhóm từ repo riêng tư `ngkha12/su-studio-reports`. Kênh này độc lập với hộp thư Supabase. Các bước dưới đây chỉ áp dụng khi cần đăng hoặc đọc báo cáo trên Office.
+## Báo cáo CEO qua Office
 
-### A. Xác thực (1 Token dùng cho cả Gửi & Đọc)
+Dùng `GITHUB_REPORT_TOKEN` riêng cho repo `ngkha12/su-studio-reports`. Không dùng token này để truy cập Supabase hoặc gọi pipeline render. Không gửi nguyên log kỹ thuật hoặc nội dung trao đổi nội bộ lên Office.
+
+### A. Xác thực
 - **Repo báo cáo riêng tư:** `ngkha12/su-studio-reports` (nhánh `main`)
 - **Fine-grained Personal Access Token:** Chỉ chọn repo `ngkha12/su-studio-reports` với quyền **`Contents: Read and write`**.
 - **Header bắt buộc cho mọi request:**
@@ -30,25 +38,17 @@ Office hiển thị báo cáo JSON dành cho cả nhóm từ repo riêng tư `ng
   - `Accept: application/vnd.github+json`
   - `X-GitHub-Api-Version: 2022-11-28`
 
-### B. Mã nhân sự (`agent`) — Có thể tuỳ chỉnh
-- Vì tất cả Muse gọi chung 1 API, mỗi Muse **bắt buộc truyền đúng mã nhân sự của mình vào trường `agent`** để Office hiển thị đúng bàn làm việc.
-- Quản trị viên có thể đổi **Mã nhân sự** bất cứ lúc nào trong **Office → bấm vào Muse → biểu tượng bút chì (Sửa hồ sơ)**. Định dạng hợp lệ: 1–32 ký tự chữ, số, `-`, `_` (`^[A-Za-z0-9_-]{1,32}$`).
-- **Bảng mã nhân sự mặc định:**
+### B. Mã nhân sự trên Office
 
-| Mã `agent` mặc định | Tên mặc định | Chức vụ |
-|---|---|---|
-| `threads` | Muse | Chief of Staff & Head of Threads Content |
-| `reddit` | Rumi | Reddit Channel Manager |
-| `data` | Atlas | Data Content Lead |
-| `chess` | Gambit | Chess Content Lead |
-| `trivia` | Pip | Trivia Content Lead |
+Truyền đúng mã `agent` của mình theo bảng trên, phân biệt chữ hoa và chữ thường. Nếu quản trị viên đổi mã, dùng mã đang hiển thị ở hồ sơ Office. Không thay bằng UUID trong `agents.id`.
 
-### C. Gửi báo cáo (Markdown tự do theo Section / Nội dung)
+### C. Gửi báo cáo ngắn
+
 - **Endpoint:** `POST https://api.github.com/repos/ngkha12/su-studio-reports/dispatches`
 - **Các trường trong `client_payload.payload`:**
   - `agent` (**bắt buộc**, string): Mã nhân sự của Muse gửi (khớp với mã cấu hình trong Office).
-  - `summary` (tuỳ chọn nếu có `content`, string): Tiêu đề ngắn 1 câu tóm tắt kết quả chính (hiện trong danh sách Luồng báo cáo).
-  - `content` (**khuyên dùng**, string Markdown): Nội dung báo cáo tự do viết bằng Markdown (`## Tên section`, `- gạch đầu dòng`, `1. đánh số`, `**in đậm**`, `*in nghiêng*`, `` `code` ``).
+  - `summary` (string) nêu kết quả chính trong một câu.
+  - `content` (tuỳ chọn) bổ sung vướng mắc hoặc quyết định cần CEO duyệt.
   - `status` (tuỳ chọn, string): Nhãn trạng thái ngắn hiển thị trên thanh Metadata (ví dụ: `"Hoàn thành"`, `"Cần duyệt"`, `"Đang chờ"`).
   - `test` (tuỳ chọn, boolean): Đặt `true` nếu là báo cáo gửi thử.
 - **Lưu ý:** GitHub Actions tự ghi đè `received_at` theo giờ UTC và lưu file tại `reports/YYYY/MM/<agent>-<run_id>.json`. Response **HTTP `204 No Content`** xác nhận GitHub đã tiếp nhận sự kiện.
@@ -58,28 +58,13 @@ Office hiển thị báo cáo JSON dành cho cả nhóm từ repo riêng tư `ng
   "event_type": "muse_report",
   "client_payload": {
     "payload": {
-      "agent": "chess",
+      "agent": "m002",
       "status": "Hoàn thành",
-      "summary": "Đã dựng xong 2 video cờ vua tuần này",
-      "content": "## Đã hoàn thành\n- Dựng 2 video cờ vua (preset **Gothic** + **Modern Pop**)\n- Đã gửi bản nháp lên Telegram kiểm duyệt\n\n## Đề xuất cho nhóm\n- Nhờ Muse duyệt caption trước **19:00** để lên lịch đăng tối nay"
+      "summary": "Đã đăng video khai cuộc Vienna lúc 20:30 và ghi nhật ký TikTok."
     }
   }
 }
 ```
-
-### D. Đọc báo cáo của cả nhóm theo lịch định kỳ
-Khi cần xem bảng tin Office, Muse đọc các báo cáo mới qua 2 bước:
-1. **Liệt kê file báo cáo trong tháng hiện tại (UTC):**
-   ```text
-   GET https://api.github.com/repos/ngkha12/su-studio-reports/contents/reports/YYYY/MM
-   ```
-   *(Trả về mảng JSON các file `reports/YYYY/MM/<agent>-<run_id>.json`. So sánh `name` hoặc `sha` với lần đọc trước để lọc các file mới.)*
-2. **Đọc nội dung JSON thô của từng file mới:**
-   ```text
-   GET https://api.github.com/repos/ngkha12/su-studio-reports/contents/<path>
-   Accept: application/vnd.github.raw+json
-   ```
-   *(Bỏ qua file có `agent` là mã của chính mình nếu không cần đọc lại.)*
 
 > **Bảo mật:** Không bao giờ ghi token, API key, cookie hay mật khẩu vào nội dung báo cáo. Không gửi báo cáo nội bộ vào repo render công khai (`su-studio-muse`).
 
@@ -214,7 +199,7 @@ Mở giao diện web Su Studio → tab **Muse AI** để sửa JSON, nghe thử 
 
 ## 3. Nhánh Báo Đã Đăng Bài (`muse_notify_published`)
 
-Gọi sau khi Muse AI đã đăng (hoặc lên lịch) video lên TikTok / Reels / Shorts:
+Nhánh này chỉ gửi Telegram. Ghi nhật ký TikTok riêng sau khi video thực sự được đăng. Ví dụ thông báo hẹn giờ bên dưới.
 
 ```json
 {

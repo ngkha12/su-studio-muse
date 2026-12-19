@@ -6,19 +6,19 @@ from unittest.mock import patch
 
 import httpx
 
-from integrations.muse import mailbox
+from integrations.muse import video_logs
 
 
 ME = "00000000-0000-0000-0000-000000000001"
 PEER = "00000000-0000-0000-0000-000000000002"
-MESSAGE = "00000000-0000-0000-0000-000000000003"
+LOG_ID = "00000000-0000-0000-0000-000000000003"
 
 
-class MailboxTest(unittest.TestCase):
+class VideoLogsTest(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, MUSE_EMAIL="test@example.invalid", MUSE_PASSWORD="test"))
         self.requests = []
-        self.rows = [{"id": MESSAGE}]
+        self.rows = [{"id": LOG_ID}]
         self.next_status = 200
         self.client = self.enterContext(httpx.Client(
             base_url="https://test.invalid",
@@ -36,8 +36,7 @@ class MailboxTest(unittest.TestCase):
             return httpx.Response(200, json={"user": {"id": ME}, "access_token": "session"})
         self.assertEqual(request.headers["Authorization"], "Bearer session")
         self.assertEqual(request.headers["Prefer"], "return=representation")
-        if request.url.path == "/rest/v1/agents":
-            self.assertEqual(request.method, "PATCH")
+        if request.url.path == "/rest/v1/agents" and request.method == "PATCH":
             self.assertEqual(request.url.params["id"], f"eq.{ME}")
             self.assertEqual(set(json.loads(request.content)), {"last_seen"})
             return httpx.Response(200, json=self.rows)
@@ -46,43 +45,32 @@ class MailboxTest(unittest.TestCase):
     def execute(self, *args):
         self.client.headers.pop("Authorization", None)
         self.client.headers.pop("Prefer", None)
-        uid = mailbox.login(self.client)
-        return mailbox.execute(self.client, uid, mailbox.parse_args(args))
+        uid = video_logs.login(self.client)
+        return video_logs.execute(self.client, uid, video_logs.parse_args(args))
 
-    def test_inbox_excludes_sent_and_broadcasts(self):
-        self.execute("list", "inbox", "--status", "unread")
-        params = self.requests[-1].url.params
-        self.assertEqual(params["recipient_id"], f"eq.{ME}")
-        self.assertEqual(params["status"], "eq.unread")
-
-    def test_send_reply_does_not_supply_sender_or_metadata(self):
-        with patch("sys.stdin", io.StringIO("Đã nhận\n")):
-            self.execute("send", "--to", PEER, "--reply-to", MESSAGE)
-        self.assertEqual(json.loads(self.requests[-1].content), {
-            "content": "Đã nhận", "recipient_id": PEER, "reply_to": MESSAGE,
-        })
+    def test_agents_ordered_by_code(self):
+        self.execute("agents")
+        self.assertEqual(self.requests[-1].method, "GET")
+        self.assertEqual(self.requests[-1].url.params["order"], "code.asc")
 
     def test_empty_heartbeat_blocks_unregistered_user(self):
         self.rows = []
         with self.assertRaisesRegex(ValueError, "chưa được cấp quyền"):
-            self.execute("list", "all")
+            self.execute("list")
         self.assertEqual(len(self.requests), 2)
 
-    def test_no_matching_message_is_not_a_successful_claim(self):
-        uid = mailbox.login(self.client)
+    def test_empty_update_is_not_success(self):
+        uid = video_logs.login(self.client)
         self.rows = []
-        args = mailbox.parse_args(["status", MESSAGE, "processing", "--expected", "unread"])
-        with self.assertRaisesRegex(ValueError, "Không tìm thấy"):
-            mailbox.execute(self.client, uid, args)
-        self.assertEqual(dict(self.requests[-1].url.params), {
-            "id": f"eq.{MESSAGE}", "recipient_id": f"eq.{ME}", "status": "eq.unread",
-        })
+        args = video_logs.parse_args(["status", "123", "active"])
+        with self.assertRaisesRegex(ValueError, "Không có log"):
+            video_logs.execute(self.client, uid, args)
 
     def test_non_publishable_key_is_rejected_before_login(self):
         with patch.dict(os.environ, SUPABASE_URL="https://test.invalid", SUPABASE_PUBLISHABLE_KEY="sb_secret_test"), \
-             patch("sys.argv", ["mailbox.py", "agents"]), patch.object(mailbox, "login") as login:
+             patch("sys.argv", ["video_logs.py", "agents"]), patch.object(video_logs, "login") as login:
             with self.assertRaisesRegex(SystemExit, "publishable key"):
-                mailbox.main()
+                video_logs.main()
             login.assert_not_called()
 
     def test_video_add_posts_valid_payload(self):
@@ -94,7 +82,7 @@ class MailboxTest(unittest.TestCase):
             "posted_at": "2026-12-19T20:30:00+07:00",
         }
         with patch("sys.stdin", io.StringIO(json.dumps(payload))):
-            self.execute("video", "add")
+            self.execute("add")
         self.assertEqual(self.requests[-1].method, "POST")
         self.assertEqual(self.requests[-1].url.path, "/rest/v1/video_logs")
         self.assertEqual(json.loads(self.requests[-1].content), payload)
@@ -109,13 +97,13 @@ class MailboxTest(unittest.TestCase):
         }
         with patch("sys.stdin", io.StringIO(json.dumps({**base, "agent_id": PEER}))):
             with self.assertRaisesRegex(ValueError, "video_logs"):
-                self.execute("video", "add")
+                self.execute("add")
         with patch("sys.stdin", io.StringIO(json.dumps({**base, "video_id": "0123"}))):
             with self.assertRaisesRegex(ValueError, "video_id"):
-                self.execute("video", "add")
+                self.execute("add")
         with patch("sys.stdin", io.StringIO(json.dumps({**base, "posted_at": "2026-12-19T20:30:00"}))):
             with self.assertRaisesRegex(ValueError, "múi giờ"):
-                self.execute("video", "add")
+                self.execute("add")
 
     def test_video_add_handles_duplicate_conflict(self):
         payload = {
@@ -128,11 +116,11 @@ class MailboxTest(unittest.TestCase):
         self.next_status = 409
         with patch("sys.stdin", io.StringIO(json.dumps(payload))):
             with self.assertRaisesRegex(ValueError, "Trùng video_id"):
-                self.execute("video", "add")
+                self.execute("add")
 
     def test_video_list_filters_and_orders_descending(self):
         self.execute(
-            "video", "list",
+            "list",
             "--id", "7720000000000000001",
             "--agent", PEER,
             "--status", "active",
@@ -154,9 +142,9 @@ class MailboxTest(unittest.TestCase):
 
     def test_video_status_requires_reason_when_inactive_and_scopes_to_self(self):
         with self.assertRaisesRegex(ValueError, "--reason"):
-            self.execute("video", "status", "7720000000000000001", "deleted")
+            self.execute("status", "7720000000000000001", "deleted")
         self.execute(
-            "video", "status", "7720000000000000001", "deleted",
+            "status", "7720000000000000001", "deleted",
             "--reason", "Đăng nhầm", "--expected", "active",
         )
         req = self.requests[-1]
@@ -171,3 +159,38 @@ class MailboxTest(unittest.TestCase):
             "status": "deleted",
             "status_reason": "Đăng nhầm",
         })
+
+    def test_edit_uses_current_id_and_updates_only_supplied_fields(self):
+        fields = {
+            "video_id": "7720000000000000002", "tiktok_account": "fixed.account",
+            "topic": "Khai cuộc", "caption": "#chess", "content_type": "chess",
+            "source_url": "https://example.org/source", "music_title": "Theme",
+            "duration_seconds": 38, "posted_at": "2026-12-19T18:30:00+07:00",
+            "status": "private", "status_reason": "Đổi quyền xem",
+        }
+        for payload in (fields, {"source_url": None}, {"caption": "Corrected"}):
+            with self.subTest(payload=payload), patch("sys.stdin", io.StringIO(json.dumps(payload))):
+                self.execute("edit", "7720000000000000001", "--expected", "active")
+                req = self.requests[-1]
+                self.assertEqual(req.method, "PATCH")
+                self.assertEqual(req.url.path, "/rest/v1/video_logs")
+                self.assertEqual(dict(req.url.params), {
+                    "agent_id": f"eq.{ME}", "video_id": "eq.7720000000000000001", "status": "eq.active",
+                })
+                self.assertEqual(json.loads(req.content), payload)
+
+    def test_edit_protects_system_fields_and_validates_input(self):
+        for payload in ({}, {"id": LOG_ID}, {"agent_id": PEER}, {"updated_at": "now"},
+                        {"video_url": "https://example.org"}, {"video_id": 123}, {"posted_at": "2026-01-01"}):
+            with self.subTest(payload=payload), patch("sys.stdin", io.StringIO(json.dumps(payload))):
+                with self.assertRaises(ValueError):
+                    self.execute("edit", "123")
+                self.assertEqual(self.requests[-1].url.path, "/rest/v1/agents")
+
+    def test_edit_clears_reason_when_restoring_and_rejects_conflicts(self):
+        with patch("sys.stdin", io.StringIO('{"status":"active"}')):
+            self.execute("edit", "123")
+        self.assertEqual(json.loads(self.requests[-1].content), {"status": "active", "status_reason": None})
+        self.next_status = 409
+        with patch("sys.stdin", io.StringIO('{"video_id":"456"}')), self.assertRaisesRegex(ValueError, "Trùng"):
+            self.execute("edit", "123")
