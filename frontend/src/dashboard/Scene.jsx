@@ -198,7 +198,7 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
     }
   }
 
-  const { vinyl, platter } = buildStudio(studio, kit, plants, props, lamp);
+  const { vinyl, platter, outline } = buildStudio(studio, kit, plants, props, lamp);
   const wings = createWings(office, kit);
   const releaseFurniture = batchFurniture(studio, vinyl);
 
@@ -267,12 +267,15 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
     box(monitor, metal, 0, 0.65, -0.08, 0.6, 0.42, 0.04, 0.04);
     ball(monitor, pixel, 0, 0.66, -0.105, 0.075, 0.075, 0.02);
     box(monitor, '!' + color, 0, 0.96, -0.069, 1.07, 0.042, 0.015);
+    // Keep the spill on the bot's side, just ahead of the panel and above the keys.
+    const spill = new T.PointLight(tint, dark ? 1.45 : 0.48, 1.86, 1.35);
+    spill.position.set(0, 1.08, 0.86);
+    monitor.add(spill);
     if (halo) {
-      // Reuse the lamp gradient without adding a scene-wide point light per bot.
       const bloom = new T.SpriteMaterial({
         map: halo.map,
         color: tint,
-        opacity: 0.83,
+        opacity: 0.5,
         blending: T.AdditiveBlending,
         depthWrite: false,
       });
@@ -347,7 +350,7 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
   // even though the rest of the office shares its walnut and brass.
   const haze = new Map();
   vinyl.traverse((part) => {
-    if (!part.isMesh) return;
+    if (!part.isMesh || part === outline) return;
     const base = part.material;
     if (!haze.has(base)) {
       const veil = base.clone();
@@ -360,8 +363,9 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
   function highlight(active) {
     if (active === highlighted) return;
     highlighted = active;
+    outline.visible = active;
     vinyl.traverse((part) => {
-      if (!part.isMesh) return;
+      if (!part.isMesh || part === outline) return;
       if (active) {
         part.userData.rest = part.material;
         part.material = haze.get(part.material);

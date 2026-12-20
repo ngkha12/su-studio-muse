@@ -82,7 +82,9 @@ export function gramophone(office, kit) {
   horn.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), new T.Vector3(-0.56, 0.48, 0.69).normalize());
   const { bell, lip } = hornGeometry();
   brassPart('gramophone-bell', horn, bell, 'horn');
-  brassPart('gramophone-lip', horn, lip, '!#ffce76');
+  const outline = brassPart('gramophone-lip', horn, lip, '!#ffce76');
+  outline.visible = false;
+  outline.raycast = () => {};
   ball(horn, m.ink, 0, 0, 0.03, 0.11, 0.11, 0.038);
-  return { vinyl, platter };
+  return { vinyl, platter, outline };
 }
