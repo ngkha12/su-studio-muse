@@ -807,15 +807,15 @@ export function createProps(kit, plants, office, dark) {
   function subtlePathway(z = 13.4) {
     const path = group(office, 0, 0, z);
     // Flush low-contrast floor runner (~4% tone shift from floor planks)
-    box(path, dark ? '#929eb3' : '#d8dfe9', 0, 0.066, 0, 72, 0.016, 2.5, 0);
+    box(path, dark ? '#70503c' : '#af825f', 0, 0.066, 0, 72, 0.016, 2.5, 0);
     // Ultra-thin inlaid brass hairline strips flush with the floor
     for (const dz of [-1.25, 1.25]) {
-      box(path, dark ? '#8693a8' : '#c6d0df', 0, 0.072, dz, 72, 0.012, 0.055);
+      box(path, dark ? '#67402d' : '#916c49', 0, 0.072, dz, 72, 0.012, 0.055);
       box(path, sun, 0, 0.076, dz, 72, 0.008, 0.022);
     }
     // Subtle flush terrazzo seam accents every 4.5m
     for (let s = -7; s <= 7; s++) {
-      box(path, dark ? '#8a96ab' : '#cfd8e5', s * 4.5, 0.073, 0, 0.035, 0.01, 2.42);
+      box(path, dark ? '#78503b' : '#b58f68', s * 4.5, 0.073, 0, 0.035, 0.01, 2.42);
     }
     // Three widely spaced, refined bamboo troughs anchoring the far-front edge
     for (const bx of [-12.5, 0.2, 13.0]) {

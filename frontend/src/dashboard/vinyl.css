@@ -1,0 +1,58 @@
+.dash .vinyl-anchor {
+  position: absolute;
+  inset: 0 auto auto 0;
+  z-index: 4;
+  width: 0;
+  height: 0;
+}
+.dash .vinyl-anchor button {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 44px;
+  color: #fff9ed;
+  background: transparent;
+  border: none;
+  padding: 0;
+  box-shadow: none;
+  cursor: pointer;
+}
+.dash .vinyl-trigger {
+  position: absolute;
+  transform: translate(-50%, -50%);
+}
+.dash .vinyl-actions {
+  position: absolute;
+  display: flex;
+  width: max-content;
+  left: var(--actions-x);
+  top: var(--actions-y);
+  transform: translate(-50%, -50%);
+}
+.dash .vinyl-actions svg {
+  width: 21px;
+  height: 21px;
+  fill: currentColor;
+  stroke-width: 1.8;
+  filter: drop-shadow(0 1px 1px #25180f) drop-shadow(0 2px 4px #1a100bd9);
+}
+.dash .vinyl-actions .vinyl-main svg {
+  width: 25px;
+  height: 25px;
+  color: #ffd594;
+}
+.dash .vinyl-actions button:hover svg {
+  transform: scale(1.14);
+}
+.dash .vinyl-actions button:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+.dash .vinyl-stream {
+  position: absolute;
+  pointer-events: none;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
