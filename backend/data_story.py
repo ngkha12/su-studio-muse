@@ -460,7 +460,7 @@ def story_encoder(
                 "https://creativecommons.org/licenses/by/4.0/ · Trích đoạn, chỉnh âm lượng"
             )
         else:
-            track = _pick_bgm_track(cfg)
+            track = _pick_bgm_track(cfg, include_social=False)
             if not track or key not in (track.stem, track.name):
                 raise ValueError(f"Không có bgm_track {key} trong kho.")
     cmd = [

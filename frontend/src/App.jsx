@@ -141,7 +141,7 @@ export default function App() {
           />
         )}
         <div hidden={activeTab !== 'muse'}>
-          <MuseTab health={health} onDone={refreshOutputs} onRefreshHealth={refreshHealth} />
+          <MuseTab inventory={inventory} health={health} onDone={refreshOutputs} onRefreshHealth={refreshHealth} />
         </div>
         {activeTab === 'assets' && (
           <AssetsTab

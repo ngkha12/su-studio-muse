@@ -144,7 +144,7 @@ async def reddit_page(url):
                 storage_state=storage,
                 color_scheme="light",
                 device_scale_factor=2,
-                viewport={"width": 460, "height": 1100},
+                viewport={"width": 492, "height": 1100},
             )
             res = await page.goto(url, wait_until="domcontentloaded", timeout=35000)
             _check_reddit_response(res)
@@ -212,11 +212,16 @@ _TRANSLATE = """(el, card) => {
     const body = op ? el.querySelector('[slot="text-body"]')
                     : el.querySelector('[slot="comment"], [id$="-comment-rtjson-content"]')
     const saved = []
-    if (card.mode === 'replace') {
-        const bg = el.style.backgroundColor
-        saved.push(()=>{el.style.backgroundColor = bg})
-        el.style.backgroundColor = 'white'
-    }
+    // Reddit avatars can sit 4px outside the comment. Inset the actual DOM before
+    // capturing so the browser includes those pixels. Keep the original text width.
+    const style = el.getAttribute('style')
+    saved.push(()=>style === null ? el.removeAttribute('style') : el.setAttribute('style', style))
+    const css = getComputedStyle(el)
+    const padding = ['Top','Right','Bottom','Left'].map((side, i) =>
+        (parseFloat(css['padding'+side]) + (i % 2 ? 16 : 10)) + 'px')
+    el.style.setProperty('padding', padding.join(' '), 'important')
+    el.style.boxSizing = 'border-box'
+    if (card.mode === 'replace') el.style.backgroundColor = 'white'
     function set(node, text) {
         if (!node) return
         const children = [...node.childNodes], style = node.style.cssText
@@ -480,6 +485,15 @@ async def render_reddit_cards(specs, job_dir, max_height, url, rounds):
                         "mode": card["text_mode"], "text": card["display_text"],
                         "maxRatio": (max_height - 56) / 610 if play_video else None,
                     })
+                    # Vote/reply controls hydrate lazily once Reddit sees the row.
+                    await node.evaluate("el => el.scrollIntoView({block:'center', behavior:'instant'})")
+                    if not c["op"]:
+                        row = node.locator("shreddit-comment-action-row").first
+                        if await row.count():
+                            try:
+                                await row.locator("button").first.wait_for(state="visible", timeout=1800)
+                            except PlaywrightTimeout:
+                                pass  # Some locked comments have no interactive actions.
                     png = await node.screenshot(animations="disabled")
                 finally:
                     await node.evaluate("el=>el.restoreCapture?.()")

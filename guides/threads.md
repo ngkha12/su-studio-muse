@@ -32,6 +32,8 @@ Quét bằng [threads_scrape.json](../examples/threads_scrape.json), chọn th�
 
 ## Đọc bài rồi phát video
 
+**Nhạc riêng cho Threads và Reddit** — đặt `"bgm_track": "phan_bao_remix"` trong payload. Bản mix của [Phan Bảo](https://vt.tiktok.com/ZSGshgkD1/) đã cắt sẵn từ 1:30 đến 3:30. Dùng `bgm_start_sec: 0` để phát từ đầu đoạn và thử `bgm_volume: 0.1` khi có lời đọc.
+
 Thay URL và permalink bằng dữ liệu thật từ lượt quét. Ví dụ dưới đây phát toàn bộ video đầu tiên sau lời đọc của bài chính. Sau đó đọc bình luận và phát giây 2–6 của video đầu tiên **thuộc bình luận đó**. Bỏ mục media nếu thẻ không có video.
 
 ```json

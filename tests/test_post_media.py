@@ -12,8 +12,10 @@ from PIL import Image
 from playwright.async_api import async_playwright
 
 from backend import cli_pipeline as cli, post_media, reddit, scraper
+from backend.attachment_style import PAD, frame_image, video_frame_files
 from backend.config import FFMPEG_BIN, JOBS_DIR
-from backend.models import MediaSpec
+from backend.models import MediaSpec, RenderConfig
+from backend.renderer import _pick_bgm_track
 
 
 class HarvestTest(unittest.IsolatedAsyncioTestCase):
@@ -43,6 +45,23 @@ class HarvestTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await el.locator("div").inner_text(), "Bản dịch")
         await el.evaluate("el => el.restoreCapture()")
         self.assertEqual(await el.locator("div").inner_text(), "Body")
+
+    async def test_reddit_avatar_is_inside_capture_and_padding_is_restored(self):
+        await self.page.set_content("""
+          <shreddit-comment style="display:block;width:460px;padding:2px 0px 0px">
+            <div style="position:relative;left:-4px;width:32px;height:32px"></div>
+            <p slot="comment">Text</p>
+          </shreddit-comment>""")
+        node = self.page.locator("shreddit-comment")
+        original_style = await node.get_attribute("style")
+        for mode in ("original", "replace"):
+            await node.evaluate(reddit._TRANSLATE, {"mode": mode, "text": "Bản dịch"})
+            avatar = await node.locator("div").bounding_box()
+            box = await node.bounding_box()
+            self.assertEqual(avatar["x"] - box["x"], 12)
+            self.assertEqual(avatar["y"] - box["y"], 12)
+            await node.evaluate("el => el.restoreCapture()")
+            self.assertEqual(await node.get_attribute("style"), original_style)
 
     async def test_tall_player_collapses_only_for_capture(self):
         await self.page.set_content("""
@@ -89,6 +108,31 @@ class MediaTest(unittest.IsolatedAsyncioTestCase):
                         "-c:v", "libx264", "-c:a", "aac", str(self.source)], check=True)
         if mock_source:
             self.enterContext(patch.object(post_media, "source_file", return_value=self.source))
+
+    def test_social_score_is_two_minutes_and_scoped(self):
+        key = "phan_bao_remix"
+        self.assertIn(key, cli._list_available_bgm_names())
+        cfg = RenderConfig(bgm_file=key)
+        song = _pick_bgm_track(cfg)
+        self.assertEqual(song.parent.name, "social")
+        self.assertEqual(song.stem, key)
+        self.assertNotEqual(_pick_bgm_track(cfg, include_social=False), song)
+        audio = subprocess.check_output([FFMPEG_BIN, "-v", "error", "-i", str(song), "-ar", "8000",
+                                         "-ac", "1", "-f", "s16le", "-"])
+        self.assertEqual(len(audio), 120 * 8000 * 2)
+
+    def test_attachment_layers_keep_corners_clear_and_center_sharp(self):
+        src = Image.new("RGBA", (320, 180), "#0274b1")
+        out = frame_image(src)
+        mask_file, frame_file = video_frame_files(self.root, *src.size)
+        with Image.open(mask_file) as mask, Image.open(frame_file) as frame:
+            self.assertEqual(mask.getpixel((0, 0)), 0)
+            self.assertEqual(mask.getpixel((160, 90)), 255)
+            self.assertEqual(frame.size, out.size)
+            self.assertEqual(frame.getpixel((160 + PAD, 90 + PAD))[3], 0)
+            self.assertGreater(frame.getpixel((160 + PAD, 180 + PAD + 3))[3], 0)
+            self.assertGreater(frame.getpixel((160 + PAD, PAD))[0], 200)
+        self.assertEqual(out.getpixel((PAD + 160, PAD + 90)), src.getpixel((160, 90)))
 
     def test_dash_tracks(self):
         xml = b"""<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Period>

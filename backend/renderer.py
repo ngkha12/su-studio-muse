@@ -20,25 +20,26 @@ from .analyzer import (
     normalize_ban_tokens,
     resolve_sfx_path,
 )
-from .asset_manager import probe_media_info, to_media_url
+from .asset_manager import bgm_paths, probe_media_info, to_media_url
+from .attachment_style import PAD, video_frame_files
 from .card_animator import (
+    STACK_CANVAS_H,
+    STACK_CANVAS_Y,
     StackClipSegment,
     build_attachment_pop_segments,
     build_card_stack_segments,
 )
 from .config import (
-    AUDIO_EXTS,
     BACKGROUND_CATEGORIES,
     BACKGROUNDS_DIR,
     BASE_DIR,
-    BGM_DIR,
     FFMPEG_BIN,
     JOBS_DIR,
     OUTPUTS_DIR,
     VIDEO_EXTS,
 )
 from .models import AttachedVideo, RenderConfig, StoryboardProject
-from .post_media import prepare_clip
+from .post_media import prepare_clip, probe
 from .subtitle_engine import (
     SubtitleClipSegment,
     analyze_background_and_pick_palette,
@@ -253,23 +254,20 @@ def _pick_background_video(cfg: RenderConfig) -> Path:
     return random.SystemRandom().choice(pool)
 
 
-def _pick_bgm_track(cfg: RenderConfig) -> Optional[Path]:
+def _pick_bgm_track(cfg: RenderConfig, *, include_social: bool = True) -> Optional[Path]:
     """Chọn bản nhạc nền Việt Nam trong assets/bgm/ (hỗ trợ khớp tên có dấu/không dấu, hoặc chọn ngẫu nhiên ưu tiên remix Việt)."""
     if not cfg.bgm_enabled:
         return None
     bgm_q = (cfg.bgm_file or "").strip()
     if bgm_q.lower() in {"none", "off", "false", "mute", "0"}:
         return None
-    if not BGM_DIR.exists():
-        return None
-
-    tracks = [p for p in sorted(BGM_DIR.iterdir()) if p.is_file() and p.suffix.lower() in AUDIO_EXTS]
+    tracks = bgm_paths(include_social=include_social)
     if not tracks:
         return None
 
     if bgm_q and bgm_q.lower() not in {"random", "auto"}:
         explicit = (BASE_DIR / bgm_q).resolve()
-        if explicit.exists() and explicit.is_file():
+        if explicit in tracks:
             return explicit
         norm_q = _norm_ascii(bgm_q)
         for p in tracks:
@@ -293,8 +291,8 @@ def _pick_bgm_track(cfg: RenderConfig) -> Optional[Path]:
             if best_p and best_hits >= 1:
                 return best_p
 
-    # Ưu tiên 2 bản nhạc nền remix Việt Nam khi random/mặc định
-    vn_tracks = [p for p in tracks if p.stem.lower() in PREFERRED_VN_BGM_STEMS]
+    # Ưu tiên remix Việt và nhóm riêng của Threads/Reddit khi chọn ngẫu nhiên
+    vn_tracks = [p for p in tracks if p.stem.lower() in PREFERRED_VN_BGM_STEMS or p.parent.name == "social"]
     pool = vn_tracks if vn_tracks else tracks
     return random.SystemRandom().choice(pool)
 
@@ -788,15 +786,32 @@ async def render_storyboard_video(
         if not att.loop:
             prep += f",tpad=stop_mode=clone:stop_duration={length:.6f}"
         prep += f",trim=duration={length:.6f},format=rgba"
+        next_input_idx += 1
+        # Keep an actual full-screen cover edge-to-edge. Smaller covers are cards.
+        y = "(H-h)/2"
+        if att.fit != "cover" or att.scale < 1:
+            size = await asyncio.to_thread(probe, file)
+            mask, frame = await asyncio.to_thread(video_frame_files, render_tmp, size["width"], size["height"])
+            ffmpeg_inputs.extend(["-i", str(mask), "-i", str(frame)])
+            filter_parts.append(
+                prep + f"[face{idx}];[face{idx}][{next_input_idx}:v]alphamerge,"
+                f"pad=iw+{2*PAD}:ih+{2*PAD}:{PAD}:{PAD}:color=black@0[padded{idx}]"
+            )
+            prep = f"[padded{idx}][{next_input_idx+1}:v]overlay=format=rgb"
+            next_input_idx += 2
+            if att.fit != "cover":
+                center = STACK_CANVAS_Y + STACK_CANVAS_H // 2 if use_stack else 900
+                box_height = size["height"] + 2 * PAD
+                if box_height <= 1920:
+                    y = str(max(0, min(1920 - box_height, center - box_height // 2)))
         if att.transition == "fade":
             fade = min(.18, length / 3)
             prep += f",fade=in:d={fade}:alpha=1,fade=out:st={length-fade}:d={fade}:alpha=1"
         filter_parts.append(prep + f",setpts=PTS+{start:.6f}/TB[clip{idx}]")
         filter_parts.append(
-            f"[{cur_label}][clip{idx}]overlay=x=(W-w)/2:y=(H-h)/2:eof_action=pass:"
+            f"[{cur_label}][clip{idx}]overlay=x=(W-w)/2:y={y}:eof_action=pass:"
             f"enable='between(t,{start:.6f},{end:.6f})'[withclip{idx}]")
         cur_label = f"withclip{idx}"
-        next_input_idx += 1
 
     # Lớp trên cùng: Phụ đề động 1 hàng nhảy bounce & đổi màu theo từng từ tiếng dub
     for s_idx, sub_seg in enumerate(subtitle_segments):

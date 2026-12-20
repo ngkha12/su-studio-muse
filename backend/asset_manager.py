@@ -258,6 +258,13 @@ async def download_starter_meme_sfx() -> list[dict[str, str]]:
     return downloaded
 
 
+def bgm_paths(*, include_social: bool = True) -> list[Path]:
+    """Common tracks plus the opt-in Threads/Reddit library, excluding other score groups."""
+    folders = (BGM_DIR, BGM_DIR / "social") if include_social else (BGM_DIR,)
+    return [p for folder in folders if folder.is_dir() for p in sorted(folder.iterdir())
+            if p.is_file() and p.suffix.lower() in AUDIO_EXTS]
+
+
 def list_assets_inventory() -> dict[str, Any]:
     """Liệt kê toàn bộ Video nền Việt Nam, SFX biểu cảm và Nhạc nền trong kho."""
     ensure_directories()
@@ -312,9 +319,9 @@ def list_assets_inventory() -> dict[str, Any]:
             "rel_path": to_rel_path(p),
             "url": to_media_url(p),
             "duration": round(probe_media_info(p)["duration"], 1),
+            "group": "social" if p.parent.name == "social" else "common",
         }
-        for p in sorted(BGM_DIR.iterdir())
-        if p.is_file() and p.suffix.lower() in AUDIO_EXTS
+        for p in bgm_paths()
     ]
 
     return {

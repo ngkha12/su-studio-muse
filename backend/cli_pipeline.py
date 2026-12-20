@@ -21,11 +21,9 @@ from .analyzer import (
     prepare_cards_local,
     resolve_sfx_path,
 )
-from .asset_manager import ensure_starter_assets, probe_media_info, to_media_url, to_rel_path
+from .asset_manager import bgm_paths, ensure_starter_assets, probe_media_info, to_media_url, to_rel_path
 from .config import (
-    AUDIO_EXTS,
     BACKGROUND_CATEGORIES,
-    BGM_DIR,
     EMOTIONS,
     JOBS_DIR,
     ensure_directories,
@@ -176,12 +174,7 @@ def _raw_to_story_card(raw: Any) -> StoryCard:
 
 
 def _list_available_bgm_names() -> list[str]:
-    if not BGM_DIR.exists():
-        return []
-    return [
-        p.stem for p in sorted(BGM_DIR.iterdir())
-        if p.is_file() and p.suffix.lower() in AUDIO_EXTS
-    ]
+    return [p.stem for p in bgm_paths()]
 
 
 def _filter_excluded_comments(comment_cards: list, exclude_usernames: Any) -> list:

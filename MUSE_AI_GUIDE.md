@@ -124,6 +124,8 @@ Ví dụ một thẻ có ảnh đầu tiên và video đầu tiên. Đoạn 12,5
 | `transition` | Video dùng `cut` hoặc `fade`. Chuyển thẻ vẫn dùng `transition` cấp video. |
 | `tts_text`, `voice`, `voice_speed`, `subtitle_text`, `sfx` | Dub, phụ đề và âm thanh riêng cho media. Bật TTS và phụ đề ở cấp video. Nếu dub dài hơn clip, giữ khung cuối cho hết câu hoặc lặp khi bật loop. |
 
+Video dạng thẻ dùng cùng góc bo, viền và bóng với ảnh. Để phủ kín màn hình, dùng `fit: "cover"` với `scale: 1`.
+
 Nguồn có thể hết hạn hoặc không có bản MP4 truy cập được. Khi đó quét lại hoặc dùng tệp được phép sử dụng. Tool đọc video hiện có trên thẻ và có thể ghép luồng tiếng riêng từ Reddit DASH. Không dùng đường dẫn `blob:` hoặc URL trang bài viết làm URL video.
 
 </details>

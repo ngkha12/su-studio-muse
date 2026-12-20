@@ -49,7 +49,7 @@ const tracks = {
   funkorama: ['trivia', 'Trivia · Funkorama'],
 };
 
-export default function MuseTab({ health, onDone, onRefreshHealth }) {
+export default function MuseTab({ inventory, health, onDone, onRefreshHealth }) {
   const [examples, setExamples] = useState({});
   const [drafts, setDrafts] = useState({});
   const [selected, setSelected] = useState(0);
@@ -65,7 +65,10 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
   let config;
   try { config = JSON.parse(draft); } catch { /* Cho phép chỉnh JSON chưa hoàn tất. */ }
   const base = config?.client_payload?.payload ?? config?.payload ?? config;
-  const track = base?.bgm_track;
+  const track = base?.bgm_track ?? base?.bgm_file ?? base?.bgm;
+  const social = base?.mode === 'storyboard';
+  const socialTracks = inventory?.bgm_tracks ?? [];
+  const currentSong = socialTracks.find(song => [song.stem, song.name, song.rel_path].includes(track));
   const login = base?.mode === 'login';
   const chessAnalyze = base?.mode === 'chess_analyze' || base?.mode === 'chess_review';
   const dataFetch = ['data_fetch', 'macro_fetch', 'market_fetch'].includes(base?.mode);
@@ -231,6 +234,22 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
                 value={base[name] ?? initial} onChange={e => editField(name, Number(e.target.value))}/>
               <span className="w-12 tabular-nums text-white">{base[name] ?? initial}s</span>
             </label>)}
+          </fieldset>}
+          {social && <fieldset disabled={busy} className="mt-4 flex flex-wrap gap-3 items-center text-sm">
+            <label htmlFor="social-score" className="text-zinc-400">Nhạc nền</label>
+            <select id="social-score" className="max-w-full bg-zinc-900 rounded-lg px-3 py-2"
+              value={currentSong?.stem ?? track ?? 'random'} onChange={e => editField('bgm_track', e.target.value)}>
+              <option value="random">Ngẫu nhiên</option>
+              {['social', 'common'].map(group => <optgroup key={group} label={group === 'social' ? 'Threads và Reddit' : 'Thư viện chung'}>
+                {socialTracks.filter(song => song.group === group).map(song =>
+                  <option key={song.rel_path} value={song.stem}>
+                    {song.stem === 'phan_bao_remix' ? 'Phan Bảo Remix' : song.stem.replaceAll('_', ' ')} · {song.duration}s
+                  </option>)}
+              </optgroup>)}
+              {track && !currentSong && !['random','none'].includes(track) && <option value={track}>{track}</option>}
+              <option value="none">Tắt nhạc</option>
+            </select>
+            {currentSong && <audio className="h-9 w-60" aria-label="Nghe thử nhạc nền" controls preload="none" src={currentSong.url}/>}
           </fieldset>}
           {(base?.mode === 'data_story' || chess || quiz) && <div className="mt-4 flex flex-wrap gap-3 items-center text-sm">
             <label htmlFor="score" className="text-zinc-400">Nhạc nền</label>

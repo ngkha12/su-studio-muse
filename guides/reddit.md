@@ -32,6 +32,8 @@ Nếu video dọc làm thẻ quá cao, Su Studio tạm ẩn trình phát lúc ch
 
 Đặt thẻ trên vào `cards[]` và thêm `permalink` từ manifest. Để phát trọn video dùng `{"type":"video","index":0,"play_mode":"full"}`. Với screenshot, chỉ định thêm `url` vì không có DOM để tìm video.
 
+**Nhạc riêng cho Threads và Reddit** — đặt `"bgm_track": "phan_bao_remix"` trong payload. Bản mix của [Phan Bảo](https://vt.tiktok.com/ZSGshgkD1/) đã cắt sẵn từ 1:30 đến 3:30. Dùng `bgm_start_sec: 0` để phát từ đầu đoạn và thử `bgm_volume: 0.1` khi có lời đọc.
+
 <details>
 <summary>Kiểm tra hoặc đăng nhập phiên Reddit</summary>
 

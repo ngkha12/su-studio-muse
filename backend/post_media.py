@@ -15,6 +15,7 @@ from xml.etree import ElementTree
 import httpx
 from PIL import Image, ImageDraw, ImageFont
 
+from .attachment_style import MAX_CONTENT
 from .asset_manager import to_media_url, to_rel_path
 from .config import ASSETS_DIR, BASE_DIR, FFMPEG_BIN, FFPROBE_BIN, JOBS_DIR, VIDEO_EXTS
 from .models import AttachedVideo, MediaSpec
@@ -219,7 +220,7 @@ def prepare_clip(attachment, work):
     video = work / f"{att.media_id}.mp4"
     audio = work / f"{att.media_id}.wav" if att.has_audio and att.original_volume else None
     speed = att.playback_speed
-    width, height = (1080, 1920) if att.fit == "cover" else (944, 1320)
+    width, height = (1080, 1920) if att.fit == "cover" else MAX_CONTENT
     if att.fit == "original":
         width, height = min(width, att.width), min(height, att.height)
     w, h = [max(2, int(n * att.scale / 2) * 2) for n in (width, height)]
