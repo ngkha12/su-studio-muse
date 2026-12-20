@@ -258,30 +258,49 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
     box(monitor, navy, 0, 0.012, 0, 0.62, 0.025, 0.38, 0.01);
     box(monitor, navy, 0, 0.27, 0.04, 0.12, 0.54, 0.1);
     box(monitor, navy, 0, 0.65, 0, 1.38, 0.91, 0.13, 0.06);
-    box(monitor, '!#1d2a44', 0, 0.65, 0.075, 1.23, 0.76, 0.02);
+    // The starting camera sees most displays edge-on and the chief's from behind.
+    const tint = new T.Color(color);
+    const panel = '!#' + tint.clone().multiplyScalar(dark ? 0.68 : 0.52).getHexString();
+    const pixel = '!#' + tint.clone().lerp(new T.Color(0xffffff), 0.68).getHexString();
+    box(monitor, panel, 0, 0.65, 0.075, 1.23, 0.76, 0.02);
+    box(monitor, '!' + color, 0, 0.65, 0.024, 1.39, 0.9, 0.044, 0.02);
     box(monitor, metal, 0, 0.65, -0.08, 0.6, 0.42, 0.04, 0.04);
-    ball(monitor, '!' + color, 0, 0.66, -0.105, 0.075, 0.075, 0.02);
-    if (dark) {
-      ball(monitor, '!' + color, 0.5, 0.16, 0.082, 0.028);
+    ball(monitor, pixel, 0, 0.66, -0.105, 0.075, 0.075, 0.02);
+    box(monitor, '!' + color, 0, 0.96, -0.069, 1.07, 0.042, 0.015);
+    if (halo) {
+      // Reuse the lamp gradient without adding a scene-wide point light per bot.
+      const bloom = new T.SpriteMaterial({
+        map: halo.map,
+        color: tint,
+        opacity: 0.83,
+        blending: T.AdditiveBlending,
+        depthWrite: false,
+      });
+      materials.set(`monitor-glow-${i}`, bloom);
+      const glow = new T.Sprite(bloom);
+      glow.position.set(0, 0.61, 0.29);
+      glow.scale.set(2.85, 2.35, 1);
+      glow.raycast = () => {};
+      monitor.add(glow);
     }
     if (i === 3) {
       for (let j = 0; j < 4; j++)
         for (let k = 0; k < 4; k++)
-          box(monitor, (j + k) % 2 ? '!' + color : navy, j * 0.16 - 0.24, k * 0.16 + 0.41, 0.1, 0.16, 0.16, 0.03);
+          box(monitor, (j + k) % 2 ? pixel : navy, j * 0.16 - 0.24, k * 0.16 + 0.41, 0.1, 0.16, 0.16, 0.03);
     } else if (i === 2) {
       for (let j = 0; j < 5; j++) {
         const h = 0.15 + 0.4 * Math.abs(Math.sin(j + i));
-        box(monitor, '!' + color, j * 0.21 - 0.42, 0.34 + h / 2, 0.1, 0.125, h, 0.03);
+        box(monitor, pixel, j * 0.21 - 0.42, 0.34 + h / 2, 0.1, 0.125, h, 0.03);
       }
     } else if (i === 4) {
       for (const j of [-1, 1])
         for (const k of [-1, 1])
-          box(monitor, k === j ? '!' + color : white, j * 0.26, k * 0.15 + 0.65, 0.1, 0.44, 0.2, 0.03);
+          box(monitor, k === j ? pixel : navy, j * 0.26, k * 0.15 + 0.65, 0.1, 0.44, 0.2, 0.03);
     } else {
       for (const j of [-1, 1]) {
-        ball(monitor, '!' + color, -0.42, 0.65 + j * 0.17, 0.1, 0.09);
-        box(monitor, white, 0.06, 0.69 + j * 0.17, 0.1, 0.72, 0.05, 0.03);
-        box(monitor, '!' + color, -0.06, 0.58 + j * 0.17, 0.1, 0.48, 0.05, 0.03);
+        ball(monitor, pixel, -0.42, 0.65 + j * 0.17, 0.1, 0.09);
+        box(monitor, pixel, 0.06, 0.69 + j * 0.17, 0.1, 0.72, 0.05, 0.03);
+        box(monitor, pixel, -0.06, 0.58 + j * 0.17, 0.1, 0.48, 0.05, 0.03);
       }
     }
     box(desk, color, -1.06, 1.54, 0.75, 0.34, 0.44, 0.34, 0.085);
@@ -593,6 +612,8 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
     finishes.dispose();
     park.dispose();
     light.shadow.dispose();
+    // A theme change reuses this canvas and its WebGL context.
+    renderer.resetState();
     renderer.dispose();
   };
 }

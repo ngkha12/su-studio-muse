@@ -97,7 +97,10 @@ export function buildStudio(office, kit, plants, props, lamp) {
   bench(0, plan.chiefZ + 1.04, 6.32, 2.2, 1.38);
   plants.deskSucculent(-2.43, -2.1, 1.38).scale.setScalar(1.55);
   props.deskPhone(office, 2.34, 1.38, -1.95, Math.PI);
-  for (const x of [-3.54, 3.55]) lamp(x, -3.37, 0.84);
+  lamp(-3.54, -3.37, 0.84);
+  // Stagger the two floor lamps just beyond the short ends, clear of the chairs.
+  lamp(bankCenters[0] - 1.26, plan.deskZ + 5.06, 0.78);
+  lamp(bankCenters[1] - 0.92, plan.deskZ - 5.24, 0.82);
   bankCenters.forEach((x, i) => {
     deskBank(office, kit, x, plan.deskZ, i);
     if (kit.dark) {
