@@ -205,7 +205,8 @@ jobs:
           MP4_NAME="su_studio_${{ github.run_id }}.mp4"
           MAN_NAME="manifest_${{ github.run_id }}.json"
           cp ci_output/manifest.json "ci_output/${MAN_NAME}"
-          UPLOAD_FILES=("ci_output/${MAN_NAME}")
+          shopt -s nullglob
+          UPLOAD_FILES=("ci_output/${MAN_NAME}" ci_output/post_*_v*_${GITHUB_RUN_ID}.jpg)
           if [ -f "ci_output/su_studio_output.mp4" ]; then
             cp ci_output/su_studio_output.mp4 "ci_output/${MP4_NAME}"
             UPLOAD_FILES=("ci_output/${MP4_NAME}" "${UPLOAD_FILES[@]}")
@@ -243,4 +244,5 @@ jobs:
           path: |
             ci_output/su_studio_output.mp4
             ci_output/manifest.json
+            ci_output/post_*_v*.jpg
           retention-days: 7

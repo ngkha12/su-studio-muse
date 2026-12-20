@@ -55,6 +55,10 @@ class ScrapedCardRaw:
     image_width: int = 940
     image_height: int = 360
     image_urls: list[str] = field(default_factory=list)
+    video_urls: list[str] = field(default_factory=list)
+    videos: list[dict] = field(default_factory=list)
+    headline: str = ""
+    body: str = ""
     attached_images: list[dict] = field(default_factory=list)
 
 
@@ -65,7 +69,7 @@ def normalize_threads_url(url: str) -> tuple[str, Optional[str], Optional[str]]:
         raw = "https://" + raw
     parsed = urlparse(raw)
     host = parsed.netloc.lower().replace("threads.net", "threads.com")
-    if "threads.com" not in host:
+    if host != "threads.com" and not host.endswith(".threads.com"):
         raise ValueError("Link không hợp lệ! Vui lòng nhập đường dẫn từ threads.com hoặc threads.net.")
     cleaned = urlunparse(("https", host, parsed.path, "", "", ""))
 
@@ -562,6 +566,40 @@ _HARVEST_VISIBLE_JS = """
             }
         }
 
+        // Match blob-backed players to the public media metadata for this shortcode only.
+        const code = permalink.split('/post/')[1]?.split(/[/?#]/)[0];
+        const playerUrls = [...chosen.querySelectorAll('video')].map(v =>
+            [v.currentSrc, v.src, ...[...v.querySelectorAll('source')].map(s => s.src)]
+              .find(u => u?.startsWith('https://')) || '');
+        let videoUrls = playerUrls.filter(Boolean);
+        if (code) {
+            const byCode = window.__suVideoByCode ||= new Map();
+            const parsed = window.__suVideoParsed ||= new WeakSet();
+            for (const script of document.querySelectorAll('script[type="application/json"]')) {
+                if (parsed.has(script)) continue;
+                parsed.add(script);
+                const raw = script.textContent;
+                if (!raw.includes('video_versions')) continue;
+                let root;
+                try { root = JSON.parse(raw); } catch { continue; }
+                const stack = [root];
+                while (stack.length) {
+                    const item = stack.pop();
+                    if (!item || typeof item !== 'object') continue;
+                    if (typeof item.code === 'string') {
+                        const list = Array.isArray(item.carousel_media) ? item.carousel_media : [item];
+                        const urls = list.map(m => m?.video_versions?.find?.(v => v.url?.startsWith('https://'))?.url).filter(Boolean);
+                        if (urls.length) byCode.set(item.code, urls);
+                    }
+                    for (const value of Object.values(item)) if (value && typeof value === 'object') stack.push(value);
+                }
+            }
+            videoUrls = byCode.get(code) || videoUrls;
+            if (!videoUrls.length && location.pathname.split('/post/')[1]?.split('/')[0] === code) {
+                const og = document.querySelector('meta[property="og:video:secure_url"],meta[property="og:video"]')?.content;
+                if (og?.startsWith('https://')) videoUrls.push(og);
+            }
+        }
         const imageUrls = [];
         const seenImg = new Set();
         const imgs = Array.from(chosen.querySelectorAll('img'));
@@ -597,6 +635,7 @@ _HARVEST_VISIBLE_JS = """
             text: lines.join('\\n').trim(),
             likesStr,
             imageUrls: imageUrls.slice(0, 6),
+            videoUrls: [...new Set(videoUrls)],
             topGroupIdx,
             posInGroup,
             isOutsideReplies,
@@ -704,6 +743,10 @@ def _match_block_to_target(
     b_user = (blk.get("username") or "").strip().lstrip("@").lower()
     b_perm = _extract_shortcode(blk.get("permalink") or "")
     b_text = re.sub(r"\s+", " ", (blk.get("text") or "").strip().lower())
+
+    # A fallback by username may select another video by the same author.
+    if target.get("media") and t_perm and t_perm != b_perm:
+        return 0
 
     if t_role == "main_post":
         if t_perm and b_perm and t_perm == b_perm:
@@ -859,6 +902,7 @@ async def capture_threads_storyboard_screenshots(
                                 "image_path": out_png,
                                 "image_width": w,
                                 "image_height": h,
+                                "scraped_video_urls": list(best_blk.get("videoUrls") or []),
                                 "scraped_image_urls": list(best_blk.get("imageUrls") or []),
                                 "likes_str": best_blk.get("likesStr") or "",
                                 "likes_count": parse_engagement_count(best_blk.get("likesStr") or ""),
@@ -969,10 +1013,10 @@ async def scrape_threads_post(
                 added = 0
                 for blk in batch:
                     img_urls = blk.get("imageUrls") or []
-                    if not blk.get("username") or (not blk.get("text") and not img_urls):
+                    if not blk.get("username") or not (blk.get("text") or img_urls or blk.get("videoUrls")):
                         continue
-                    if not blk.get("text") and img_urls:
-                        blk["text"] = "Xem ảnh đính kèm"
+                    if not blk.get("text"):
+                        blk["text"] = "Xem video đính kèm" if blk.get("videoUrls") else "Xem ảnh đính kèm"
                     k = comment_identity_key(blk["username"], blk.get("permalink", ""), blk["text"])
                     if k not in harvested_by_key:
                         harvested_by_key[k] = blk
@@ -984,6 +1028,8 @@ async def scrape_threads_post(
                             old["text"] = blk["text"]
                         if blk.get("likesStr") and not old.get("likesStr"):
                             old["likesStr"] = blk["likesStr"]
+                        if len(blk.get("videoUrls", [])) > len(old.get("videoUrls", [])):
+                            old["videoUrls"] = blk["videoUrls"]
                         if len(img_urls) > len(old.get("imageUrls") or []):
                             old["imageUrls"] = img_urls
 
@@ -1090,11 +1136,11 @@ async def scrape_threads_post(
         if capture_screenshots and k not in screenshot_by_key:
             continue
         txt = (blk.get("text") or "").strip()
-        if not txt and not blk.get("imageUrls"):
+        if not txt and not (blk.get("imageUrls") or blk.get("videoUrls")):
             continue
         if k in excluded:
             continue
-        if txt in seen_texts and not blk.get("imageUrls"):
+        if txt in seen_texts and not (blk.get("imageUrls") or blk.get("videoUrls")):
             continue
         seen_texts.add(txt)
         excluded.add(k)
@@ -1152,6 +1198,7 @@ async def scrape_threads_post(
                 image_width=snap_info[1] if snap_info else 940,
                 image_height=snap_info[2] if snap_info else 360,
                 image_urls=list(blk.get("imageUrls") or []),
+                video_urls=list(blk.get("videoUrls") or []),
                 attached_images=attachments_by_key.get(k, []),
             )
         )

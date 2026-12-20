@@ -519,7 +519,7 @@ async def api_render_project(job_id: str, project: Optional[StoryboardProject] =
 
 @app.get("/api/muse/examples")
 def api_muse_examples():
-    names = ("browser_story", "race_countries", "race_absolute", "data_fetch_ssi", "data_fetch_fred", "chess_analyze", "chess_replay", "chess_brilliant", "quiz", "reddit_live", "reddit", "reddit_scrape", "reddit_login")
+    names = ("browser_story", "race_countries", "race_absolute", "data_fetch_ssi", "data_fetch_fred", "chess_analyze", "chess_replay", "chess_brilliant", "quiz", "threads_scrape", "threads_video", "reddit_live", "reddit", "reddit_scrape", "reddit_login")
     return {name: (BASE_DIR / "examples" / f"{name}.json").read_text(encoding="utf-8") for name in names}
 
 
@@ -528,9 +528,10 @@ async def api_muse_render(payload: dict[str, Any]):
     # Local previews only run the production pipeline. Never dispatch notifications.
     cfg = _unwrap_payload_dict(payload.get("client_payload", payload))
     if cfg.get("mode") not in ("data_story", "data_fetch", "macro_fetch", "market_fetch", "chess_replay", "chess_analyze", "chess_review", "quiz", "trivia") and not (
-        cfg.get("mode") in ("login", "scrape", "storyboard") and cfg.get("source") == "reddit"
+        (cfg.get("mode") in ("scrape", "storyboard") and cfg.get("source", "threads") in ("reddit", "threads"))
+        or (cfg.get("mode") == "login" and cfg.get("source") == "reddit")
     ):
-        raise HTTPException(400, "Chọn data_story, data_fetch, chess_analyze, chess_replay, quiz hoặc Reddit (login, scrape, storyboard).")
+        raise HTTPException(400, "Chọn data_story, data_fetch, chess_analyze, chess_replay, quiz, Threads hoặc Reddit (scrape, storyboard, login cho Reddit).")
     job_id = "muse_" + uuid.uuid4().hex[:12]
     output = JOBS_DIR / job_id
     args = build_parser().parse_args(["--send-telegram", "false", "--out-dir", str(output)])
@@ -561,7 +562,13 @@ async def api_muse_render(payload: dict[str, Any]):
             elif manifest.get("logged_in"):
                 result.update(message="Reddit đã xác nhận đăng nhập")
             else:
-                result.update(message=f"Đã quét {manifest['total_comments_scraped']} bình luận")
+                cards = [manifest.get("op_post"), *manifest.get("author_chain", []), *manifest.get("comments_pool", [])]
+                videos = [
+                    dict(v, username=c["username"], permalink=c["permalink"], card_type=c["type"])
+                    for c in cards if c for v in c.get("videos", [])
+                ]
+                result.update(message=f"Đã quét {manifest['total_comments_scraped']} bình luận · {len(videos)} video",
+                              videos=videos)
             RENDER_TASKS[job_id] = result
         except Exception as exc:
             RENDER_TASKS[job_id] = dict(job_id=job_id, status="failed", progress=0, message=str(exc))

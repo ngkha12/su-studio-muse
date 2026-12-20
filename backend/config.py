@@ -113,6 +113,7 @@ AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".ogg", ".aac"}
 def ensure_directories() -> None:
     """Đảm bảo toàn bộ thư mục cần thiết đều tồn tại."""
     dirs = [
+        ASSETS_DIR / "videos",
         BACKGROUNDS_DIR,
         SFX_TRANSITIONS_DIR,
         SFX_MEMES_DIR,

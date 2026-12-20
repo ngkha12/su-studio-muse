@@ -1,0 +1,8 @@
+{
+  "source": "threads",
+  "mode": "scrape",
+  "threads_url": "https://www.threads.com/@user/post/ABC",
+  "max_comments": 10,
+  "video_previews": true,
+  "send_telegram": false
+}

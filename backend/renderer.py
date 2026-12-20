@@ -37,7 +37,8 @@ from .config import (
     OUTPUTS_DIR,
     VIDEO_EXTS,
 )
-from .models import RenderConfig, StoryboardProject
+from .models import AttachedVideo, RenderConfig, StoryboardProject
+from .post_media import prepare_clip
 from .subtitle_engine import (
     SubtitleClipSegment,
     analyze_background_and_pick_palette,
@@ -163,9 +164,10 @@ def _mix_wav_into_buffer(
     start_sec: float,
     volume: float = 1.0,
     max_dur: Optional[float] = None,
+    windows=(),
 ) -> None:
     """Trộn mẫu âm thanh WAV stereo 16-bit vào mảng PCM tổng."""
-    if not wav_path.exists() or volume <= 0:
+    if not wav_path.exists() or (volume <= 0 and not windows):
         return
     try:
         with wave.open(str(wav_path), "rb") as wf:
@@ -186,13 +188,23 @@ def _mix_wav_into_buffer(
         limit_samples = min(limit_samples, int(round(max_dur * SAMPLE_RATE)) * NUM_CHANNELS)
 
     end_idx = min(len(master), start_idx + limit_samples)
-    for i in range(end_idx - start_idx):
-        mixed = int(master[start_idx + i] + src[i] * volume)
-        if mixed > 32767:
-            mixed = 32767
-        elif mixed < -32768:
-            mixed = -32768
-        master[start_idx + i] = mixed
+    def mix(start, end, gain):
+        for i in range(start, min(end, end_idx - start_idx)):
+            mixed = int(master[start_idx + i] + src[i] * gain)
+            if mixed > 32767:
+                mixed = 32767
+            elif mixed < -32768:
+                mixed = -32768
+            master[start_idx + i] = mixed
+
+    cursor = 0
+    for begin, end, gain in windows:
+        first = round(begin * SAMPLE_RATE) * NUM_CHANNELS
+        last = round(end * SAMPLE_RATE) * NUM_CHANNELS
+        mix(cursor, first, volume)
+        mix(first, last, gain)
+        cursor = last
+    mix(cursor, end_idx - start_idx, volume)
 
 
 def _pick_background_video(cfg: RenderConfig) -> Path:
@@ -311,6 +323,16 @@ def _build_background_layer_filter(cfg: RenderConfig) -> list[str]:
     ]
 
 
+def _attachments(card, cfg):
+    items = card.media if card.media is not None else card.attached_images
+    return [item for item in items if isinstance(item, AttachedVideo)
+            or (cfg.show_post_images and card.show_images and item.enabled)]
+
+
+def _media_id(item):
+    return item.media_id if isinstance(item, AttachedVideo) else item.image_id
+
+
 async def render_storyboard_video(
     project: StoryboardProject,
     progress_cb=None,
@@ -388,10 +410,10 @@ async def render_storyboard_video(
             )
             att_sps_tag = int(round(att_sps * 10))
             text_hash = hashlib.md5(att_spoken.encode("utf-8")).hexdigest()[:6]
-            att_wav = job_dir / f"tts_{card_item.card_id}_{att_item.image_id}_{att_vid}_s{att_sps_tag}_{text_hash}.wav"
+            att_wav = job_dir / f"tts_{card_item.card_id}_{_media_id(att_item)}_{att_vid}_s{att_sps_tag}_{text_hash}.wav"
             cached_dur = get_wav_duration(att_wav)
             if cached_dur > 0.1:
-                att_tts_results[(card_item.card_id, att_item.image_id)] = (att_wav, cached_dur)
+                att_tts_results[(card_item.card_id, _media_id(att_item))] = (att_wav, cached_dur)
                 return
             async with sem:
                 dur = await synthesize_voice_wav(
@@ -401,15 +423,13 @@ async def render_storyboard_video(
                     emotion=card_item.emotion or (card_item.meme.emotion if card_item.meme else "laugh"),
                     target_sps=att_sps,
                 )
-            att_tts_results[(card_item.card_id, att_item.image_id)] = (att_wav, dur)
+            att_tts_results[(card_item.card_id, _media_id(att_item))] = (att_wav, dur)
 
         tts_tasks = [_prep_tts(c) for c in enabled_cards]
-        if cfg.show_post_images:
-            for c in enabled_cards:
-                if c.show_images and c.attached_images:
-                    for att_item in c.attached_images:
-                        if att_item.enabled and (att_item.tts_text or "").strip():
-                            tts_tasks.append(_prep_att_tts(c, att_item))
+        for c in enabled_cards:
+            for att_item in _attachments(c, cfg):
+                if (att_item.tts_text or "").strip():
+                    tts_tasks.append(_prep_att_tts(c, att_item))
         await asyncio.gather(*tts_tasks)
 
     timeline_audio_events: list[tuple[Path, float, float, Optional[float]]] = []
@@ -417,6 +437,8 @@ async def render_storyboard_video(
     card_sub_specs: list[dict[str, Any]] = []
     att_pop_entries: list[tuple[Path, float, float]] = []
     cut_overlays: list[OverlayEvent] = []
+    video_entries = []
+    bgm_windows = []
     sfx_wav_cache: dict[str, Path] = {}
 
     def get_standard_sfx(src_sfx: Optional[Path]) -> Optional[Path]:
@@ -533,71 +555,71 @@ async def render_storyboard_video(
 
         cursor_t = card_end
 
-        # Ảnh đính kèm của thẻ (Muse AI can thiệp sâu: att.duration / card.image_duration bằng số giây cụ thể,
-        # hoặc image_screentime: "normal" -> 2.0s / "long" -> 4.0s, và tắt riêng bằng card.show_images=False)
-        if cfg.show_post_images and card.show_images and card.attached_images:
-            active_imgs = [a for a in card.attached_images if a.enabled]
-            for att in active_imgs:
-                att_file = Path(att.image_path)
-                if not att_file.is_absolute():
-                    att_file = BASE_DIR / att_file
-                if not att_file.exists():
+        for att in _attachments(card, cfg):
+            is_video = isinstance(att, AttachedVideo)
+            att_start = cursor_t + 0.04
+            if is_video:
+                att_file, clip_audio, period = await asyncio.to_thread(prepare_clip, att, render_tmp)
+                att_dur = att.duration
+            else:
+                att_file = BASE_DIR / att.image_path
+                if not att_file.is_file():
                     continue
-                att_start = cursor_t + 0.04
                 sc_mode = att.screentime or card.image_screentime or "normal"
                 default_att_dur = cfg.post_image_long_duration if sc_mode == "long" else cfg.post_image_duration
-                if att.duration is not None and float(att.duration) >= 0.4:
-                    att_dur = float(att.duration)
-                elif card.image_duration is not None and float(card.image_duration) >= 0.4:
-                    att_dur = float(card.image_duration)
-                else:
-                    att_dur = float(default_att_dur)
-
-                # Tiếng dub TTS tùy chọn cho ảnh preview (khi Muse truyền image_tts_text / image_dub)
-                att_tts_entry = att_tts_results.get((card.card_id, att.image_id))
-                if att_tts_entry:
-                    att_tts_wav, att_tts_dur = att_tts_entry
-                    if att_tts_dur > 0.1:
-                        att_tts_offset = 0.08
-                        # Giữ ảnh hiện đủ lâu để giọng dub đọc trọn câu, không bị cắt hay chồng sang thẻ sau
-                        att_dur = max(att_dur, att_tts_offset + att_tts_dur + 0.16)
-                        timeline_audio_events.append(
-                            (att_tts_wav, att_start + att_tts_offset, cfg.tts_volume, None)
-                        )
-                        if cfg.subtitle_enabled and card.show_subtitle:
-                            att_sub_txt = (att.subtitle_text or att.tts_text or "").strip()
-                            if att_sub_txt:
-                                card_sub_specs.append({
-                                    "subtitle_text": att_sub_txt,
-                                    "spoken_text": (att.tts_text or "").strip(),
-                                    "tts_start": att_start + att_tts_offset,
-                                    "tts_dur": att_tts_dur,
-                                    "tts_wav": att_tts_wav,
-                                    "active_color": card.subtitle_active_color,
-                                })
-
-                att.duration = round(att_dur, 2)
-                att_end = att_start + att_dur
-                att_mode = (att.sfx if att.sfx is not None else (cfg.post_image_sfx or "none")).strip()
-                if att_mode and att_mode.lower() not in {"none", "off", "mute"}:
-                    att_sfx_file = _resolve_manual_sfx(att_mode, prev_sfx=prev_sfx_file, exclude_sfx=banned_sfx)
-                    if att_sfx_file:
-                        prev_sfx_file = att_sfx_file
-                        att_sfx = get_standard_sfx(att_sfx_file)
-                        if att_sfx and cfg.sfx_volume > 0:
-                            att_sfx_cap = min(0.95, max(0.20, att_dur - 0.05))
-                            timeline_audio_events.append((att_sfx, att_start, cfg.sfx_volume, att_sfx_cap))
-                att_pop_entries.append((att_file, att_start, att_end))
-                cut_overlays.append(
-                    OverlayEvent(
-                        kind="post_image",
-                        file_path=att_file,
-                        start_t=att_start,
-                        end_t=att_end,
-                        y_expr="(H-h)/2-60",
+                att_dur = next((float(d) for d in (att.duration, card.image_duration)
+                                if d is not None and d >= 0.4), float(default_att_dur))
+            att_tts_entry = att_tts_results.get((card.card_id, _media_id(att)))
+            if att_tts_entry:
+                att_tts_wav, att_tts_dur = att_tts_entry
+                if att_tts_dur > 0.1:
+                    att_tts_offset = 0.08
+                    # Giữ media đủ lâu để giọng dub đọc trọn câu, không bị cắt hay chồng sang thẻ sau
+                    att_dur = max(att_dur, att_tts_offset + att_tts_dur + 0.16)
+                    timeline_audio_events.append(
+                        (att_tts_wav, att_start + att_tts_offset, cfg.tts_volume, None)
                     )
-                )
-                cursor_t = att_end + 0.04
+                    if cfg.subtitle_enabled and card.show_subtitle:
+                        att_sub_txt = (att.subtitle_text or att.tts_text or "").strip()
+                        if att_sub_txt:
+                            card_sub_specs.append({
+                                "subtitle_text": att_sub_txt,
+                                "spoken_text": (att.tts_text or "").strip(),
+                                "tts_start": att_start + att_tts_offset,
+                                "tts_dur": att_tts_dur,
+                                "tts_wav": att_tts_wav,
+                                "active_color": card.subtitle_active_color,
+                            })
+
+            att.duration = round(att_dur, 4)
+            att_end = att_start + att_dur
+            att_mode = (att.sfx if att.sfx is not None else (cfg.post_image_sfx or "none")).strip()
+            if att_mode and att_mode.lower() not in {"none", "off", "mute"}:
+                att_sfx_file = _resolve_manual_sfx(att_mode, prev_sfx=prev_sfx_file, exclude_sfx=banned_sfx)
+                if att_sfx_file:
+                    prev_sfx_file = att_sfx_file
+                    att_sfx = get_standard_sfx(att_sfx_file)
+                    if att_sfx and cfg.sfx_volume > 0:
+                        att_sfx_cap = min(0.95, max(0.20, att_dur - 0.05))
+                        timeline_audio_events.append((att_sfx, att_start, cfg.sfx_volume, att_sfx_cap))
+            if is_video:
+                att.start_sec = round(att_start, 3)
+                att.end_sec = round(att_end, 3)
+                video_entries.append((att_file, att_start, att_end, att))
+                if clip_audio:
+                    offset = 0.0
+                    while offset < att_dur:
+                        timeline_audio_events.append((clip_audio, att_start + offset,
+                                                      att.original_volume, min(period, att_dur-offset)))
+                        if not att.loop:
+                            break
+                        offset += period
+                if att.bgm_volume is not None:
+                    bgm_windows.append((att_start, att_end, att.bgm_volume))
+            else:
+                att_pop_entries.append((att_file, att_start, att_end))
+                cut_overlays.append(OverlayEvent("post_image", att_file, att_start, att_end, "(H-h)/2-60"))
+            cursor_t = att_end + 0.04
 
     total_duration = round(cursor_t + 0.85, 2)
 
@@ -606,10 +628,10 @@ async def render_storyboard_video(
 
     # Pha 2: Trộn âm thanh (Nhạc nền từ đầu track -> hết video + fade out cuối, Giọng TTS, SFX)
     total_samples = int(round(total_duration * SAMPLE_RATE)) * NUM_CHANNELS
-    master_buf = array.array("h", [0] * total_samples)
+    master_buf = array.array("h", [0]) * total_samples
 
     bgm_track = _pick_bgm_track(cfg)
-    if bgm_track and cfg.bgm_volume > 0.005:
+    if bgm_track and (cfg.bgm_volume > 0.005 or bgm_windows):
         bgm_wav = render_tmp / "bgm_master.wav"
         if _extract_standard_wav(
             bgm_track,
@@ -618,7 +640,7 @@ async def render_storyboard_video(
             bgm_start_sec=cfg.bgm_start_sec,
             bgm_fade_out_sec=cfg.bgm_fade_out_sec,
         ):
-            _mix_wav_into_buffer(master_buf, bgm_wav, 0.0, volume=cfg.bgm_volume, max_dur=total_duration)
+            _mix_wav_into_buffer(master_buf, bgm_wav, 0.0, volume=cfg.bgm_volume, max_dur=total_duration, windows=bgm_windows)
 
     for wav_p, start_s, vol, max_d in timeline_audio_events:
         _mix_wav_into_buffer(master_buf, wav_p, start_s, volume=vol, max_dur=max_d)
@@ -755,6 +777,26 @@ async def render_storyboard_video(
                     f"enable='between(t,{ov.start_t:.3f},{ov.end_t:.3f})'[{out_label}]"
                 )
             cur_label = out_label
+
+    # Clips sit above the background and below subtitles in both card transition modes.
+    for idx, (file, start, end, att) in enumerate(video_entries):
+        if att.loop:
+            ffmpeg_inputs.extend(["-stream_loop", "-1"])
+        ffmpeg_inputs.extend(["-i", str(file)])
+        length = end - start
+        prep = f"[{next_input_idx}:v]setpts=PTS-STARTPTS"
+        if not att.loop:
+            prep += f",tpad=stop_mode=clone:stop_duration={length:.6f}"
+        prep += f",trim=duration={length:.6f},format=rgba"
+        if att.transition == "fade":
+            fade = min(.18, length / 3)
+            prep += f",fade=in:d={fade}:alpha=1,fade=out:st={length-fade}:d={fade}:alpha=1"
+        filter_parts.append(prep + f",setpts=PTS+{start:.6f}/TB[clip{idx}]")
+        filter_parts.append(
+            f"[{cur_label}][clip{idx}]overlay=x=(W-w)/2:y=(H-h)/2:eof_action=pass:"
+            f"enable='between(t,{start:.6f},{end:.6f})'[withclip{idx}]")
+        cur_label = f"withclip{idx}"
+        next_input_idx += 1
 
     # Lớp trên cùng: Phụ đề động 1 hàng nhảy bounce & đổi màu theo từng từ tiếng dub
     for s_idx, sub_seg in enumerate(subtitle_segments):

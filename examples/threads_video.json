@@ -1,0 +1,26 @@
+{
+  "source": "threads",
+  "mode": "storyboard",
+  "threads_url": "https://www.threads.com/@user/post/ABC",
+  "subtitle_enabled": true,
+  "send_telegram": false,
+  "cards": [
+    {
+      "type": "op",
+      "permalink": "/@user/post/ABC",
+      "tts_text": "Mọi người để ý góc bên trái nhé.",
+      "media": [
+        {
+          "type": "video",
+          "index": 0,
+          "play_mode": "clip",
+          "start_time": 2,
+          "end_time": 6,
+          "original_volume": 0.85,
+          "bgm_volume": 0.04,
+          "fit": "contain"
+        }
+      ]
+    }
+  ]
+}

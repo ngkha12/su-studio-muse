@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any, Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 EmotionType = Literal[
@@ -62,6 +62,74 @@ class AttachedImage(BaseModel):
     subtitle_text: Optional[str] = None       # Câu phụ đề riêng khi dub ảnh (trống = lấy tts_text)
 
 
+class MediaSpec(BaseModel):
+    """One photo or one contiguous interval from a video on this card."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
+    type: Literal["image", "video"]
+    index: int = Field(default=0, ge=0)
+    url: str | None = None
+    play_mode: Literal["full", "clip", "skip"] = "full"
+    start_time: float | None = Field(None, ge=0)
+    end_time: float | None = Field(None, gt=0)
+    playback_speed: float = Field(1, ge=0.5, le=2)
+    original_volume: float = Field(0.85, ge=0, le=1)
+    bgm_volume: float | None = Field(None, ge=0, le=0.45)
+    fit: Literal["contain", "cover", "original"] = "contain"
+    scale: float = Field(1, ge=0.1, le=2)
+    loop: bool = False
+    duration: float | None = Field(None, ge=0.1)
+    transition: Literal["cut", "fade"] = "cut"
+    tts_text: str | None = None
+    subtitle_text: str | None = None
+    voice: str | None = None
+    voice_speed: str | float | None = None
+    sfx: str | None = None
+
+    @model_validator(mode="after")
+    def validate_interval(self):
+        if self.play_mode == "skip":
+            return self
+        if self.type == "image" and self.duration is not None and self.duration < 0.4:
+            raise ValueError("Ảnh cần thời lượng ít nhất 0.4 giây.")
+        if self.type == "image" and self.play_mode == "clip":
+            raise ValueError("Chỉ video mới có khoảng cắt.")
+        if self.play_mode == "clip":
+            if self.start_time is None or self.end_time is None or self.end_time <= self.start_time:
+                raise ValueError("clip cần 0 ≤ start_time < end_time.")
+        elif self.start_time is not None or self.end_time is not None:
+            raise ValueError("Dùng play_mode=clip khi chọn khoảng cắt.")
+        if self.type == "video" and self.duration is not None and not self.loop:
+            raise ValueError("Video dùng start_time/end_time. duration chỉ dành cho loop.")
+        return self
+
+
+class AttachedVideo(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+    media_id: str = Field(pattern=r"^[a-zA-Z0-9_-]+$")
+    path: str
+    width: int
+    height: int
+    has_audio: bool
+    source_duration: float
+    start_time: float = Field(ge=0)
+    end_time: float = Field(gt=0)
+    duration: float = Field(gt=0)
+    playback_speed: float = Field(ge=0.5, le=2)
+    original_volume: float = Field(ge=0, le=1)
+    bgm_volume: float | None = Field(None, ge=0, le=0.45)
+    fit: Literal["contain", "cover", "original"]
+    scale: float = Field(ge=0.1, le=2)
+    loop: bool
+    transition: Literal["cut", "fade"]
+    tts_text: str | None = None
+    subtitle_text: str | None = None
+    voice_id: str | None = None
+    voice_speed_sps: float | None = None
+    sfx: str | None = None
+    start_sec: float | None = None
+    end_sec: float | None = None
+
+
 class StoryCard(BaseModel):
     """Một thẻ bài viết hoặc comment trong timeline dựng video."""
 
@@ -86,6 +154,7 @@ class StoryCard(BaseModel):
     text_mode: str = ""
     subreddit: str = ""
     attached_images: list[AttachedImage] = Field(default_factory=list)
+    media: list[AttachedVideo | AttachedImage] | None = None
     show_images: bool = True
     image_screentime: Literal["normal", "long"] = "normal"
     image_duration: Optional[float] = None    # Số giây cụ thể Muse muốn ảnh đính kèm của thẻ hiện

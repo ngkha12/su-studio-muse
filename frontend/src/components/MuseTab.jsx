@@ -10,7 +10,9 @@ const formats = [
   ['data_fetch_fred', 'Kéo FRED Vĩ mô', null, 'Nhịp 1 kéo dữ liệu kinh tế vĩ mô thật từ FRED API (hoặc đổi provider sang imf / worldbank / vnstock).'],
   ['chess_replay', 'Chess Replay', 'chess_replay', 'Nhịp 1 dùng chess_analyze lấy đánh giá Stockfish. Nhịp 2 chọn style_preset (classic, modern_pop, 8bit, avant), pauses, notes rồi xuất video.'],
   ['quiz', 'Quiz / Trivia', 'quiz', 'Mỗi câu có 2–5 lựa chọn. Điền chữ A–E vào answer và lời giải vào explanation. Có thể đặt thời gian riêng cho từng câu.'],
-  ['reddit_live', 'Reddit từ link', 'reddit_live', 'Dùng permalink từ bản quét. Muse viết bản dịch trong translation và lời đọc trong tts_text.'],
+  ['threads_scrape', 'Quét Threads', null, 'Thay threads_url bằng link bài thật. Mở ảnh các mốc thời gian để chọn đoạn muốn phát.'],
+  ['threads_video', 'Video Threads', null, 'Thay URL và permalink theo bản quét. Dùng clip với start_time và end_time, hoặc chọn full và bỏ hai mốc.'],
+  ['reddit_live', 'Reddit từ link', 'reddit_live', 'Với bài có cả tiêu đề và thân bài, đặt headline ở dòng đầu translation rồi xuống dòng cho phần thân. Dùng media để phát video sau lời đọc.'],
   ['reddit', 'Ảnh chụp Reddit', 'reddit', 'Đặt vùng crop trên ảnh gốc và text_box trên phần đã cắt. Các tọa độ tính bằng pixel.'],
   ['reddit_scrape', 'Quét Reddit', null, 'Đổi reddit_url để lấy bài và bình luận cấp một. Tải JSON kết quả cho Muse chọn bình luận và dịch.'],
   ['reddit_login', 'Phiên Reddit', null, 'Muse dùng mode login để kiểm tra phiên. Đặt renew thành true để đăng nhập lại trên máy.'],
@@ -132,7 +134,7 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
         <section className="min-w-0">
           <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4 gap-1.5 mb-4">
             {formats.map(([id, title], i) => {
-              const Icon = {chess_replay: Crown, quiz: Brain, reddit_login: LogIn}[id] ?? (id.startsWith('reddit') ? MessagesSquare : ChartBar);
+              const Icon = {chess_replay: Crown, quiz: Brain, reddit_login: LogIn}[id] ?? (id.startsWith('reddit') || id.startsWith('threads') ? MessagesSquare : ChartBar);
               const color = {chess_replay: 'text-lime-300', quiz: 'text-amber-300'}[id] ?? (id.startsWith('reddit') ? 'text-orange-400' : 'text-blue-400');
               return <button type="button" key={id} disabled={busy} aria-pressed={selected === i}
                 onClick={() => { setSelected(i); resetResult(); }}
@@ -258,9 +260,20 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
           </div>
         </section>
         <section className="mx-auto w-full max-w-[350px]">
-          <div className="flex justify-between mb-3 text-xs text-zinc-400"><span>{job?.message && !error ? job.message : label}</span><span>{job?.video_url ? 'MP4' : poster ? 'Khung hình mẫu' : 'JSON'}</span></div>
+          <div className="flex justify-between mb-3 text-xs text-zinc-400"><span>{job?.message && !error ? job.message : label}</span><span>{job?.video_url ? 'MP4' : job?.videos?.length ? 'Video đính kèm' : poster ? 'Khung hình mẫu' : 'JSON'}</span></div>
           {job?.video_url ? <video className="w-full rounded-2xl" src={job.video_url} controls playsInline /> :
-            poster ? <img className="w-full rounded-2xl" src={'/muse/'+poster+'.jpg'} alt={'Khung hình mẫu '+label}/> :
+            job?.videos?.length ? <div className="space-y-4">
+              {job.videos.map(video => <figure key={video.id} className="rounded-xl bg-zinc-900 p-3">
+                <figcaption className="flex justify-between gap-3 text-sm mb-2">
+                  <span className="truncate">{video.card_type === 'op' ? 'Bài gốc' : '@'+video.username} · video {video.index}</span>
+                  {video.duration && <span className="shrink-0 tabular-nums">{video.duration.toFixed(2)} s</span>}
+                </figcaption>
+                {video.contact_sheet ? <a href={video.contact_sheet} target="_blank" rel="noreferrer">
+                  <img loading="lazy" className="w-full rounded-lg" src={video.contact_sheet} alt={'Mốc thời gian video '+video.index+' của '+video.username}/>
+                </a> : <p className="text-xs text-zinc-400">{video.preview_error || 'Đã tắt xem trước.'}</p>}
+                <p className="mt-2 text-xs text-zinc-400 break-all">{video.permalink}</p>
+              </figure>)}
+            </div> : poster ? <img className="w-full rounded-2xl" src={'/muse/'+poster+'.jpg'} alt={'Khung hình mẫu '+label}/> :
               <div className="rounded-2xl p-6 border border-white/10 text-sm text-zinc-300 leading-7">
                 <FileJson className="mb-4 text-orange-400" size={32}/>
                 {login
@@ -269,7 +282,9 @@ export default function MuseTab({ health, onDone, onRefreshHealth }) {
                     ? 'Kéo dữ liệu thật từ FRED, SSI FastConnect, IMF, World Bank hoặc Vnstock và trả về manifest.json kèm bản nháp draft_data_story để Muse biên tập.'
                     : chessAnalyze
                     ? 'Chạy Stockfish và sách khai cuộc, trả về JSON từng nước đi và gợi ý dừng để biên tập viên tự chọn pauses trước khi xuất MP4.'
-                    : 'Tệp kết quả chứa bài gốc, bình luận, liên kết và danh sách giọng đọc, âm thanh.'}
+                    : base?.mode === 'storyboard'
+                    ? 'Thẻ bài và lời đọc xuất hiện trước. Ảnh và video phát theo thứ tự trong media của từng thẻ.'
+                    : 'Tệp kết quả chứa bài gốc, bình luận, liên kết và các video tìm thấy.'}
               </div>}
           {busy && <progress aria-label="Tiến độ" className="w-full accent-lime-400 h-1.5" value={job.progress} max="100"/>}
           {job?.manifest_url && <div className="flex gap-5 mt-4 text-sm">

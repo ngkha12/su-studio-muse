@@ -30,7 +30,8 @@ from .config import (
     JOBS_DIR,
     ensure_directories,
 )
-from .models import AttachedImage, MemeChoice, RenderConfig, StoryCard, StoryboardProject
+from .post_media import inspect_videos, video_attachment
+from .models import AttachedImage, AttachedVideo, MediaSpec, MemeChoice, RenderConfig, StoryCard, StoryboardProject
 from .reddit import muse_login, prepare_reddit_cards, render_reddit_cards, scrape_reddit
 from .renderer import render_storyboard_video
 from .subtitle_engine import SUBTITLE_PALETTES
@@ -507,6 +508,12 @@ def _serialize_cards_for_manifest(
             ],
             "overrides_applied": list(c.overrides_applied or []),
         }
+        if c.media is not None:
+            entry["media"] = [
+                {"type": "video", **att.model_dump(exclude={"path"})} if isinstance(att, AttachedVideo)
+                else {"type": "image", "image_id": att.image_id, "duration": att.duration}
+                for att in c.media
+            ]
         if c.screenshot_source.startswith("reddit_"):
             entry.update(display_text=c.display_text, text_mode=c.text_mode, subreddit=c.subreddit)
         if post_render:
@@ -604,6 +611,38 @@ def build_render_config_from_payload(
         subtitle_max_words=_clamp_int(cfg.get("subtitle_max_words"), 2, 6, 4),
         subtitle_bounce_scale=_clamp_float(cfg.get("subtitle_bounce_scale"), 1.05, 1.35, 1.22),
     )
+
+
+async def _ordered_media(specs, snapshot, folder, card_index):
+    """Explicit media replaces the automatic image list. Index is per type and per card."""
+    media = []
+    seen = set()
+    for j, spec in enumerate(specs):
+        if spec.play_mode == "skip":
+            continue
+        urls = snapshot.get(f"scraped_{spec.type}_urls") or []
+        src = spec.url or (urls[spec.index] if spec.index < len(urls) else None)
+        if not src:
+            raise ValueError(f"cards[{card_index}].media[{j}]: không thấy {spec.type} ở index {spec.index}.")
+        key = f"media_{card_index}_{j}"
+        voice = normalize_voice_token(spec.voice) if spec.voice else None
+        speed = (resolve_speech_sps(spec.voice_speed, None, default_sps=DEFAULT_SPS)
+                 if spec.voice_speed is not None else None)
+        if spec.type == "video":
+            if src in seen:
+                raise ValueError(f"cards[{card_index}]: chỉ chọn một khoảng cho mỗi video.")
+            seen.add(src)
+            media.append(await video_attachment(spec, src, folder, key, voice, speed))
+        else:
+            dest = folder / f"{key}.png"
+            size = await download_and_polish_image_url(src, dest)
+            if not size:
+                raise ValueError(f"Không tải được ảnh cards[{card_index}].media[{j}].")
+            media.append(AttachedImage(image_id=key, image_url=to_media_url(dest),
+                image_path=to_rel_path(dest), width=size[0], height=size[1],
+                duration=spec.duration, sfx=spec.sfx, tts_text=spec.tts_text, subtitle_text=spec.subtitle_text,
+                voice_id=voice, voice_speed_sps=speed))
+    return media
 
 
 async def _build_storyboard_cards_from_payload(
@@ -738,6 +777,11 @@ async def _build_storyboard_cards_from_payload(
             else None
         )
 
+        media = item.get("media")
+        if media is not None:
+            if not isinstance(media, list):
+                raise ValueError(f"cards[{idx}].media phải là mảng.")
+            media = [MediaSpec.model_validate(m) for m in media]
         cleaned_specs.append(
             {
                 "card_id": f"sb_{len(cleaned_specs):02d}_{uuid.uuid4().hex[:4]}",
@@ -747,6 +791,7 @@ async def _build_storyboard_cards_from_payload(
                 "permalink": permalink,
                 "match_text": match_text,
                 "reddit": item if reddit_config else {},
+                "media": media,
                 "tts_text": tts_text,
                 "subtitle_text": subtitle_text,
                 "show_subtitle": show_subtitle,
@@ -809,7 +854,10 @@ async def _build_storyboard_cards_from_payload(
             final_img_urls = list(snap.get("scraped_image_urls") or [])
 
         att_models: list[AttachedImage] = []
-        if sp["show_images"] and final_img_urls:
+        media = None
+        if sp["media"] is not None:
+            media = await _ordered_media(sp["media"], snap, job_dir, idx)
+        elif sp["show_images"] and final_img_urls:
             for j, img_u in enumerate(final_img_urls):
                 att_png = job_dir / f"sb_{idx:02d}_att_{j:02d}_{uuid.uuid4().hex[:4]}.png"
                 att_dim = await download_and_polish_image_url(img_u, att_png)
@@ -879,6 +927,7 @@ async def _build_storyboard_cards_from_payload(
             text_mode=sp["reddit"].get("text_mode", ""),
             subreddit=sp["reddit"].get("subreddit", ""),
             attached_images=att_models,
+            media=media,
             show_images=sp["show_images"],
             image_screentime=sp["image_screentime"],
             image_duration=sp["image_duration"],
@@ -1065,6 +1114,8 @@ async def _run_produce(args: argparse.Namespace, progress_cb=None) -> int:
         author_chain_raw = [rc for rc in raw_cards if rc.role == "author_chain"]
         comments_raw = [rc for rc in raw_cards if rc.role == "comment"]
 
+        await inspect_videos(raw_cards, job_dir, out_dir, _opt_bool(payload_cfg.get("video_previews"), True))
+
         def _raw_item_dict(rc, idx: int) -> dict[str, Any]:
             return {
                 "index": idx,
@@ -1075,6 +1126,8 @@ async def _run_produce(args: argparse.Namespace, progress_cb=None) -> int:
                 "likes_str": rc.likes_str,
                 "likes_count": rc.likes_count,
                 "image_urls": list(rc.image_urls or []),
+                "videos": rc.videos,
+                **({"headline": rc.headline, "body": rc.body} if reddit and rc.role == "main_post" else {}),
                 "permalink": rc.permalink,
             }
 

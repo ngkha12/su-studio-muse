@@ -172,14 +172,38 @@ _READ = """nodes => nodes.map((el, i) => {
     const title = op && el.querySelector('h1, [slot="title"]')
     const body = op ? el.querySelector('[slot="text-body"] [id$="-post-rtjson-content"], [slot="text-body"]')
                     : el.querySelector('[slot="comment"], [id$="-comment-rtjson-content"]')
+    const videos = new Map();
+    function addVideo(url) {
+        if (!url?.startsWith?.('https://')) return
+        let parsed;
+        try { parsed = new URL(url); } catch { return; }
+        const id = parsed.pathname.split('/')[1];
+        if (parsed.hostname === 'v.redd.it' && id) {
+            if (!videos.has(id) || parsed.pathname.endsWith('.mp4')) videos.set(id, url);
+        } else if (parsed.hostname.endsWith('.redd.it') && parsed.pathname.endsWith('.mp4')) {
+            videos.set(url, url);
+        }
+    }
+    addVideo(el.getAttribute('content-href'));
+    for (const v of el.querySelectorAll('shreddit-player,reddit-video,video,video source,a[href^="https://v.redd.it/"]')) {
+        if (v.closest('shreddit-post, shreddit-comment') !== el) continue;
+        [v.currentSrc, v.src, v.href, v.getAttribute('src'), v.getAttribute('playback-url')].forEach(addVideo);
+        try {
+            const pkg = JSON.parse(v.getAttribute('packaged-media-json') || '{}');
+            for (const key of ['dash', 'hls', 'mp4']) addVideo(pkg[key]?.url || pkg[key]);
+        } catch { /* The post's own content-href is still usable. */ }
+    }
     const text = [title,body].filter(Boolean).map(x=>x.innerText?.trim()).filter(Boolean).join('\\n')
     const author = el.getAttribute('author')
-    if (!author || !text || ['[deleted]','[removed]'].includes(text)) return
+    if (!author || (!text && !videos.size) || ['[deleted]','[removed]'].includes(text)) return
     const permalink = el.getAttribute('permalink') || (op ? location.pathname : '')
     if (!permalink) return
-    return {op, author, permalink, text, index:i, score:el.getAttribute('score'),
+    return {op, author, permalink, text: text || 'Xem video đính kèm', index:i,
+            headline:title?.innerText?.trim() || '', body:body?.innerText?.trim() || '',
+            videos:[...videos.values()], score:el.getAttribute('score'),
             subreddit:el.getAttribute('subreddit-prefixed-name') || location.pathname.split('/')[2],
-            images:[...el.querySelectorAll('img[src^="https://i.redd.it/"]')].map(x=>x.src)}
+            images:[...el.querySelectorAll('img[src^="https://i.redd.it/"]')]
+              .filter(x=>x.closest('shreddit-post, shreddit-comment') === el).map(x=>x.src)}
 }).filter(Boolean)"""
 
 _TRANSLATE = """(el, card) => {
@@ -222,6 +246,22 @@ _TRANSLATE = """(el, card) => {
         } else if (body) set(body.querySelector('p:only-child, [id$="-post-rtjson-content"]') || body,card.text)
         else throw new Error('Không tìm thấy vùng chữ Reddit.')
     }
+    // A tall embedded player can squeeze the text below the minimum readable width.
+    // Only collapse it for a separate playback, and restore it after the screenshot.
+    if (card.maxRatio && el.offsetHeight > el.offsetWidth * card.maxRatio) {
+        const wrappers = new Set();
+        for (const player of el.querySelectorAll('shreddit-player, reddit-video, video')) {
+            if (player.closest('shreddit-post, shreddit-comment') !== el) continue;
+            const wrapper = player.closest('[slot="post-media-container"], [slot="media"]') || player;
+            if (!el.contains(wrapper) || (title && wrapper.contains(title)) || (body && wrapper.contains(body))) continue;
+            wrappers.add(wrapper);
+        }
+        for (const wrapper of wrappers) {
+            const style = wrapper.style.cssText;
+            saved.push(()=>{wrapper.style.cssText=style});
+            wrapper.style.setProperty('display', 'none', 'important');
+        }
+    }
 }"""
 
 
@@ -256,6 +296,9 @@ async def scrape_reddit(url: str, limit: int, rounds: int) -> tuple[str, list[Sc
             likes_count=int(c["score"] or 0),
             likes_str=c["score"] or "",
             image_urls=c["images"],
+            video_urls=c.get("videos", []),
+            headline=c["headline"],
+            body=c["body"],
         )
         for i, c in enumerate(pool)
     ]
@@ -431,8 +474,12 @@ async def render_reddit_cards(specs, job_dir, max_height, url, rounds):
                 if await node.get_attribute("permalink") != c["permalink"] and not c["op"]:
                     raise ValueError("Thứ tự comment Reddit vừa thay đổi, hãy chạy lại.")
                 try:
-                    await node.evaluate(_TRANSLATE, {"mode": card["text_mode"], "text": card["display_text"]})
                     await page.evaluate("document.fonts.ready")
+                    play_video = any(m.type == "video" and m.play_mode != "skip" for m in spec.get("media") or [])
+                    await node.evaluate(_TRANSLATE, {
+                        "mode": card["text_mode"], "text": card["display_text"],
+                        "maxRatio": (max_height - 56) / 610 if play_video else None,
+                    })
                     png = await node.screenshot(animations="disabled")
                 finally:
                     await node.evaluate("el=>el.restoreCapture?.()")
@@ -440,4 +487,5 @@ async def render_reddit_cards(specs, job_dir, max_height, url, rounds):
                     Image.open(BytesIO(png)), job_dir / f"reddit_{i}.png", spec, max_height
                 )
                 snapshots[i]["scraped_image_urls"] = c["images"]
+                snapshots[i]["scraped_video_urls"] = c.get("videos", [])
     return snapshots
