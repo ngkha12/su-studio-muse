@@ -368,7 +368,7 @@ export default function TikTok({ data }) {
             <span>Tỷ lệ tim</span>
           </div>
           <div className="channel-list">
-            {board.map(({ account: a, index: i, latest, follow, likeRate, isTopFollow, rateRank }) => {
+            {board.map(({ account: a, index: i, follow, likeRate, videoCount, isTopFollow, rateRank }) => {
               const followText = boardDays ? signed(follow) : format(follow);
               const rateText = likeRate == null ? '—' : Math.round(likeRate) + '%';
               return (
@@ -381,7 +381,7 @@ export default function TikTok({ data }) {
                     <Picture account={a} index={i} />
                     <span>
                       <strong>{a.name || 'Chờ kết nối'}</strong>
-                      <small>{format(latest?.posts)} video</small>
+                      <small>{format(videoCount)} video</small>
                     </span>
                   </span>
                   <span className="follow-cell">

@@ -101,18 +101,22 @@ export function channelBoard(accounts, today, days = 0) {
         ? series([account], today, 1, 'followers', days)[0].value
         : (latest?.followers ?? null);
     let likes = 0,
-      views = 0;
+      views = 0,
+      inWindow = 0;
     for (const v of account.videos || []) {
       if (cutoff) {
         if (!v.create_time || vnDay(v.create_time) < cutoff) continue;
       }
+      inWindow++;
       const lc = Number(v.like_count),
         vc = Number(v.view_count);
       if (Number.isFinite(lc)) likes += lc;
       if (Number.isFinite(vc)) views += vc;
     }
+    const videoCount =
+      days > 0 ? inWindow : Math.max(latest?.posts ?? 0, (account.videos || []).length);
     const likeRate = views > 0 ? (likes / views) * 100 : null;
-    return { account, index, latest, follow, likeRate, isTopFollow: false, rateRank: null };
+    return { account, index, latest, follow, likeRate, videoCount, isTopFollow: false, rateRank: null };
   });
   // Sắp xếp cố định giảm dần theo cột Follow.
   rows.sort((a, b) => {
