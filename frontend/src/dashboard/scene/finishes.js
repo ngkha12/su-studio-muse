@@ -62,6 +62,14 @@ export function makeFinishes() {
   cloth.repeat.set(4, 5);
   return {
     material(color) {
+      if (color === 'horn')
+        return new T.MeshStandardMaterial({
+          side: T.DoubleSide,
+          vertexColors: true,
+          roughness: 0.39,
+          metalness: 0.18,
+          emissive: '#492106',
+        });
       if (color === m.oak) return new T.MeshStandardMaterial({ color, map: grain, roughness: 0.4 });
       if (color === m.rug) return new T.MeshStandardMaterial({ color, map: cloth, roughness: 0.95 });
       if (color === m.rust || color === m.leather) return new T.MeshStandardMaterial({ color, roughness: 0.55 });
@@ -94,4 +102,18 @@ export function collectInstances(root, exclude) {
     finish.color.set(0xffffff);
     return { geometry, finish, parts };
   });
+}
+
+// Shared radial falloff for lamp halos and outdoor pools of light.
+export function falloffTexture() {
+  const n = 64;
+  const data = new Uint8Array(n * n * 4);
+  for (let i = 0; i < n * n; i++) {
+    const r = Math.hypot((i % n) + 0.5 - n / 2, Math.floor(i / n) + 0.5 - n / 2) / (n / 2);
+    data.set([255, 255, 255, Math.round(255 * Math.pow(Math.max(0, 1 - r), 2.4))], 4 * i);
+  }
+  const texture = new T.DataTexture(data, n, n);
+  texture.magFilter = texture.minFilter = T.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
 }

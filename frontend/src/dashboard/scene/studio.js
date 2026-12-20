@@ -1,3 +1,4 @@
+import { gramophone } from './gramophone.js';
 import { hallWall, roomEnd, wallTop, wallDepth } from './walls.js';
 import * as T from 'three';
 import { materials as m, plan, bankCenters } from './layout.js';
@@ -97,7 +98,15 @@ export function buildStudio(office, kit, plants, props, lamp) {
   plants.deskSucculent(-2.43, -2.1, 1.38).scale.setScalar(1.55);
   props.deskPhone(office, 2.34, 1.38, -1.95, Math.PI);
   for (const x of [-3.54, 3.55]) lamp(x, -3.37, 0.84);
-  bankCenters.forEach((x, i) => deskBank(office, kit, x, plan.deskZ, i));
+  bankCenters.forEach((x, i) => {
+    deskBank(office, kit, x, plan.deskZ, i);
+    if (kit.dark) {
+      // One shared pool of light per desk instead of six individual lights.
+      const spill = new T.PointLight(0xffd39d, 4.3, 5.5);
+      spill.position.set(x, 3.9, plan.deskZ);
+      office.add(spill);
+    }
+  });
 
   // Meeting table follows the long axis of the room.
   hallWall(office, box, meeting, -studio, -22.34, 2.88);
@@ -287,27 +296,7 @@ export function buildStudio(office, kit, plants, props, lamp) {
   plants.snakePlant(17.63, 10.71);
   plants.monstera(13.43, -3.81);
   lamp(18.37, 9.41, 0.86);
-  const vinyl = group(office, 15.12, 0, 2.88);
-  vinyl.rotation.y = -0.13;
-  box(vinyl, walnut, 0, 0.69, 0, 2.18, 1.26, 2.01, 0.07);
-  box(vinyl, wood, 0, 1.38, 0, 2.29, 0.21, 2.07, 0.08);
-  for (const x of [-1.68, 1.68]) {
-    box(vinyl, black, x, 1.13, 0, 0.87, 2.18, 1.33, 0.08);
-    for (const y of [0.76, 1.66]) {
-      ball(vinyl, walnut, x, y, 0.66, 0.35, 0.35, 0.06);
-      ball(vinyl, ink, x, y, 0.71, 0.26, 0.26, 0.05);
-      ball(vinyl, brass, x, y, 0.76, 0.09, 0.09, 0.04);
-    }
-  }
-  for (let j = 0; j < 12; j++)
-    box(vinyl, [linen, clay, black, moss][j % 4], 0.132 * j - 0.74, 0.69, 1.01, 0.1, 0.89, 0.07);
-  const platter = group(vinyl, -0.1, 1.53, 0);
-  ball(platter, '#101113', 0, 0, 0, 0.81, 0.071, 0.81);
-  ball(platter, clay, 0, 0.076, 0, 0.29, 0.019, 0.29);
-  ball(platter, amber, 0.15, 0.095, 0, 0.052, 0.01, 0.052);
-  box(vinyl, brass, 0.63, 1.68, -0.27, 0.07, 0.08, 1.05).rotation.y = -0.35;
-  ball(vinyl, black, 0.81, 1.65, -0.76, 0.14);
-  return { vinyl, platter };
+  return gramophone(office, kit);
 }
 
 export function batchFurniture(studio, vinyl) {

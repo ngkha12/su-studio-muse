@@ -1,14 +1,13 @@
-import { makeFinishes } from './scene/finishes';
+import { falloffTexture, makeFinishes } from './scene/finishes';
 import { createGarden } from './scene/garden';
 import { useEffect, useRef, useState } from 'react';
 import {
   RotateCcw,
   RotateCw,
-  Scan,
+  Map as MapIcon,
   Trees,
   ChevronLeft,
   ChevronRight,
-  LocateFixed,
   Crown,
   Maximize,
   Minimize,
@@ -20,7 +19,7 @@ import Vinyl from './Vinyl';
 import { batchFurniture, buildStudio } from './scene/studio';
 import { createWings } from './scene/wings';
 import { materials as colors, plan, occupied, teamSeat } from './scene/layout';
-import { frameOffice } from './scene/viewport';
+import { frameOffice, nextPan, nextTurn, panDistance, turnLimit } from './scene/viewport';
 import { createPerimeter } from './scene/perimeter';
 import { createPlants } from './scene/plants';
 import { createProps } from './scene/props';
@@ -38,7 +37,7 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
   const camera = new T.OrthographicCamera(-10, 10, 7, -7, 0.1, 140);
 
   // Day: warm sunlight through windows. Night: cool moonlight + warm interior accent lamps.
-  const light = new T.DirectionalLight(dark ? 0xf8ebd7 : 0xfff4e2, dark ? 1.52 : 2.12);
+  const light = new T.DirectionalLight(dark ? 0xbac8ff : 0xfff4e2, dark ? 0.54 : 2.12);
   light.position.set(-17, 46, 39);
   light.target.position.set(0, 0, 17);
   scene.add(light.target);
@@ -47,12 +46,12 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
   Object.assign(light.shadow.camera, { left: -44, right: 44, top: 33, bottom: -33, near: 0.1, far: 99 });
   light.shadow.normalBias = 0.035;
   light.shadow.radius = 3;
-  const rim = new T.DirectionalLight(dark ? 0x7d8ab8 : 0xcfe3ff, dark ? 0.7 : 1);
+  const rim = new T.DirectionalLight(dark ? 0x7d8ab8 : 0xcfe3ff, dark ? 0.32 : 1);
   rim.position.set(6, 6, -8);
   scene.add(
     light,
     rim,
-    new T.HemisphereLight(dark ? 0x9da8ad : 0xe6f1ff, dark ? 0x35404a : 0xd2ccc2, dark ? 1.24 : 1.6),
+    new T.HemisphereLight(dark ? 0x9da8ad : 0xe6f1ff, dark ? 0x35404a : 0xd2ccc2, dark ? 0.48 : 1.6),
   );
 
   const geometry = new Map();
@@ -171,6 +170,16 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
   }
   updateClockVN();
 
+  const halo = dark
+    ? new T.SpriteMaterial({
+        map: falloffTexture(),
+        color: 0xffaf50,
+        transparent: true,
+        opacity: 0.54,
+        blending: T.AdditiveBlending,
+        depthWrite: false,
+      })
+    : null;
   function lamp(x, z, s = 0.96) {
     const g = group(office, x, 0, z);
     g.scale.setScalar(s);
@@ -178,9 +187,15 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
     box(g, sun, 0, 1.58, 0, 0.09, 3, 0.09);
     ball(g, '!#ffe7b1', 0, 3.17, 0, 0.53, 0.53, 0.53);
     ball(g, sun, 0, 2.78, 0, 0.32, 0.15, 0.32);
-    const bulb = new T.PointLight(0xffc98a, dark ? 13 : 3.5, 5.2);
+    const bulb = new T.PointLight(0xffc98a, dark ? 16 : 3.5, dark ? 7.1 : 5.2);
     bulb.position.set(0, 3.05, 0.17);
     g.add(bulb);
+    if (halo) {
+      const glow = new T.Sprite(halo);
+      glow.position.copy(bulb.position);
+      glow.scale.setScalar(4.55);
+      g.add(glow);
+    }
   }
 
   const { vinyl, platter } = buildStudio(studio, kit, plants, props, lamp);
@@ -309,8 +324,8 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
       onSelect(target ?? null);
     }
   };
-  // Isolate the finish so hover affects only the turntable and its speakers,
-  // even though the rest of the office shares their walnut and brass.
+  // Isolate the finish so hover affects only the gramophone,
+  // even though the rest of the office shares its walnut and brass.
   const haze = new Map();
   vinyl.traverse((part) => {
     if (!part.isMesh) return;
@@ -346,7 +361,7 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
     targetGarden = garden,
     angle = control.current.angle ?? 0,
     target = angle,
-    pan = control.current.pan ?? 0,
+    pan = control.current.panTarget ?? 0,
     targetPan = pan,
     zoom = garden ? 2.52 : control.current.fullscreen ? 1.55 : 1.4,
     targetZoom = zoom,
@@ -374,7 +389,7 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
     if (!e.buttons || !dragging) return;
     const dx = e.clientX - dragging[0];
     if (Math.abs(dx) > 4) didDrag = true;
-    const maxAngle = control.current.fullscreen ? 0.52 : 0.34;
+    const maxAngle = turnLimit(control.current.fullscreen);
     if (didDrag) target = T.MathUtils.clamp(dragging[1] + dx * 0.004, -maxAngle, maxAngle);
   }
   function onWheel(e) {
@@ -388,29 +403,27 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
     if (e.type === 'pointerleave') highlight(false);
     dragging = null;
   };
-  control.current.rotate = (d) => {
-    const maxAngle = control.current.fullscreen ? 0.52 : 0.34;
-    target = T.MathUtils.clamp(target + d, -maxAngle, maxAngle);
+  control.current.rotate = (direction) => {
+    target = nextTurn(target, direction, control.current.fullscreen);
   };
-  control.current.shift = (direction) => {
-    targetPan = direction ? targetPan + 20 * direction : 0;
-    if (!direction) {
-      targetGarden = 0;
-      target = 0;
-      targetZoom = control.current.fullscreen ? 1.55 : 1.4;
-    }
+  function setPan(value) {
+    targetPan = value;
+    control.current.panTarget = value;
+    control.current.onPan(value);
     dirty = true;
-  };
+  }
+  control.current.shift = (direction) => setPan(nextPan(targetPan, direction));
   control.current.park = () => {
     targetGarden = targetGarden ? 0 : 1;
-    targetPan = target = 0;
+    setPan(0);
+    target = 0;
     targetZoom = targetGarden ? 2.52 : control.current.fullscreen ? 1.55 : 1.4;
     dirty = true;
   };
   control.current.overview = () => {
     if (targetGarden) targetZoom = 1.4;
     targetGarden = 0;
-    targetPan = 0;
+    setPan(0);
     targetZoom = targetZoom > 2.4 ? (control.current.fullscreen ? 1.55 : 1.4) : 3.65;
     target = 0;
     dirty = true;
@@ -418,7 +431,7 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
   control.current.setFullscreen = (isFs) => {
     control.current.fullscreen = isFs;
     targetZoom = targetGarden ? 2.52 : isFs ? 1.55 : 1.4;
-    if (!isFs) target = T.MathUtils.clamp(target, -0.34, 0.34);
+    if (!isFs) target = T.MathUtils.clamp(target, -turnLimit(false), turnLimit(false));
     dirty = true;
   };
 
@@ -445,7 +458,7 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
     anchor.style.transform = 'translate(' + x + 'px,' + y + 'px)';
     // Keep the three actions in frame without moving the hit target.
     anchor.style.setProperty('--actions-x', T.MathUtils.clamp(x, 68, width - 68) - x + 'px');
-    const lift = Math.max(49, (0.67 * width) / camera.right + 18);
+    const lift = Math.max(49, (1.52 * width) / camera.right + 19);
     const below = (width < 540 || y <= lift + 24) && y + lift + 24 <= height;
     anchor.style.setProperty('--actions-y', (below ? lift : -lift) + 'px');
     const tags = desks
@@ -505,7 +518,7 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
     if (garden !== targetGarden || angle !== target || zoom !== targetZoom || pan !== targetPan) dirty = true;
     pan = reduce ? targetPan : T.MathUtils.lerp(pan, targetPan, 0.19);
     if (Math.abs(pan - targetPan) < 0.01) pan = targetPan;
-    control.current.pan = pan;
+
     previousIndex = control.current.index;
     previous = t;
     angle = reduce ? target : T.MathUtils.lerp(angle, target, 0.13);
@@ -575,6 +588,8 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
     wings.dispose();
     releaseFurniture();
     perimeter.dispose();
+    halo?.map.dispose();
+    halo?.dispose();
     finishes.dispose();
     park.dispose();
     light.shadow.dispose();
@@ -591,6 +606,8 @@ export default function Scene({ staff, select, counts, dark }) {
   const [focused, setFocused] = useState(null);
   const [fullscreen, setFullscreen] = useState(false);
   const vinylAnchor = useRef(null);
+  const [panTarget, setPanTarget] = useState(0);
+  control.current.onPan = setPanTarget;
 
   function toggleFocus(i) {
     const next = i === focused ? null : i;
@@ -645,7 +662,7 @@ export default function Scene({ staff, select, counts, dark }) {
       }
       if (!typing && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
         e.preventDefault();
-        control.current.rotate?.(e.key === 'ArrowRight' ? 0.18 : -0.18);
+        control.current.rotate?.(e.key === 'ArrowRight' ? 1 : -1);
       }
     };
     document.addEventListener('fullscreenchange', syncNative);
@@ -696,7 +713,6 @@ export default function Scene({ staff, select, counts, dark }) {
         <div className="camera">
           {[
             [-1, ChevronLeft, 'Dọc hành lang trái'],
-            [0, LocateFixed, 'Về giữa văn phòng'],
             [1, ChevronRight, 'Dọc hành lang phải'],
           ].map(([dir, Icon, label]) => (
             <button
@@ -705,6 +721,7 @@ export default function Scene({ staff, select, counts, dark }) {
               key={label}
               aria-label={label}
               title={label}
+              disabled={panTarget === dir * panDistance}
               onClick={() => control.current.shift?.(dir)}
             >
               <Icon />
@@ -726,11 +743,11 @@ export default function Scene({ staff, select, counts, dark }) {
             title="Toàn cảnh / Cận cảnh"
             onClick={() => control.current.overview?.()}
           >
-            <Scan />
+            <MapIcon />
           </button>
           {[
-            [-0.22, RotateCcw],
-            [0.22, RotateCw],
+            [-1, RotateCcw],
+            [1, RotateCw],
           ].map(([step, Icon]) => (
             <button
               key={step}

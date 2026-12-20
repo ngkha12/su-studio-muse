@@ -76,7 +76,7 @@ export function createPond(root, dark) {
     varying vec2 p;
     void main(){p=position.xz;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}
   `;
-  const uniforms = { time: { value: 0 }, depthTex: { value: depth }, brightness: { value: dark ? 0.64 : 1 } };
+  const uniforms = { time: { value: 0 }, depthTex: { value: depth }, brightness: { value: dark ? 0.25 : 1 } };
   const bed = new T.ShaderMaterial({
     vertexShader,
     uniforms,
@@ -133,7 +133,11 @@ export function createPond(root, dark) {
     [13, 19.4, 3.8, 1.22],
     [12, 19.4, 4, 1.09],
   ];
-  const school = new T.InstancedMesh(new T.SphereGeometry(1, 8, 6), new T.MeshBasicMaterial(), routes.length * 7);
+  const school = new T.InstancedMesh(
+    new T.SphereGeometry(1, 8, 6),
+    new T.MeshBasicMaterial({ color: dark ? 0xc4c4cc : 0xffffff }),
+    routes.length * 7,
+  );
   school.frustumCulled = false;
   root.add(school);
   const orange = new T.Color('#ff7226'),

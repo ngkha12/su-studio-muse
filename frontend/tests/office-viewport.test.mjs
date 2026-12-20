@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BoxGeometry, Group, Mesh, OrthographicCamera, Raycaster, Vector3 } from 'three';
-import { frameOffice } from '../src/dashboard/scene/viewport.js';
+import { frameOffice, nextPan, nextTurn, turnLimit, panDistance } from '../src/dashboard/scene/viewport.js';
 import { createPerimeter } from '../src/dashboard/scene/perimeter.js';
 
 test('foreground covers the entire bottom edge through rotation, zoom and resize', () => {
@@ -29,7 +29,7 @@ test('foreground covers the entire bottom edge through rotation, zoom and resize
   const surfaces = office.children.filter((mesh) => !mesh.isInstancedMesh);
   for (const garden of [0, 1])
     for (const aspect of [1.14, 390 / 844, 360 / 915, 16 / 9, 32 / 9, 1 / 4]) {
-      for (const angle of [0, -0.34, 0.34, -0.52, 0.52]) {
+      for (const angle of [0, -0.34, 0.34, -0.52, 0.52, -0.76, 0.76, -0.95, 0.95]) {
         for (const zoom of [0.72, 1, 1.28, 1.72, 2.18, 3.65]) {
           perimeter.cover(frameOffice(camera, aspect, angle, zoom, 0, garden));
           office.updateMatrixWorld();
@@ -47,4 +47,29 @@ test('foreground covers the entire bottom edge through rotation, zoom and resize
       }
     }
   perimeter.dispose();
+});
+
+test('a single click from the centre reaches the end of either wing', () => {
+  for (const direction of [-1, 1]) {
+    const end = nextPan(0, direction);
+    assert.equal(end, direction * panDistance);
+    assert.equal(nextPan(end, direction), end);
+    assert.equal(nextPan(end, -direction), 0);
+  }
+});
+
+test('rotation stops after four normal or five fullscreen clicks in either direction', () => {
+  for (const fullscreen of [false, true])
+    for (const direction of [-1, 1]) {
+      let angle = 0;
+      for (let i = 0; i < (fullscreen ? 5 : 4); i++) {
+        const next = nextTurn(angle, direction, fullscreen);
+        assert.ok(Math.abs(next) > Math.abs(angle));
+        angle = next;
+      }
+      assert.equal(angle, turnLimit(fullscreen) * direction);
+      assert.equal(nextTurn(angle, direction, fullscreen), angle);
+      for (let i = 0; i < (fullscreen ? 5 : 4); i++) angle = nextTurn(angle, -direction, fullscreen);
+      assert.equal(angle, 0);
+    }
 });

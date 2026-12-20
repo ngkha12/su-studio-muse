@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { makeTile } from './finishes.js';
+import { makeTile, falloffTexture } from './finishes.js';
 import { createPond, curveXZ } from './pond.js';
 import { plan } from './layout.js';
 
@@ -20,6 +20,14 @@ export function createGarden(office, dark) {
     stone = new T.DodecahedronGeometry(1),
     leaf = new T.IcosahedronGeometry(1, 1);
   const disc = new T.CylinderGeometry(1, 1, 1, 28);
+  const glowPlane = new T.PlaneGeometry();
+  const glow = new T.MeshBasicMaterial({
+    map: falloffTexture(),
+    transparent: true,
+    opacity: 0.6,
+    depthWrite: false,
+    blending: T.AdditiveBlending,
+  });
   const bulb = new T.SphereGeometry(1, 8, 6);
   const ring = new T.TorusGeometry(1, 0.175, 8, 36);
   const stamp = new T.Object3D();
@@ -141,6 +149,10 @@ export function createGarden(office, dark) {
       [-5, 80],
       [-3, 103],
       [3, 142],
+      [-6, 185],
+      [6, 231],
+      [-4, 277],
+      [2, 336],
     ],
     false,
     2.67,
@@ -183,6 +195,7 @@ export function createGarden(office, dark) {
   function lantern(x, z, k = 1) {
     add(cube, trim, x, 0.49 * k, z, 0.43 * k, 0.88 * k, 0.43 * k);
     add(cube, brass, x, 0.87 * k, z, 0.53 * k, 0.08 * k, 0.53 * k);
+    if (dark) add(glowPlane, '#ffab44', x, 0.2, z, 5.8 * k, 5.8 * k, 1, 0, -Math.PI / 2);
     add(bulb, '#ffda94', x, 1.14 * k, z, 0.26 * k, 0.35 * k, 0.26 * k);
     add(cube, trim, x, 1.46 * k, z, 0.73 * k, 0.13 * k, 0.73 * k);
   }
@@ -266,8 +279,13 @@ export function createGarden(office, dark) {
         lantern(x + s * 0.95, 2.7, 0.8);
       } else tree(x, 1.18 + rnd() * 0.85, 0.43 + 0.4 * rnd(), i === 5 && s < 0);
     }
-    for (let i = 0; i < 8; i++)
-      tree(s * (31 + (i % 3) * 3.5), 3.53 + Math.floor(i / 3) * 3.38, 0.75 + 0.49 * rnd(), s === 1 && i === 4);
+    // The two benches facing the sculpture need a clear western edge.
+    for (let i = 0; i < 8; i++) {
+      const x = 31 + (i % 3) * 3.5,
+        z = 3.53 + Math.floor(i / 3) * 3.38;
+      if (s < 0 && i >= 3) tree(-x - 3.2, z - 2.1, 0.74 + 0.2 * rnd());
+      else tree(s * x, z, 0.75 + 0.49 * rnd(), s === 1 && i === 4);
+    }
     for (let i = 0; i < 6; i++) tree(s * (29 + i * 2.4), 24.9 + rnd() * 3.7, 0.81 + rnd() * 0.47, i === 1);
     for (let i = 0; i < 6; i++) tree(s * (13 + 3.76 * i), 32 + rnd() * 2.3, 1.15 + 0.54 * rnd(), i % 4 === 2);
   }
@@ -289,12 +307,16 @@ export function createGarden(office, dark) {
   ])
     tree(x, z, k, red);
   bake(park);
-  for (let row = 0; row < 13; row++)
+  // In a rotated portrait overview the foreground can reach several
+  // park lengths. Keep the continuation in separately culled batches.
+  for (let row = 0; row < 39; row++) {
     for (let i = -4; i <= 4; i++) {
       const x = i * 8 + rnd() * 3;
       if (Math.abs(x) < 11) continue;
       tree(x, 41 + row * 7.7 + rnd() * 4, 1.21 + rnd(), rnd() < 0.12);
     }
+    if (row % 10 === 9) bake(park);
+  }
   bake(park);
   // Stone-edged banks, lotus leaves, a small maple island.
   for (let i = 0; i < 216; i++) {
@@ -370,8 +392,8 @@ export function createGarden(office, dark) {
     [-8.49, 24.08, 0.08],
     [9.08, 24.08, -0.15],
     [28.78, 14.46, 1.45],
-    [-32.28, 12, 1.42],
-    [-29.57, 7.9, 0.35],
+    [-32.94, 12.2, 1.43],
+    [-29.1, 7.05, 0.24],
   ])
     bench(...seat);
   for (const [x, z] of [
@@ -447,12 +469,12 @@ export function createGarden(office, dark) {
   }
   function bake(parent) {
     for (const [geo, parts] of batches) {
-      const mesh = new T.InstancedMesh(geo, geo === bulb ? lit : surface, parts.length);
+      const mesh = new T.InstancedMesh(geo, geo === glowPlane ? glow : geo === bulb ? lit : surface, parts.length);
       parts.forEach(([matrix, color], i) => {
         mesh.setMatrixAt(i, matrix);
         mesh.setColorAt(i, color);
       });
-      mesh.castShadow = mesh.receiveShadow = geo !== bulb;
+      mesh.castShadow = mesh.receiveShadow = geo !== bulb && geo !== glowPlane;
       parent.add(mesh);
       instances.push(mesh);
     }
@@ -486,6 +508,9 @@ export function createGarden(office, dark) {
   }
   bake(module);
   for (let i = 0; i < 32; i++) tree(74 * rnd() - 37, 38 + rnd() * 76, 1.45 + 0.65 * rnd(), i % 7 === 1);
+  bake(module);
+  for (let i = 0; i < 44; i++) tree(74 * rnd() - 37, 114 + rnd() * 189, 1.45 + 0.65 * rnd(), i % 7 === 1);
+  bake(module);
   bench(10, 15, -0.29);
   bench(-19, 13, 0.07);
   bake(module);
@@ -516,7 +541,23 @@ export function createGarden(office, dark) {
     dispose() {
       pond.dispose();
       instances.forEach((mesh) => mesh.dispose());
-      for (const resource of [surface, lit, cube, leaf, stone, disc, bulb, ring, gravel, sand, curb, ...paths])
+      for (const resource of [
+        glow.map,
+        glow,
+        glowPlane,
+        surface,
+        lit,
+        cube,
+        leaf,
+        stone,
+        disc,
+        bulb,
+        ring,
+        gravel,
+        sand,
+        curb,
+        ...paths,
+      ])
         resource.dispose();
     },
   };

@@ -199,7 +199,7 @@ export default function Vinyl({ anchor, control }) {
         <button
           type="button"
           className="vinyl-trigger"
-          aria-label="Đầu đĩa vinyl"
+          aria-label="Máy hát gramophone"
           aria-expanded={open}
           onPointerOver={(e) => {
             if (e.pointerType !== 'touch') control.current.highlightVinyl?.(true);

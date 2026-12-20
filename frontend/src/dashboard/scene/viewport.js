@@ -14,7 +14,12 @@ export function frameOffice(camera, aspect, angle, zoom, pan = 0, garden = 0) {
   camera.right = half * aspect;
   camera.left = -camera.right;
   const centre = MathUtils.lerp(5.45 + wide * 14.7 + portrait * (9 + 10 * wide), plan.garden + 15.6, garden);
-  camera.position.set(22 * Math.sin(angle), 19 + 7 * garden + wide * 4, 22 * Math.cos(angle));
+  // At high yaw the far lower corner can look behind the rear wall.
+  // Limit pitch only when the projected ground rectangle would cross it.
+  const limit = (half * Math.cos(angle)) / (camera.right * Math.abs(Math.sin(angle)) - centre + plan.back);
+  const pitch = Math.atan2(17.3 + 7 * garden + wide * 4, 22);
+  const safePitch = limit > 0 && limit < Math.sin(pitch) ? Math.asin(limit) : pitch;
+  camera.position.set(22 * Math.sin(angle), 1.7 + 22 * Math.tan(safePitch), 22 * Math.cos(angle));
   camera.lookAt(0, 1.7, 0);
   camera.updateMatrixWorld();
   const sinPitch = camera.matrixWorld.elements[9];
@@ -27,4 +32,18 @@ export function frameOffice(camera, aspect, angle, zoom, pan = 0, garden = 0) {
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
   return Math.hypot(camera.right, groundHalf) + centre + 6;
+}
+
+export const panDistance = 20;
+export const turnStep = 0.19;
+export function turnLimit(fullscreen) {
+  return (fullscreen ? 5 : 4) * turnStep;
+}
+export function nextPan(pan, direction) {
+  return MathUtils.clamp(pan + Math.sign(direction) * panDistance, -panDistance, panDistance);
+}
+export function nextTurn(current, direction, fullscreen) {
+  const limit = turnLimit(fullscreen);
+  const notch = Math.round(current / turnStep) + Math.sign(direction);
+  return MathUtils.clamp(notch * turnStep, -limit, limit);
 }
