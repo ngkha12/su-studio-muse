@@ -15,7 +15,6 @@ import {
   ExternalLink,
   Play,
   Gem,
-  Medal,
 } from 'lucide-react';
 import { siThreads, siReddit } from 'simple-icons';
 import { demo, format, signed, vnDate, series, totalViews, viewSeries, videoTotals, channelBoard } from './analytics';
@@ -371,13 +370,7 @@ export default function TikTok({ data }) {
           <div className="channel-list">
             {board.map(({ account: a, index: i, latest, follow, likeRate, isTopFollow, rateRank }) => {
               const followText = boardDays ? signed(follow) : format(follow);
-              const rateText =
-                likeRate == null
-                  ? '—'
-                  : likeRate.toLocaleString('vi-VN', {
-                      minimumFractionDigits: 1,
-                      maximumFractionDigits: 1,
-                    }) + '%';
+              const rateText = likeRate == null ? '—' : Math.round(likeRate) + '%';
               return (
                 <button
                   key={a.id}
@@ -391,14 +384,20 @@ export default function TikTok({ data }) {
                       <small>{format(latest?.posts)} video</small>
                     </span>
                   </span>
-                  <span className={'follow-val' + (isTopFollow ? ' diamond' : '')}>
-                    {isTopFollow && <Gem className="gem" aria-label="Dẫn đầu Follow" />}
-                    <span>{followText}</span>
+                  <span className="follow-cell">
+                    <span className={'follow-val' + (isTopFollow ? ' diamond' : '')}>
+                      <span className="num">{followText}</span>
+                      {isTopFollow && <Gem className="gem" aria-label="Dẫn đầu Follow" />}
+                    </span>
                   </span>
                   <span className="rate-cell">
                     <span className={'rate-val' + (rateRank ? ' rank-' + rateRank : '')}>
                       {rateText}
-                      {rateRank && <Medal className="medal" aria-label={'Top ' + rateRank + ' tỷ lệ tim'} />}
+                      {rateRank && (
+                        <span className="medal" aria-label={'Top ' + rateRank + ' tỷ lệ tim'}>
+                          {rateRank}
+                        </span>
+                      )}
                     </span>
                   </span>
                 </button>
