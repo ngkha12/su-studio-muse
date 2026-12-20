@@ -829,7 +829,7 @@
     content: '';
     position: absolute;
     top: calc(100% - 1px);
-    left: 50%;
+    left: calc(50% + var(--tip, 0px));
     transform: translateX(-50%);
     background: inherit;
     width: 14px;
@@ -915,6 +915,13 @@
   .room:fullscreen canvas,
   .room:-webkit-full-screen canvas {
     touch-action: none;
+  }
+  .motion-toggle {
+    position: absolute;
+    z-index: 3;
+    top: 12px;
+    right: 13px;
+    background: var(--panel);
   }
   .camera {
     z-index: 2;

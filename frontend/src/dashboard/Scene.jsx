@@ -9,6 +9,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Crown,
+  Play,
+  Pause,
   Maximize,
   Minimize,
 } from 'lucide-react';
@@ -19,7 +21,7 @@ import Vinyl from './Vinyl';
 import { batchFurniture, buildStudio } from './scene/studio';
 import { createWings } from './scene/wings';
 import { materials as colors, plan, occupied, teamSeat } from './scene/layout';
-import { frameOffice, nextPan, nextTurn, panDistance, turnLimit } from './scene/viewport';
+import { frameOffice, nextPan, nextTurn, officeAngle, officeZoom, panDistance, turnLimit } from './scene/viewport';
 import { createPerimeter } from './scene/perimeter';
 import { createPlants } from './scene/plants';
 import { createProps } from './scene/props';
@@ -258,7 +260,7 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
     box(monitor, navy, 0, 0.012, 0, 0.62, 0.025, 0.38, 0.01);
     box(monitor, navy, 0, 0.27, 0.04, 0.12, 0.54, 0.1);
     box(monitor, navy, 0, 0.65, 0, 1.38, 0.91, 0.13, 0.06);
-    // The starting camera sees most displays edge-on and the chief's from behind.
+    // Edge trim keeps each bot’s colour visible from side and rear views.
     const tint = new T.Color(color);
     const panel = '!#' + tint.clone().multiplyScalar(dark ? 0.68 : 0.52).getHexString();
     const pixel = '!#' + tint.clone().lerp(new T.Color(0xffffff), 0.68).getHexString();
@@ -375,18 +377,20 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
   }
   control.current.highlightVinyl = highlight;
   canvas.onpointermove = (e) => {
+    if (e.pointerType === 'touch') return;
     const target = hit(e);
     canvas.style.cursor = target == null ? 'grab' : 'pointer';
-    highlight(e.pointerType !== 'touch' && target === 'vinyl' && !e.buttons);
+    highlight(target === 'vinyl' && !e.buttons);
   };
 
+  const defaultZoom = () => officeZoom(canvas.clientWidth, control.current.fullscreen);
   let garden = control.current.garden ?? 0,
     targetGarden = garden,
-    angle = control.current.angle ?? 0,
+    angle = control.current.angle ?? officeAngle,
     target = angle,
     pan = control.current.panTarget ?? 0,
     targetPan = pan,
-    zoom = garden ? 2.52 : control.current.fullscreen ? 1.55 : 1.4,
+    zoom = garden ? 2.52 : defaultZoom(),
     targetZoom = zoom,
     dragging,
     didDrag = false,
@@ -394,7 +398,7 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
     height,
     frame,
     previous = -100;
-  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  let previousReduce;
   let dirty = true,
     previousIndex,
     visible = true;
@@ -403,17 +407,41 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
   });
   visibility.observe(canvas);
 
+  const touches = new Map();
+  let pinch;
+  function fingerDistance() {
+    const [a, b] = touches.values();
+    return Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY));
+  }
   canvas.onpointerdown = (e) => {
+    const touch = e.pointerType === 'touch';
+    if (touch) {
+      touches.set(e.pointerId, e);
+      if (touches.size > 1) {
+        if (touches.size === 2) pinch = { distance: fingerDistance(), zoom: targetZoom };
+        dragging = null;
+        didDrag = true;
+        return;
+      }
+    }
     didDrag = false;
-    if (hit(e) == null) dragging = [e.clientX, target];
+    if (touch || hit(e) == null) dragging = [e.clientX, target];
   };
   canvas.addEventListener('pointermove', drag);
   function drag(e) {
+    if (touches.has(e.pointerId)) {
+      touches.set(e.pointerId, e);
+      if (pinch && touches.size === 2) {
+        targetZoom = T.MathUtils.clamp((pinch.zoom * pinch.distance) / fingerDistance(), 0.55, 3.65);
+        return;
+      }
+    }
     if (!e.buttons || !dragging) return;
     const dx = e.clientX - dragging[0];
     if (Math.abs(dx) > 4) didDrag = true;
     const maxAngle = turnLimit(control.current.fullscreen);
-    if (didDrag) target = T.MathUtils.clamp(dragging[1] + dx * 0.004, -maxAngle, maxAngle);
+    const speed = e.pointerType === 'touch' ? Math.max(0.004, 2.4 / width) : 0.004;
+    if (didDrag) target = T.MathUtils.clamp(dragging[1] + dx * speed, -maxAngle, maxAngle);
   }
   function onWheel(e) {
     if (!control.current.fullscreen) return;
@@ -422,7 +450,9 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
     dirty = true;
   }
   canvas.addEventListener('wheel', onWheel, { passive: false });
-  canvas.onpointerup = canvas.onpointerleave = (e) => {
+  canvas.onpointerup = canvas.onpointerleave = canvas.onpointercancel = (e) => {
+    touches.delete(e.pointerId);
+    if (touches.size < 2) pinch = null;
     if (e.type === 'pointerleave') highlight(false);
     dragging = null;
   };
@@ -439,28 +469,30 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
   control.current.park = () => {
     targetGarden = targetGarden ? 0 : 1;
     setPan(0);
-    target = 0;
-    targetZoom = targetGarden ? 2.52 : control.current.fullscreen ? 1.55 : 1.4;
+    target = targetGarden ? 0 : officeAngle;
+    targetZoom = targetGarden ? 2.52 : defaultZoom();
     dirty = true;
   };
   control.current.overview = () => {
-    if (targetGarden) targetZoom = 1.4;
+    const overview = targetGarden || targetZoom <= 2.4;
     targetGarden = 0;
     setPan(0);
-    targetZoom = targetZoom > 2.4 ? (control.current.fullscreen ? 1.55 : 1.4) : 3.65;
-    target = 0;
+    targetZoom = overview ? 3.65 : defaultZoom();
+    target = overview ? 0 : officeAngle;
     dirty = true;
   };
   control.current.setFullscreen = (isFs) => {
     control.current.fullscreen = isFs;
-    targetZoom = targetGarden ? 2.52 : isFs ? 1.55 : 1.4;
+    targetZoom = targetGarden ? 2.52 : defaultZoom();
     if (!isFs) target = T.MathUtils.clamp(target, -turnLimit(false), turnLimit(false));
     dirty = true;
   };
 
   const size = new ResizeObserver(() => {
     dirty = true;
+    const wasDefault = width && targetZoom === officeZoom(width, control.current.fullscreen);
     width = canvas.clientWidth;
+    if (wasDefault) targetZoom = defaultZoom();
     height = canvas.clientHeight;
     renderer.setSize(width, height, false);
   });
@@ -495,6 +527,7 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
           garden > 0.5 || Math.abs(p.x) > 1.03 || (i !== 0 && Math.abs(p.y) > 1.03) ? 'hidden' : '';
         return {
           element,
+          origin: ((p.x + 1) * width) / 2,
           x: ((p.x + 1) * width) / 2,
           y: Math.max(
             element.offsetHeight + 4,
@@ -506,12 +539,15 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
       })
       .filter(({ element }) => !element.style.visibility)
       .sort((a, b) => a.x - b.x);
-    for (let pass = 0; pass < 5; pass++) {
+    const spacing = width < 640 ? 13 : 6;
+    // Spread diagonal neighbours too: a lower tag can cover the other bot's monitor.
+    for (let pass = 0; pass < tags.length; pass++) {
       for (const [i, a] of tags.entries()) {
         a.x = T.MathUtils.clamp(a.x, a.half + 3, width - a.half - 3);
         for (const b of tags.slice(i + 1)) {
-          if (a.y - a.h > b.y + 4 || b.y - b.h > a.y + 4) continue;
-          const gap = a.x + a.half + 4 - (b.x - b.half);
+          const dy = Math.max(a.y - a.h - b.y, b.y - b.h - a.y);
+          if (dy > spacing + 26) continue;
+          const gap = a.x + a.half + spacing - (b.x - b.half) - Math.max(0, dy - spacing);
           if (gap > 0) {
             const shift = Math.min(gap * 0.5, width - b.half - 3 - b.x);
             a.x -= gap - shift;
@@ -520,36 +556,45 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
         }
       }
     }
-    for (const { element, x, y } of tags)
-      element.style.transform = 'translate(-50%,-100%) translate(' + x + 'px,' + y + 'px)';
+    // Keep labels inside the viewport, staggering long names in the overview.
+    for (const [i, tag] of tags.entries()) {
+      tag.x = T.MathUtils.clamp(tag.x, tag.half + 3, width - tag.half - 3);
+      for (const prior of tags.slice(0, i)) {
+        if (tag.x - prior.x >= tag.half + prior.half + 4) continue;
+        if (tag.y - tag.h > prior.y + 6 || prior.y - prior.h > tag.y + 6) continue;
+        const above = prior.y - prior.h - 8;
+        tag.y = above >= tag.h + 4 ? above : prior.y + tag.h + 8;
+      }
+      const offset = Math.max(0, tag.half - 10);
+      const tip = T.MathUtils.clamp(tag.origin - tag.x, -offset, offset);
+      tag.element.style.setProperty('--tip', tip + 'px');
+      tag.element.style.transform = 'translate(-50%,-100%) translate(' + tag.x + 'px,' + tag.y + 'px)';
+    }
   }
 
   function render(t) {
     frame = requestAnimationFrame(render);
-    if (!visible || document.hidden || !width || !height || t - previous < 33) return;
-    const reduce = motion.matches;
-    if (
-      !dirty &&
-      garden === targetGarden &&
-      pan === targetPan &&
-      angle === target &&
-      zoom === targetZoom &&
-      reduce &&
-      previousIndex === control.current.index
-    )
-      return;
-    if (garden !== targetGarden || angle !== target || zoom !== targetZoom || pan !== targetPan) dirty = true;
-    pan = reduce ? targetPan : T.MathUtils.lerp(pan, targetPan, 0.19);
+    if (!visible || document.hidden || !width || !height) return;
+    const moving = garden !== targetGarden || pan !== targetPan || angle !== target || zoom !== targetZoom;
+    const elapsed = t - previous;
+    if (elapsed < (moving ? 15 : 32)) return;
+    // Time-based damping keeps swipes consistent across refresh rates and slower phones.
+    const reduce = control.current.reduce;
+    const ease = (rate) => (reduce ? 1 : 1 - (1 - rate) ** (Math.min(elapsed, 80) * 0.03));
+    if (!dirty && !moving && reduce && previousReduce && previousIndex === control.current.index) return;
+    previousReduce = reduce;
+    if (moving) dirty = true;
+    pan = T.MathUtils.lerp(pan, targetPan, ease(0.19));
     if (Math.abs(pan - targetPan) < 0.01) pan = targetPan;
 
     previousIndex = control.current.index;
     previous = t;
-    angle = reduce ? target : T.MathUtils.lerp(angle, target, 0.13);
+    angle = T.MathUtils.lerp(angle, target, ease(0.13));
     if (Math.abs(angle - target) < 0.0001) angle = target;
-    zoom = reduce ? targetZoom : T.MathUtils.lerp(zoom, targetZoom, 0.12);
+    zoom = T.MathUtils.lerp(zoom, targetZoom, ease(0.12));
     if (Math.abs(zoom - targetZoom) < 0.0005) zoom = targetZoom;
     control.current.angle = angle;
-    garden = reduce ? targetGarden : T.MathUtils.lerp(garden, targetGarden, 0.12);
+    garden = T.MathUtils.lerp(garden, targetGarden, ease(0.12));
     if (Math.abs(garden - targetGarden) < 0.0005) garden = targetGarden;
     control.current.garden = garden;
     const radius = frameOffice(camera, width / height, angle, zoom, pan, garden);
@@ -578,7 +623,7 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
       head.position.y = 2.12 + (reduce ? 0 : 0.028 * Math.sin(phase * 2.1));
       const pitch = active ? cameraPitch : screenPitch + typing * 0.035;
       const yaw = active ? angle - desk.rotation.y : -desk.rotation.y * 0.28;
-      const turn = reduce ? 1 : 0.18;
+      const turn = ease(0.18);
       head.rotation.x = T.MathUtils.lerp(head.rotation.x, pitch, turn);
       head.rotation.y = T.MathUtils.lerp(head.rotation.y, yaw, turn);
     });
@@ -598,6 +643,7 @@ function build(canvas, staff, onSelect, labels, control, dark, vinylAnchor) {
     canvas.onclick =
       canvas.onpointermove =
       canvas.onpointerdown =
+      canvas.onpointercancel =
       canvas.onpointerup =
       canvas.onpointerleave =
         null;
@@ -627,6 +673,18 @@ export default function Scene({ staff, select, counts, dark }) {
     ref = useRef(),
     labels = useRef([]),
     control = useRef({ fullscreen: false });
+  const [motion] = useState(() => matchMedia('(prefers-reduced-motion: reduce)'));
+  const [reduced, setReduced] = useState(motion.matches);
+  const [allowMotion, setAllowMotion] = useState(false);
+  control.current.reduce = reduced && !allowMotion;
+  useEffect(() => {
+    function syncMotion() {
+      setReduced(motion.matches);
+      setAllowMotion(false);
+    }
+    motion.addEventListener('change', syncMotion);
+    return () => motion.removeEventListener('change', syncMotion);
+  }, [motion]);
   const [fallback, setFallback] = useState(false);
   const [focused, setFocused] = useState(null);
   const [fullscreen, setFullscreen] = useState(false);
@@ -734,6 +792,17 @@ export default function Scene({ staff, select, counts, dark }) {
         </button>
       ))}
       <Vinyl anchor={vinylAnchor} control={control} />
+      {reduced && !fallback && (
+        <button
+          type="button"
+          className="icon motion-toggle"
+          aria-label={allowMotion ? 'Giảm chuyển động' : 'Bật chuyển động văn phòng'}
+          title={allowMotion ? 'Giảm chuyển động' : 'Bật chuyển động văn phòng'}
+          onClick={() => setAllowMotion((value) => !value)}
+        >
+          {allowMotion ? <Pause /> : <Play />}
+        </button>
+      )}
       {!fallback && (
         <div className="camera">
           {[
