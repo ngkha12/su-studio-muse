@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { series, offset, demo, totalViews, viewSeries, videoTotals } from '../frontend/src/dashboard/analytics.js';
+import { series, offset, demo, totalViews, viewSeries, videoTotals, channelBoard } from '../frontend/src/dashboard/analytics.js';
 
 test('Vietnam dates across new year, including missing samples and follower losses', () => {
   const today = '2026-01-01';
@@ -41,4 +41,23 @@ test('five demo accounts have independent full 90 day weekly trends', () => {
   const sum = videoTotals(allVideos);
   assert.equal(sum.view_count, totalViews(accounts));
   assert.ok(sum.like_count > 0 && sum.comment_count > 0 && sum.share_count > 0);
+});
+
+test('channelBoard sorts descending by follow and ranks diamond + top-3 like rate medals', () => {
+  const today = '2026-02-01';
+  const accounts = demo(today);
+  const all = channelBoard(accounts, today, 0);
+  assert.equal(all.length, 5);
+  assert.ok(all.every((r, i) => i === 0 || all[i - 1].follow >= r.follow));
+  assert.equal(all[0].isTopFollow, true);
+  assert.equal(all.filter((r) => r.isTopFollow).length, 1);
+  assert.deepEqual(
+    all
+      .map((r) => r.rateRank)
+      .filter(Boolean)
+      .sort(),
+    [1, 2, 3],
+  );
+  const d7 = channelBoard(accounts, today, 7);
+  assert.ok(d7.every((r, i) => i === 0 || (d7[i - 1].follow ?? -Infinity) >= (r.follow ?? -Infinity)));
 });

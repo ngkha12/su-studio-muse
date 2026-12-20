@@ -14,9 +14,11 @@ import {
   ChevronDown,
   ExternalLink,
   Play,
+  Gem,
+  Medal,
 } from 'lucide-react';
 import { siThreads, siReddit } from 'simple-icons';
-import { demo, format, signed, vnDate, series, totalViews, viewSeries, videoTotals } from './analytics';
+import { demo, format, signed, vnDate, series, totalViews, viewSeries, videoTotals, channelBoard } from './analytics';
 
 const palette = ['#bcd5ef', '#f4cfa0', '#eab8ae', '#d3c6ea', '#f2c9dc'];
 const metrics = [
@@ -281,7 +283,9 @@ export default function TikTok({ data }) {
   const [metric, setMetric] = useState(0);
   const [key, lag, title] = metrics[metric];
   const [range, setRange] = useState(30);
+  const [boardDays, setBoardDays] = useState(0);
   const items = key === 'views' ? viewSeries(selected, today, range) : series(selected, today, range, key, lag);
+  const board = useMemo(() => channelBoard(accounts, today, boardDays), [accounts, today, boardDays]);
 
   const latestTotal =
     series(selected, today, 97, 'followers').findLast((item) => item.value != null)?.day || today;
@@ -347,32 +351,55 @@ export default function TikTok({ data }) {
             <h2>
               Kênh TikTok <small>{accounts.length}</small>
             </h2>
-            <button className="all" aria-pressed={!chosen} onClick={() => setId('')}>
-              Tất cả
-            </button>
+            <div className="switch" role="group" aria-label="Khoảng thời gian xếp hạng kênh">
+              {[
+                [0, 'Tất cả'],
+                [7, '7 ngày'],
+                [30, '30 ngày'],
+              ].map(([d, label]) => (
+                <button key={d} aria-pressed={boardDays === d} onClick={() => setBoardDays(d)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="channel-head" aria-hidden="true">
+            <span>Kênh</span>
+            <span>Follow</span>
+            <span>Tỷ lệ tim</span>
           </div>
           <div className="channel-list">
-            {accounts.map((a, i) => {
-              const latest = a.history.at(-1);
-              const delta = series([a], today, 1, 'followers', 7)[0].value;
+            {board.map(({ account: a, index: i, latest, follow, likeRate, isTopFollow, rateRank }) => {
+              const followText = boardDays ? signed(follow) : format(follow);
+              const rateText =
+                likeRate == null
+                  ? '—'
+                  : likeRate.toLocaleString('vi-VN', {
+                      minimumFractionDigits: 1,
+                      maximumFractionDigits: 1,
+                    }) + '%';
               return (
                 <button
                   key={a.id}
                   aria-pressed={id === a.id}
                   onClick={() => setId(id === a.id ? '' : a.id)}
                 >
-                  <Picture account={a} index={i} />
-                  <span>
-                    <strong>{a.name || 'Chờ kết nối'}</strong>
-                    <small>{format(latest?.posts)} video</small>
+                  <span className="channel-info">
+                    <Picture account={a} index={i} />
+                    <span>
+                      <strong>{a.name || 'Chờ kết nối'}</strong>
+                      <small>{format(latest?.posts)} video</small>
+                    </span>
                   </span>
-                  <span className="channel-stat">
-                    {format(latest?.followers)}
-                    <small
-                      style={{ color: delta == null ? '' : delta < 0 ? 'var(--rose)' : 'var(--blue)' }}
-                    >
-                      {signed(delta)} / 7 ngày
-                    </small>
+                  <span className={'follow-val' + (isTopFollow ? ' diamond' : '')}>
+                    {isTopFollow && <Gem className="gem" aria-label="Dẫn đầu Follow" />}
+                    <span>{followText}</span>
+                  </span>
+                  <span className="rate-cell">
+                    <span className={'rate-val' + (rateRank ? ' rank-' + rateRank : '')}>
+                      {rateText}
+                      {rateRank && <Medal className="medal" aria-label={'Top ' + rateRank + ' tỷ lệ tim'} />}
+                    </span>
                   </span>
                 </button>
               );

@@ -92,6 +92,49 @@ export function viewSeries(accounts, today, count) {
   });
 }
 
+export function channelBoard(accounts, today, days = 0) {
+  const cutoff = days > 0 ? offset(today, 1 - days) : null;
+  const rows = accounts.map((account, index) => {
+    const latest = account.history.at(-1);
+    const follow =
+      days > 0
+        ? series([account], today, 1, 'followers', days)[0].value
+        : (latest?.followers ?? null);
+    let likes = 0,
+      views = 0;
+    for (const v of account.videos || []) {
+      if (cutoff) {
+        if (!v.create_time || vnDay(v.create_time) < cutoff) continue;
+      }
+      const lc = Number(v.like_count),
+        vc = Number(v.view_count);
+      if (Number.isFinite(lc)) likes += lc;
+      if (Number.isFinite(vc)) views += vc;
+    }
+    const likeRate = views > 0 ? (likes / views) * 100 : null;
+    return { account, index, latest, follow, likeRate, isTopFollow: false, rateRank: null };
+  });
+  // Sắp xếp cố định giảm dần theo cột Follow.
+  rows.sort((a, b) => {
+    const af = a.follow == null ? -Infinity : a.follow;
+    const bf = b.follow == null ? -Infinity : b.follow;
+    if (bf !== af) return bf - af;
+    const ar = a.likeRate == null ? -Infinity : a.likeRate;
+    const br = b.likeRate == null ? -Infinity : b.likeRate;
+    if (br !== ar) return br - ar;
+    return a.index - b.index;
+  });
+  const topFollow = rows.find((r) => r.follow != null && r.follow > 0);
+  if (topFollow) topFollow.isTopFollow = true;
+  const byRate = rows
+    .filter((r) => r.likeRate != null)
+    .sort((a, b) => b.likeRate - a.likeRate || a.index - b.index);
+  byRate.slice(0, 3).forEach((r, idx) => {
+    r.rateRank = idx + 1;
+  });
+  return rows;
+}
+
 export function demo(today) {
   const names = [
     'Chuyện trên Threads',
