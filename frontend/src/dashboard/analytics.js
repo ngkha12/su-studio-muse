@@ -37,20 +37,22 @@ export function series(accounts, today, count, metric, lag = 0) {
 const vnDay = (sec) =>
   new Date(sec * 1000).toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
 
-export function totalViews(accounts) {
+export function totalVideoMetric(accounts, field) {
   let sum = 0;
   let found = false;
   for (const a of accounts) {
     for (const v of a.videos || []) {
-      const views = Number(v.view_count);
-      if (Number.isFinite(views)) {
-        sum += views;
+      const val = Number(v[field]);
+      if (Number.isFinite(val)) {
+        sum += val;
         found = true;
       }
     }
   }
   return found ? sum : null;
 }
+
+export const totalViews = (accounts) => totalVideoMetric(accounts, 'view_count');
 
 export function videoTotals(videos) {
   const sum = { view_count: 0, like_count: 0, comment_count: 0, share_count: 0 };
@@ -60,17 +62,17 @@ export function videoTotals(videos) {
       if (Number.isFinite(n)) sum[key] += n;
     }
   }
-  return sum;
+  return { ...sum, like_rate: sum.view_count > 0 ? (sum.like_count / sum.view_count) * 100 : null };
 }
 
-export function viewSeries(accounts, today, count) {
+export function videoMetricSeries(accounts, today, count, field) {
   const dated = [];
   for (const a of accounts) {
     for (const v of a.videos || []) {
-      const views = Number(v.view_count);
-      if (!Number.isFinite(views)) continue;
+      const val = Number(v[field]);
+      if (!Number.isFinite(val)) continue;
       const day = v.create_time ? vnDay(v.create_time) : today;
-      dated.push({ day, views });
+      dated.push({ day, val });
     }
   }
   if (!dated.length) {
@@ -85,12 +87,14 @@ export function viewSeries(accounts, today, count) {
   return Array.from({ length: count }, (_, i) => {
     const day = offset(today, i + 1 - count);
     while (ptr < dated.length && dated[ptr].day <= day) {
-      running += dated[ptr].views;
+      running += dated[ptr].val;
       ptr++;
     }
     return { day, value: running };
   });
 }
+
+export const viewSeries = (accounts, today, count) => videoMetricSeries(accounts, today, count, 'view_count');
 
 export function channelBoard(accounts, today, days = 0) {
   const cutoff = days > 0 ? offset(today, 1 - days) : null;

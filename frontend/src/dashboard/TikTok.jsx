@@ -1,10 +1,9 @@
 import { useMemo, useState } from 'react';
 import {
   Users,
-  UserPlus,
   Eye,
   Heart,
-  Clapperboard,
+  Share2,
   Search,
   ArrowDown,
   ArrowUp,
@@ -17,18 +16,29 @@ import {
   Gem,
 } from 'lucide-react';
 import { siThreads, siReddit } from 'simple-icons';
-import { demo, format, signed, vnDate, series, totalViews, viewSeries, videoTotals, channelBoard } from './analytics';
+import {
+  demo,
+  format,
+  signed,
+  vnDate,
+  series,
+  totalVideoMetric,
+  videoMetricSeries,
+  videoTotals,
+  channelBoard,
+} from './analytics';
 
 const palette = ['#bcd5ef', '#f4cfa0', '#eab8ae', '#d3c6ea', '#f2c9dc'];
 const metrics = [
-  ['followers', 0, 'Người theo dõi', Users],
-  ['followers', 1, 'Follower ròng · 1 ngày', UserPlus],
-  ['views', 0, 'Tổng lượt xem', Eye],
-  ['likes', 0, 'Tổng lượt tim', Heart],
+  ['followers', null, 'Người theo dõi', Users],
+  ['views', 'view_count', 'Lượt xem', Eye],
+  ['likes', null, 'Lượt tim', Heart],
+  ['shares', 'share_count', 'Lượt chia sẻ', Share2],
 ];
 const columns = {
   view_count: 'Lượt xem',
   like_count: 'Lượt tim',
+  like_rate: 'Tỷ lệ tim',
   comment_count: 'Bình luận',
   share_count: 'Chia sẻ',
   create_time: 'Ngày đăng',
@@ -169,14 +179,20 @@ function Videos({ accounts, selected }) {
         ? []
         : a.videos.map((v) => ({
             ...v,
+            like_rate: v.view_count > 0 ? (v.like_count / v.view_count) * 100 : null,
             account: a,
             index,
             label: v.title || v.video_description || 'Video ' + v.id,
           })),
     )
     .filter((v) => (v.label + ' ' + v.account.name).toLowerCase().includes(query.trim().toLowerCase()))
-    .sort((a, b) => (a[sort] - b[sort]) * (asc ? 1 : -1));
+    .sort((a, b) => {
+      const av = a[sort] ?? -1,
+        bv = b[sort] ?? -1;
+      return (av - bv) * (asc ? 1 : -1);
+    });
   const totals = videoTotals(videos);
+  const fmtRate = (v) => (v == null ? '—' : Math.round(v) + '%');
   return (
     <section className="panel videos">
       <div className="row section-title">
@@ -226,7 +242,7 @@ function Videos({ accounts, selected }) {
                 </td>
                 {Object.keys(columns).map((k) => (
                   <td key={k} className={sort === k ? 'highlight' : ''}>
-                    {k === 'create_time' ? '—' : format(totals[k])}
+                    {k === 'create_time' ? '—' : k === 'like_rate' ? fmtRate(totals[k]) : format(totals[k])}
                   </td>
                 ))}
               </tr>
@@ -250,7 +266,11 @@ function Videos({ accounts, selected }) {
                 </td>
                 {Object.keys(columns).map((k) => (
                   <td key={k} className={sort === k ? 'highlight' : ''}>
-                    {k === 'create_time' ? vnDate(v[k] * 1000) : format(v[k])}
+                    {k === 'create_time'
+                      ? vnDate(v[k] * 1000)
+                      : k === 'like_rate'
+                        ? fmtRate(v[k])
+                        : format(v[k])}
                   </td>
                 ))}
               </tr>
@@ -280,10 +300,12 @@ export default function TikTok({ data }) {
   const chosen = accounts.find((a) => a.id === id);
   const selected = chosen ? [chosen] : accounts;
   const [metric, setMetric] = useState(0);
-  const [key, lag, title] = metrics[metric];
+  const [key, videoField, title] = metrics[metric];
   const [range, setRange] = useState(30);
   const [boardDays, setBoardDays] = useState(0);
-  const items = key === 'views' ? viewSeries(selected, today, range) : series(selected, today, range, key, lag);
+  const items = videoField
+    ? videoMetricSeries(selected, today, range, videoField)
+    : series(selected, today, range, key, 0);
   const board = useMemo(() => channelBoard(accounts, today, boardDays), [accounts, today, boardDays]);
 
   const latestTotal =
@@ -306,9 +328,19 @@ export default function TikTok({ data }) {
         </p>
       )}
       <div className="kpis panel">
-        {metrics.map(([k, l, label, Icon], i) => {
-          const value =
-            k === 'views' ? totalViews(selected) : series(selected, l ? today : latestTotal, 1, k, l)[0].value;
+        {metrics.map(([k, vField, label, Icon], i) => {
+          const value = vField
+            ? totalVideoMetric(selected, vField)
+            : series(selected, latestTotal, 1, k, 0)[0].value;
+          let delta = null;
+          if (vField) {
+            const pair = videoMetricSeries(selected, today, 2, vField);
+            if (pair[0].value != null && pair[1].value != null) delta = pair[1].value - pair[0].value;
+          } else {
+            delta = series(selected, today, 1, k, 1)[0].value;
+          }
+          const deltaClass =
+            delta == null || delta === 0 ? 'kpi-delta' : delta > 0 ? 'kpi-delta up' : 'kpi-delta down';
           return (
             <button
               key={i}
@@ -320,7 +352,10 @@ export default function TikTok({ data }) {
                 <Icon />
                 {label}
               </span>
-              <strong>{l ? signed(value) : format(value)}</strong>
+              <strong>{format(value)}</strong>
+              <small className={deltaClass}>
+                {delta == null ? '—' : signed(delta)} so với hôm qua
+              </small>
             </button>
           );
         })}
@@ -331,8 +366,7 @@ export default function TikTok({ data }) {
             <div>
               <h2>{metric === 0 ? 'Tăng trưởng follower' : title}</h2>
               <p>
-                {chosen?.name || 'Tất cả kênh'} ·{' '}
-                {key === 'views' ? 'Lũy kế theo ngày đăng' : lag ? 'Thay đổi ròng' : 'Tổng theo ngày'}
+                {chosen?.name || 'Tất cả kênh'} · {videoField ? 'Lũy kế theo ngày đăng' : 'Tổng theo ngày'}
               </p>
             </div>
             <div className="switch">
@@ -343,7 +377,7 @@ export default function TikTok({ data }) {
               ))}
             </div>
           </div>
-          <Chart key={range + '-' + metric + '-' + id} items={items} lag={lag} color={color} />
+          <Chart key={range + '-' + metric + '-' + id} items={items} lag={0} color={color} />
         </section>
         <section className="panel channels">
           <div className="row section-title">
