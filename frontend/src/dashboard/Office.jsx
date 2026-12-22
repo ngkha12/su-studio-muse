@@ -1,5 +1,13 @@
 import { lazy, Suspense, useState } from 'react';
-import { Pencil, Github, Clock3, ArrowUpRight, Bot, Crown, CheckCheck } from 'lucide-react';
+import {
+  PencilSimpleIcon,
+  GithubLogoIcon,
+  ClockIcon,
+  ArrowUpRightIcon,
+  RobotIcon,
+  CrownSimpleIcon,
+  ChecksIcon,
+} from '@phosphor-icons/react';
 import { Modal } from './Modal';
 import { vnDate } from './analytics';
 
@@ -132,7 +140,7 @@ function Detail({ report }) {
     <article className="report-view">
       <div className="meta-bar" aria-label="Thông tin hệ thống">
         <span className="stamp">
-          <Clock3 />
+          <ClockIcon />
           {vnDate(received_at, true)}
         </span>
         <span className="meta-tag">@{agent}</span>
@@ -207,7 +215,7 @@ export default function Office({ data, save, busy, dark, markRead, markAllRead }
             <div className="row">
               <div>
                 <h2>
-                  {index === 0 && <Crown aria-label="Trưởng nhóm" />}
+                  {index === 0 && <CrownSimpleIcon aria-label="Trưởng nhóm" />}
                   {person.name}
                 </h2>
                 <p>{person.role}</p>
@@ -221,7 +229,7 @@ export default function Office({ data, save, busy, dark, markRead, markAllRead }
                 </button>
               </div>
               <button className="icon" aria-label="Sửa hồ sơ" onClick={() => setEditing(true)}>
-                <Pencil />
+                <PencilSimpleIcon />
               </button>
             </div>
             {report ? (
@@ -249,15 +257,15 @@ export default function Office({ data, save, busy, dark, markRead, markAllRead }
               </>
             ) : (
               <div className="empty">
-                <Bot size={42} />
+                <RobotIcon size={42} />
                 <b>Chưa có báo cáo</b>
               </div>
             )}
             {github.repo && (
               <a className="repo" href={'https://github.com/' + github.repo} target="_blank" rel="noreferrer">
-                <Github />
+                <GithubLogoIcon />
                 {github.repo}
-                <ArrowUpRight />
+                <ArrowUpRightIcon />
               </a>
             )}
           </section>
@@ -271,7 +279,7 @@ export default function Office({ data, save, busy, dark, markRead, markAllRead }
           </div>
           {unreadTotal > 0 && (
             <button type="button" className="btn mark-all" onClick={markAllRead}>
-              <CheckCheck />
+              <ChecksIcon />
               Đánh dấu tất cả đã đọc
             </button>
           )}

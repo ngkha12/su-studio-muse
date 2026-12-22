@@ -1,23 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Blocks,
-  MessagesSquare,
-  Moon,
-  Sun,
-  Clapperboard,
-  RefreshCw,
-  Plus,
-  ExternalLink,
-  Unplug,
-  Settings2,
-  LogOut,
-  Lock,
-} from 'lucide-react';
+  IconContext,
+  BuildingsIcon,
+  ChatsCircleIcon,
+  MoonIcon,
+  SunIcon,
+  FilmSlateIcon,
+  ArrowsClockwiseIcon,
+  PlusIcon,
+  ArrowSquareOutIcon,
+  PlugsIcon,
+  SlidersHorizontalIcon,
+  SignOutIcon,
+  LockIcon,
+} from '@phosphor-icons/react';
 import { siTiktok } from 'simple-icons';
-import '@fontsource/be-vietnam-pro/400.css';
-import '@fontsource/be-vietnam-pro/500.css';
-import '@fontsource/be-vietnam-pro/600.css';
-import '@fontsource/be-vietnam-pro/700.css';
+import '@fontsource-variable/geist';
+import '@fontsource-variable/newsreader';
 import './dashboard.css';
 import { Modal } from './Modal';
 import TikTok from './TikTok';
@@ -78,7 +77,9 @@ function LoginGate({ theme, dark, toggleTheme }) {
     <div className="dash login-page" data-theme={theme}>
       <div className="login-box panel">
         <div className="row">
-          <span className="brand">Su Studio</span>
+          <span className="brand">
+            <Brand />
+          </span>
           <button
             className="icon"
             type="button"
@@ -86,7 +87,7 @@ function LoginGate({ theme, dark, toggleTheme }) {
             aria-label={dark ? 'Chế độ sáng' : 'Chế độ tối'}
             onClick={toggleTheme}
           >
-            {dark ? <Sun /> : <Moon />}
+            {dark ? <SunIcon /> : <MoonIcon />}
           </button>
         </div>
         <h1>Đăng nhập</h1>
@@ -105,7 +106,7 @@ function LoginGate({ theme, dark, toggleTheme }) {
             </p>
           )}
           <button className="btn primary" disabled={busy}>
-            <Lock />
+            <LockIcon />
             {busy ? 'Đang xác thực…' : 'Đăng nhập'}
           </button>
         </form>
@@ -132,7 +133,7 @@ function Connections({ data, run, close, busy, error }) {
                 });
             }}
           >
-            <Unplug />
+            <PlugsIcon />
             Ngắt kết nối
           </button>
         </div>
@@ -159,7 +160,7 @@ function Connections({ data, run, close, busy, error }) {
               })
             }
           >
-            Tiếp tục với TikTok <ExternalLink />
+            Tiếp tục với TikTok <ArrowSquareOutIcon />
           </button>
           {!data.managed && (
             <button className="btn" onClick={() => setEdit(true)}>
@@ -263,7 +264,24 @@ function confirmedReads(payload) {
   return new Set(payload?.reports?.filter((r) => r._meta.read).map(reportKey));
 }
 
+function Brand() {
+  return (
+    <>
+      <img className="brand-mark" src="/muse-180.png" alt="" width="32" height="32" />
+      Su Studio
+    </>
+  );
+}
+
 export default function Dashboard() {
+  return (
+    <IconContext.Provider value={{ weight: 'bold' }}>
+      <DashboardContent />
+    </IconContext.Provider>
+  );
+}
+
+function DashboardContent() {
   const [theme, setTheme] = useState(
     () =>
       localStorage.getItem('su-theme') ||
@@ -401,7 +419,7 @@ export default function Dashboard() {
       <header>
         <div className="wrap row">
           <a className="brand" href="/">
-            Su Studio
+            <Brand />
           </a>
           <nav>
             <a href="#channels" aria-current={!office && !chat && 'page'}>
@@ -416,11 +434,11 @@ export default function Dashboard() {
               onMouseEnter={preloadScene}
               onFocus={preloadScene}
             >
-              <Blocks />
+              <BuildingsIcon />
               Office
             </a>
             <a href="#chat" aria-current={chat && 'page'}>
-              <MessagesSquare />
+              <ChatsCircleIcon />
               Chat
             </a>
           </nav>
@@ -431,7 +449,7 @@ export default function Dashboard() {
               aria-label={dark ? 'Chế độ sáng' : 'Chế độ tối'}
               onClick={toggleTheme}
             >
-              {dark ? <Sun /> : <Moon />}
+              {dark ? <SunIcon /> : <MoonIcon />}
             </button>
             {authEnabled && (
               <button
@@ -443,18 +461,18 @@ export default function Dashboard() {
                   signOutUser();
                 }}
               >
-                <LogOut />
+                <SignOutIcon />
               </button>
             )}
             <a href="/" className="studio">
-              <Clapperboard />
+              <FilmSlateIcon />
               Phòng dựng
             </a>
           </div>
         </div>
       </header>
       {chat ? (
-        <Chat request={request} dark={dark} />
+        <Chat request={request} />
       ) : (
         <main className="wrap">
           <div className="heading row">
@@ -479,13 +497,13 @@ export default function Dashboard() {
                     disabled={busy}
                     onClick={() => run(() => request('/sync/' + (office ? 'github' : 'tiktok'), 'POST'))}
                   >
-                    <RefreshCw className={busy ? 'spin' : ''} />
+                    <ArrowsClockwiseIcon className={busy ? 'spin' : ''} />
                     {office && data.managed ? 'Làm mới' : 'Đồng bộ'}
                   </button>
                 )}
                 {!office && (
                   <button className="btn primary" onClick={() => setModal(true)}>
-                    {demo ? <Plus /> : <Settings2 />}
+                    {demo ? <PlusIcon /> : <SlidersHorizontalIcon />}
                     {demo ? 'Kết nối TikTok' : 'Quản lý kênh'}
                   </button>
                 )}

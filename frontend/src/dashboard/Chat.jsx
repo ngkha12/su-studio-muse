@@ -1,32 +1,31 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
-  ArrowDown,
-  AtSign,
-  ChevronRight,
-  CircleHelp,
-  CloudOff,
-  ExternalLink,
-  FileText,
-  Hash,
-  List,
-  Megaphone,
-  MessageSquareMore,
-  MessagesSquare,
-  Paperclip,
-  RefreshCw,
-  Reply,
-  Search,
-  Send,
-  SmilePlus,
-  Users,
-  X,
-} from 'lucide-react';
+  ArrowDownIcon,
+  AtIcon,
+  CaretRightIcon,
+  QuestionIcon,
+  CloudSlashIcon,
+  ArrowSquareOutIcon,
+  FileTextIcon,
+  HashIcon,
+  ListIcon,
+  MegaphoneIcon,
+  ChatDotsIcon,
+  ChatsCircleIcon,
+  PaperclipIcon,
+  ArrowsClockwiseIcon,
+  ArrowBendUpLeftIcon,
+  MagnifyingGlassIcon,
+  PaperPlaneTiltIcon,
+  SmileyIcon,
+  UsersIcon,
+  XIcon,
+} from '@phosphor-icons/react';
 import { Modal } from './Modal';
-import Sky from './Sky';
 import { previewChat } from './chatDemo';
 import './chat.css';
 
-const palette = ['#3269ad', '#985035', '#6d50ac', '#157669', '#a23f73', '#4558c4'];
+const palette = ['#406158', '#975636', '#685777', '#366c68', '#934c5f', '#475e78'];
 const dateLabel = new Intl.DateTimeFormat('vi-VN', { day: 'numeric', month: 'long', year: 'numeric' });
 const timeLabel = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit' });
 const stamp = (post) => dateLabel.format(new Date(post.timestamp));
@@ -130,7 +129,7 @@ function Attachment({ item }) {
         <img src={item.url} alt={item.filename} />
       ) : (
         <>
-          <FileText />
+          <FileTextIcon />
           {item.filename}
         </>
       )}
@@ -371,14 +370,14 @@ function Conversation({
     (m) => m.id !== space.me.id && m.name.toLowerCase().includes((query || '').toLowerCase()),
   );
   const starter = isThread && space.messages?.[room.parent_id]?.find((m) => m.id === room.id);
-  const headerIcon = isThread ? <MessagesSquare /> : room.type === 5 ? <Megaphone /> : <Hash />;
+  const headerIcon = isThread ? <ChatsCircleIcon /> : room.type === 5 ? <MegaphoneIcon /> : <HashIcon />;
   return (
     <section className={'chat-conversation' + (isThread ? ' chat-thread' : '')} aria-label={room.name}>
       <div className="chat-top">
         {showChannels && (
           <span className="chat-mobile">
             <Tool title="Danh sách kênh" onClick={showChannels}>
-              <List />
+              <ListIcon />
             </Tool>
           </span>
         )}
@@ -389,7 +388,7 @@ function Conversation({
           {!preview && (
             <>
               <Tool title="Làm mới tin" onClick={history.refresh}>
-                <RefreshCw />
+                <ArrowsClockwiseIcon />
               </Tool>
               <a
                 className="chat-tool"
@@ -398,18 +397,18 @@ function Conversation({
                 href={'https://discord.com/channels/' + space.guild.id + '/' + room.id}
                 title="Mở trên Discord"
               >
-                <ExternalLink />
+                <ArrowSquareOutIcon />
               </a>
             </>
           )}
           {showMembers && (
             <Tool title="Thành viên" onClick={showMembers}>
-              <Users />
+              <UsersIcon />
             </Tool>
           )}
           {onClose && (
             <Tool title="Đóng thread" onClick={onClose}>
-              <X />
+              <XIcon />
             </Tool>
           )}
         </div>
@@ -418,7 +417,7 @@ function Conversation({
         <div className="chat-sample">
           <span>Xem thử · Tin nhắn chỉ ở phiên này</span>
           <button onClick={onSetup}>
-            Kết nối Discord <ChevronRight />
+            Kết nối Discord <CaretRightIcon />
           </button>
         </div>
       )}
@@ -436,7 +435,7 @@ function Conversation({
       >
         {starter && (
           <div className="chat-context">
-            <Reply />
+            <ArrowBendUpLeftIcon />
             {starter.author.name} · {starter.content}
           </div>
         )}
@@ -476,7 +475,7 @@ function Conversation({
                   </div>
                   {post.reply && (
                     <div className="chat-quote">
-                      <Reply />
+                      <ArrowBendUpLeftIcon />
                       <b>{post.reply.author.name}</b> {post.reply.content || 'Tệp đính kèm'}
                     </div>
                   )}
@@ -500,9 +499,9 @@ function Conversation({
                   )}
                   {thread && (
                     <button className="chat-open-thread" onClick={() => openThread(thread)}>
-                      <MessagesSquare />
+                      <ChatsCircleIcon />
                       {thread.name}
-                      <ChevronRight />
+                      <CaretRightIcon />
                     </button>
                   )}
                 </div>
@@ -514,7 +513,7 @@ function Conversation({
                     aria-label="Thêm reaction"
                     onClick={() => setPicker(picker === post.id ? null : post.id)}
                   >
-                    <SmilePlus />
+                    <SmileyIcon />
                   </button>
                   <Tool
                     title="Trả lời"
@@ -523,11 +522,11 @@ function Conversation({
                       input.current.focus();
                     }}
                   >
-                    <Reply />
+                    <ArrowBendUpLeftIcon />
                   </Tool>
                   {!isThread && !thread && (
                     <Tool title="Tạo thread" onClick={() => setThreadPost(post)}>
-                      <MessageSquareMore />
+                      <ChatDotsIcon />
                     </Tool>
                   )}
                   {picker === post.id && (
@@ -549,7 +548,7 @@ function Conversation({
       </div>
       {showEnd && (
         <button className="chat-jump" onClick={end}>
-          <ArrowDown />
+          <ArrowDownIcon />
           Tin mới
         </button>
       )}
@@ -563,26 +562,26 @@ function Conversation({
               history.refresh();
             }}
           >
-            <X />
+            <XIcon />
           </Tool>
         </div>
       )}
       <form className="chat-write" onSubmit={send}>
         {reply && (
           <div className="chat-context">
-            <Reply />
+            <ArrowBendUpLeftIcon />
             Trả lời {reply.author.name}
             <Tool title="Huỷ trả lời" onClick={() => setReply(null)}>
-              <X />
+              <XIcon />
             </Tool>
           </div>
         )}
         {file && (
           <div className="chat-context">
-            <FileText />
+            <FileTextIcon />
             {file.name}
             <Tool title="Bỏ tệp" onClick={() => setFile(null)}>
-              <X />
+              <XIcon />
             </Tool>
           </div>
         )}
@@ -604,7 +603,7 @@ function Conversation({
             }}
           />
           <Tool title="Đính kèm tệp" disabled={busy} onClick={() => upload.current.click()}>
-            <Paperclip />
+            <PaperclipIcon />
           </Tool>
           <textarea
             ref={input}
@@ -629,7 +628,7 @@ function Conversation({
             title="Nhắc thành viên"
             onClick={() => setPicker(picker === 'members' ? null : 'members')}
           >
-            <AtSign />
+            <AtIcon />
           </button>
           <button
             className="chat-submit"
@@ -637,7 +636,7 @@ function Conversation({
             aria-label="Gửi tin"
             title="Gửi tin"
           >
-            <Send />
+            <PaperPlaneTiltIcon />
           </button>
         </div>
         {(picker === 'members' || query !== undefined) && !!suggestions.length && (
@@ -688,7 +687,7 @@ function Conversation({
   );
 }
 
-export default function Chat({ request, dark }) {
+export default function Chat({ request }) {
   const [space, setSpace] = useState(null);
   const [channel, setChannel] = useState(null);
   const [thread, setThread] = useState(null);
@@ -801,7 +800,7 @@ export default function Chat({ request, dark }) {
             target="_blank"
             rel="noreferrer"
           >
-            Mời bot vào server <ExternalLink />
+            Mời bot vào server <ArrowSquareOutIcon />
           </a>
           <button className="btn" onClick={() => setReload((n) => n + 1)}>Kiểm tra lại</button>
         </section>
@@ -811,20 +810,17 @@ export default function Chat({ request, dark }) {
             <button className="chat-backdrop" aria-label="Đóng bảng" onClick={() => setPanel(null)} />
           )}
           <aside className="chat-rooms">
-            <div className="chat-banner">
-              <Sky compact dark={dark} count={48} />
-              <div>
-                <img src="/muse-180.png" alt="" />
-                <strong>{space.guild.name}</strong>
-                <span className="chat-mobile">
-                  <Tool title="Đóng danh sách kênh" onClick={() => setPanel(null)}>
-                    <X />
-                  </Tool>
-                </span>
-              </div>
+            <div className="chat-top">
+              <ListIcon />
+              <h2 title={space.guild.name}>Kênh trò chuyện</h2>
+              <span className="chat-mobile">
+                <Tool title="Đóng danh sách kênh" onClick={() => setPanel(null)}>
+                  <XIcon />
+                </Tool>
+              </span>
             </div>
             <label className="chat-search">
-              <Search />
+              <MagnifyingGlassIcon />
               <input
                 type="search"
                 value={search}
@@ -845,7 +841,7 @@ export default function Chat({ request, dark }) {
                       setPanel(null);
                     }}
                   >
-                    {c.type === 5 ? <Megaphone /> : <Hash />}
+                    {c.type === 5 ? <MegaphoneIcon /> : <HashIcon />}
                     <span>{c.name}</span>
                   </button>
                   {space.threads
@@ -857,7 +853,7 @@ export default function Chat({ request, dark }) {
                         aria-pressed={thread?.id === t.id}
                         onClick={() => openThread(t)}
                       >
-                        <MessagesSquare />
+                        <ChatsCircleIcon />
                         <span>{t.name}</span>
                       </button>
                     ))}
@@ -866,13 +862,9 @@ export default function Chat({ request, dark }) {
               {!filtered.length && <p>Không tìm thấy kênh.</p>}
             </div>
             <div className="chat-self">
-              <Avatar user={space.me} />
-              <div>
-                <b>{space.me.name}</b>
-                <small>{space.configured ? 'Gửi bằng bot' : 'Bản xem thử'}</small>
-              </div>
+              <span title={space.me.name}>{space.configured ? 'Gửi bằng bot' : 'Bản xem thử'}</span>
               <Tool title="Hướng dẫn kết nối" onClick={() => setSetup(true)}>
-                <CircleHelp />
+                <QuestionIcon />
               </Tool>
             </div>
           </aside>
@@ -890,7 +882,7 @@ export default function Chat({ request, dark }) {
             />
           ) : (
             <div className="chat-empty">
-              <CloudOff />
+              <CloudSlashIcon />
               <b>Chưa có kênh văn bản</b>
               <button className="btn" onClick={() => setSetup(true)}>
                 Kiểm tra cấu hình
@@ -912,12 +904,12 @@ export default function Chat({ request, dark }) {
             ) : (
               <>
                 <div className="chat-top">
-                  <Users />
+                  <UsersIcon />
                   <h2>Thành viên</h2>
                   <span>{space.members.length}</span>
                   <span className="chat-close-side">
                     <Tool title="Đóng danh sách" onClick={() => setPanel(null)}>
-                      <X />
+                      <XIcon />
                     </Tool>
                   </span>
                 </div>
@@ -934,10 +926,16 @@ export default function Chat({ request, dark }) {
                     >
                       <Avatar user={m} />
                       <div>
-                        <b>{m.name}</b>
-                        {(m.label || m.bot) && <small>{m.label || 'Bot'}</small>}
+                        {m.id === space.me.id && m.name === space.guild.name ? (
+                          <b>{m.label || 'Bot gửi tin'}</b>
+                        ) : (
+                          <>
+                            <b>{m.name}</b>
+                            {(m.label || m.bot) && <small>{m.label || 'Bot'}</small>}
+                          </>
+                        )}
                       </div>
-                      <AtSign />
+                      <AtIcon />
                     </button>
                   ))}
                 </div>

@@ -2,18 +2,18 @@ import { falloffTexture, makeFinishes } from './scene/finishes';
 import { createGarden } from './scene/garden';
 import { useEffect, useRef, useState } from 'react';
 import {
-  RotateCcw,
-  RotateCw,
-  Map as MapIcon,
-  Trees,
-  ChevronLeft,
-  ChevronRight,
-  Crown,
-  Play,
-  Pause,
-  Maximize,
-  Minimize,
-} from 'lucide-react';
+  ArrowCounterClockwiseIcon,
+  ArrowClockwiseIcon,
+  MapTrifoldIcon,
+  TreeIcon,
+  CaretLeftIcon,
+  CaretRightIcon,
+  CrownSimpleIcon,
+  PlayIcon,
+  PauseIcon,
+  CornersOutIcon,
+  CornersInIcon,
+} from '@phosphor-icons/react';
 import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import Sky from './Sky';
@@ -786,7 +786,7 @@ export default function Scene({ staff, select, counts, dark }) {
           aria-pressed={i === focused}
           onClick={() => toggleFocus(i)}
         >
-          {i === 0 && <Crown />}
+          {i === 0 && <CrownSimpleIcon />}
           <span>{p.name}</span>
           {counts[i] > 0 && <b className="unread">{counts[i]}</b>}
         </button>
@@ -800,14 +800,14 @@ export default function Scene({ staff, select, counts, dark }) {
           title={allowMotion ? 'Giảm chuyển động' : 'Bật chuyển động văn phòng'}
           onClick={() => setAllowMotion((value) => !value)}
         >
-          {allowMotion ? <Pause /> : <Play />}
+          {allowMotion ? <PauseIcon /> : <PlayIcon />}
         </button>
       )}
       {!fallback && (
         <div className="camera">
           {[
-            [-1, ChevronLeft, 'Dọc hành lang trái'],
-            [1, ChevronRight, 'Dọc hành lang phải'],
+            [-1, CaretLeftIcon, 'Dọc hành lang trái'],
+            [1, CaretRightIcon, 'Dọc hành lang phải'],
           ].map(([dir, Icon, label]) => (
             <button
               type="button"
@@ -828,7 +828,7 @@ export default function Scene({ staff, select, counts, dark }) {
             title="Sân vườn / Văn phòng"
             onClick={() => control.current.park?.()}
           >
-            <Trees />
+            <TreeIcon />
           </button>
           <button
             className="icon"
@@ -837,11 +837,11 @@ export default function Scene({ staff, select, counts, dark }) {
             title="Toàn cảnh / Cận cảnh"
             onClick={() => control.current.overview?.()}
           >
-            <MapIcon />
+            <MapTrifoldIcon />
           </button>
           {[
-            [-1, RotateCcw],
-            [1, RotateCw],
+            [-1, ArrowCounterClockwiseIcon],
+            [1, ArrowClockwiseIcon],
           ].map(([step, Icon]) => (
             <button
               key={step}
@@ -860,7 +860,7 @@ export default function Scene({ staff, select, counts, dark }) {
             aria-pressed={fullscreen}
             onClick={toggleFullscreen}
           >
-            {fullscreen ? <Minimize /> : <Maximize />}
+            {fullscreen ? <CornersInIcon /> : <CornersOutIcon />}
           </button>
         </div>
       )}

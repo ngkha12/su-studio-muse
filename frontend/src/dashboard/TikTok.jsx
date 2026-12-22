@@ -1,20 +1,20 @@
 import { useMemo, useState } from 'react';
 import {
-  Users,
-  Eye,
-  Heart,
-  Share2,
-  Search,
-  ArrowDown,
-  ArrowUp,
-  ChartNoAxesColumn,
-  Crown,
-  Zap,
-  ChevronDown,
-  ExternalLink,
-  Play,
-  Gem,
-} from 'lucide-react';
+  UsersIcon,
+  EyeIcon,
+  HeartIcon,
+  ShareNetworkIcon,
+  MagnifyingGlassIcon,
+  ArrowDownIcon,
+  ArrowUpIcon,
+  ChartBarIcon,
+  CrownSimpleIcon,
+  LightningIcon,
+  CaretDownIcon,
+  ArrowSquareOutIcon,
+  PlayIcon,
+  DiamondIcon,
+} from '@phosphor-icons/react';
 import { siThreads, siReddit } from 'simple-icons';
 import {
   demo,
@@ -28,12 +28,12 @@ import {
   channelBoard,
 } from './analytics';
 
-const palette = ['#bcd5ef', '#f4cfa0', '#eab8ae', '#d3c6ea', '#f2c9dc'];
+const palette = ['#c7dbd0', '#f2d8bf', '#d2dee7', '#ded5e5', '#e9d8af'];
 const metrics = [
-  ['followers', null, 'Người theo dõi', Users],
-  ['views', 'view_count', 'Lượt xem', Eye],
-  ['likes', null, 'Lượt tim', Heart],
-  ['shares', 'share_count', 'Lượt chia sẻ', Share2],
+  ['followers', null, 'Người theo dõi', UsersIcon],
+  ['views', 'view_count', 'Lượt xem', EyeIcon],
+  ['likes', null, 'Lượt tim', HeartIcon],
+  ['shares', 'share_count', 'Lượt chia sẻ', ShareNetworkIcon],
 ];
 const columns = {
   view_count: 'Lượt xem',
@@ -43,13 +43,13 @@ const columns = {
   share_count: 'Chia sẻ',
   create_time: 'Ngày đăng',
 };
-const tones = ['var(--blue)', 'var(--orange)', 'var(--purple)', 'var(--rose)'];
+const tones = ['var(--pine)', 'var(--blue)', 'var(--rose)', 'var(--orange)'];
 const shortDay = (day) => day.slice(8) + '/' + day.slice(5, 7);
 
 function Picture({ account, index, cover }) {
   const [failed, setFailed] = useState('');
   const url = cover ? cover.cover_image_url : account.avatar;
-  const Icon = [null, null, ChartNoAxesColumn, Crown, Zap][index] || Play;
+  const Icon = [null, null, ChartBarIcon, CrownSimpleIcon, LightningIcon][index] || PlayIcon;
   return (
     <span className={cover ? 'art' : 'avatar'} style={{ '--tone': palette[index % 5] }}>
       {url && failed !== url ? (
@@ -105,25 +105,20 @@ function Chart({ items, lag, color }) {
         role="img"
         aria-label={'Từ ' + format(values[0]) + ' đến ' + format(values.at(-1))}
       >
-        <defs>
-          <linearGradient id="glow" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor={color} stopOpacity=".32" />
-            <stop offset="1" stopColor={color} stopOpacity=".01" />
-          </linearGradient>
-        </defs>
         {lines.map((points, i) => {
           const d = 'M' + points.join(' L');
           return (
             <g key={i}>
               <path
                 d={d + ' L' + points.at(-1)[0] + ',240 L' + points[0][0] + ',240 Z'}
-                fill="url(#glow)"
+                fill={color}
+                fillOpacity=".065"
               />
               <path
                 d={d}
                 fill="none"
                 stroke={color}
-                strokeWidth="3"
+                strokeWidth="2.5"
                 strokeLinejoin="round"
                 vectorEffect="non-scaling-stroke"
               />
@@ -168,7 +163,7 @@ function Chart({ items, lag, color }) {
   );
 }
 
-function Videos({ accounts, selected }) {
+function Posts({ accounts, selected }) {
   const [sort, setSort] = useState('like_count');
   const [asc, setAsc] = useState(false);
   const [query, setQuery] = useState('');
@@ -196,11 +191,12 @@ function Videos({ accounts, selected }) {
   return (
     <section className="panel videos">
       <div className="row section-title">
-        <h2>
-          Hiệu suất video <small>{format(videos.length)}</small>
-        </h2>
+        <h2>Bài đăng</h2>
+        <span className="published-count">
+          Đã đăng <small>{format(videos.length)}</small>
+        </span>
         <label className="search">
-          <Search />
+          <MagnifyingGlassIcon />
           <input
             aria-label="Tìm video"
             placeholder="Tìm video hoặc kênh"
@@ -214,7 +210,7 @@ function Videos({ accounts, selected }) {
         </label>
       </div>
       <div className="scroll">
-        <table>
+        <table aria-label="Bài đã đăng">
           <thead>
             <tr>
               <th>Video</th>
@@ -227,7 +223,7 @@ function Videos({ accounts, selected }) {
                     }}
                   >
                     {name}
-                    {sort === key && (asc ? <ArrowUp /> : <ArrowDown />)}
+                    {sort === key && (asc ? <ArrowUpIcon /> : <ArrowDownIcon />)}
                   </button>
                 </th>
               ))}
@@ -255,7 +251,7 @@ function Videos({ accounts, selected }) {
                     <div>
                       {v.share_url?.startsWith('https://') ? (
                         <a href={v.share_url} target="_blank" rel="noreferrer">
-                          {v.label} <ExternalLink />
+                          {v.label} <ArrowSquareOutIcon />
                         </a>
                       ) : (
                         <strong>{v.label}</strong>
@@ -283,7 +279,7 @@ function Videos({ accounts, selected }) {
       )}
       {videos.length > limit && (
         <button className="more btn" onClick={() => setLimit(limit + 20)}>
-          Xem thêm <ChevronDown />
+          Xem thêm <CaretDownIcon />
         </button>
       )}
     </section>
@@ -327,7 +323,7 @@ export default function TikTok({ data }) {
           hôm nay.
         </p>
       )}
-      <div className="kpis panel">
+      <div className="kpis">
         {metrics.map(([k, vField, label, Icon], i) => {
           const value = vField
             ? totalVideoMetric(selected, vField)
@@ -344,17 +340,18 @@ export default function TikTok({ data }) {
           return (
             <button
               key={i}
+              className="panel"
               aria-pressed={metric === i}
               onClick={() => setMetric(i)}
               style={{ '--tone': tones[i] }}
             >
               <span>
-                <Icon />
                 {label}
+                <Icon weight="fill" />
               </span>
               <strong>{format(value)}</strong>
               <small className={deltaClass}>
-                {delta == null ? '—' : signed(delta)} so với hôm qua
+                <b>{delta == null ? '—' : signed(delta)}</b> so với hôm qua
               </small>
             </button>
           );
@@ -421,7 +418,7 @@ export default function TikTok({ data }) {
                   <span className="follow-cell">
                     <span className={'follow-val' + (isTopFollow ? ' diamond' : '')}>
                       <span className="num">{followText}</span>
-                      {isTopFollow && <Gem className="gem" aria-label="Dẫn đầu Follow" />}
+                      {isTopFollow && <DiamondIcon className="gem" aria-label="Dẫn đầu Follow" />}
                     </span>
                   </span>
                   <span className="rate-cell">
@@ -440,7 +437,7 @@ export default function TikTok({ data }) {
           </div>
         </section>
       </div>
-      <Videos accounts={accounts} selected={chosen?.id} />
+      <Posts accounts={accounts} selected={chosen?.id} />
     </>
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Play, SkipBack, SkipForward, Square } from 'lucide-react';
+import { PlayIcon, SkipBackIcon, SkipForwardIcon, SquareIcon } from '@phosphor-icons/react';
 import './vinyl.css';
 
 // YouTube Music · PLeEM2bCQgelc
@@ -210,7 +210,7 @@ export default function Vinyl({ anchor, control }) {
         {open && (
           <div className="vinyl-actions" role="group" aria-label="Điều khiển nhạc">
             <button type="button" aria-label="Bài trước" disabled={status === 'loading'} onClick={() => skip(-1)}>
-              <SkipBack />
+              <SkipBackIcon />
             </button>
             <button
               type="button"
@@ -218,7 +218,7 @@ export default function Vinyl({ anchor, control }) {
               aria-label={stop ? 'Dừng nhạc' : 'Phát nhạc'}
               onClick={playback}
             >
-              {stop ? <Square /> : <Play />}
+              {stop ? <SquareIcon /> : <PlayIcon />}
             </button>
             <button
               type="button"
@@ -226,7 +226,7 @@ export default function Vinyl({ anchor, control }) {
               disabled={status === 'loading'}
               onClick={() => skip(1)}
             >
-              <SkipForward />
+              <SkipForwardIcon />
             </button>
           </div>
         )}

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { X } from 'lucide-react';
+import { XIcon } from '@phosphor-icons/react';
 
 export function Modal({ title, close, children }) {
   const ref = useRef();
@@ -19,7 +19,7 @@ export function Modal({ title, close, children }) {
         <div className="row">
           <h2>{title}</h2>
           <button className="icon" aria-label="Đóng" onClick={close}>
-            <X />
+            <XIcon />
           </button>
         </div>
         {children}
