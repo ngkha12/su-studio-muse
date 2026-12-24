@@ -24,10 +24,10 @@ import {
   channelBoard,
 } from './analytics';
 
-const palette = ['#9ec8ff', '#ffb38a', '#c9a8ff', '#ffb3d1', '#ffe58a'];
+const palette = ['#7dd3fc', '#fdba74', '#fde08d', '#fda4af', '#a7f3d0'];
 const metrics = [
   ['followers', null, 'Người theo dõi', '/clay/followers.png', 'var(--clay-blue)', 'var(--blue)'],
-  ['views', 'view_count', 'Lượt xem', '/clay/views.png', 'var(--clay-purple)', 'var(--purple)'],
+  ['views', 'view_count', 'Lượt xem', '/clay/views.png', 'var(--clay-amber)', 'var(--brass)'],
   ['likes', null, 'Lượt tim', '/clay/likes.png', 'var(--clay-pink)', 'var(--rose)'],
   ['shares', 'share_count', 'Lượt chia sẻ', '/clay/shares.png', 'var(--clay-orange)', 'var(--orange)'],
 ];

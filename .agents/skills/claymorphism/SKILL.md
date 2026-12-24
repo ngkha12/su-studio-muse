@@ -13,7 +13,11 @@ Every clay surface makes one consistent physical claim about light:
 
 > **Optical balance rule:** Because the inner bottom lip paints inside the box, bias vertical padding slightly upward or reserve bottom space so content stays optically centered.
 
-## Light Mode Palette (Lavender Cloud + Tactile Pastels)
+## Active Su Studio Palette — Porcelain Sand & Cobalt
+- **Light Mode:** Canvas `#f3f1ec`, Surface `#ffffff`, Ink `#1e293b`, Muted `#5a6678`, Primary Cobalt Clay `#60a5fa` (with dark ink `--on-accent: #0f2342`), KPI Clay Pastels `#7dd3fc` / `#fde08d` / `#fda4af` / `#fdba74`.
+- **Dark Mode:** Canvas `#13161c`, Surface `#1f242e`, Ink `#f1f5f9`, Muted `#9aa6b8`, Primary Ice Cobalt `#7dd3fc` (with dark ink `--on-accent: #0e2236`).
+
+## Light Mode Reference (1st-Pouf Original)
 - **Canvas (`--bg`):** `#f0e9ff` (never sterile gray or pure white)
 - **Clay Surface (`--panel`):** `#ffffff`
 - **Primary Ink (`--text`):** `#3a2e5c` (plum-indigo, >11:1 on white)

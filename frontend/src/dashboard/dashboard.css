@@ -1,92 +1,93 @@
 .dash {
-  /* Claymorphism Design System (adapted from moji2002/1st-pouf + codeAdrian/clay.css) */
+  /* Claymorphism Design System — Porcelain Sand & Cobalt (Palette #3) */
   color-scheme: light;
-  --bg: #f0e9ff;
+  --bg: #f3f1ec;
   --panel: #ffffff;
-  --edge: rgba(201, 168, 255, 0.36);
-  --text: #3a2e5c;
-  --muted: #695894;
-  --secondary: #4e3f78;
-  --accent: #c9a8ff;
-  --on-accent: #2c214a;
-  --soft: #f5f0ff;
-  --hover: #ebe2ff;
+  --edge: rgba(148, 142, 130, 0.28);
+  --text: #1e293b;
+  --muted: #5a6678;
+  --secondary: #334155;
+  --accent: #60a5fa;
+  --on-accent: #0f2342;
+  --soft: #f5f3ee;
+  --hover: #eae6dd;
   /* Pastel clay fills (dùng kèm chữ mực đậm --on-accent để đạt chuẩn tương phản WCAG AA) */
-  --clay-blue: #9ec8ff;
-  --clay-purple: #c9a8ff;
-  --clay-pink: #ffb3d1;
-  --clay-orange: #ffb38a;
-  --clay-mint: #a8f0d0;
-  --clay-yellow: #ffe58a;
+  --clay-blue: #7dd3fc;
+  --clay-amber: #fde08d;
+  --clay-purple: #7dd3fc;
+  --clay-pink: #fda4af;
+  --clay-orange: #fdba74;
+  --clay-mint: #a7f3d0;
+  --clay-yellow: #fde08d;
   /* Màu chữ/đường vẽ tương phản cao trên nền sáng */
-  --pine: #157354;
-  --brass: #875906;
-  --blue: #245ca8;
-  --purple: #6b3fa0;
-  --orange: #a84915;
-  --rose: #ad2f5b;
-  --unread: #c4365c;
+  --pine: #156b4d;
+  --brass: #92560a;
+  --blue: #1d4ed8;
+  --purple: #0369a1;
+  --orange: #b45309;
+  --rose: #be123c;
+  --unread: #dc2626;
   --diamond: #0369a1;
   --diamond-glint: #bae6fd;
   --gold: #8c5a00;
   --silver: #475569;
   --bronze: #9a3412;
-  /* Công thức bóng đất sét 3 lớp: viền sáng trên + gờ dày dưới + bóng đổ mềm */
-  --shadow: 0 12px 26px -6px rgba(58, 46, 92, 0.14);
+  /* Công thức bóng đất sét 3 lớp: viền sáng trên + gờ cát ấm dưới + bóng đổ mềm */
+  --shadow: 0 12px 26px -6px rgba(30, 41, 59, 0.13);
   --clay-card:
-    inset -4px -10px 16px rgba(173, 134, 240, 0.28),
-    inset 4px 6px 12px rgba(255, 255, 255, 0.94),
-    0 18px 34px -8px rgba(58, 46, 92, 0.14);
+    inset -4px -10px 16px rgba(168, 162, 150, 0.3),
+    inset 4px 6px 12px rgba(255, 255, 255, 0.95),
+    0 18px 34px -8px rgba(30, 41, 59, 0.13);
   --clay-control:
-    inset -2px -5px 8px rgba(58, 46, 92, 0.16),
+    inset -2px -5px 8px rgba(30, 41, 59, 0.15),
     inset 2px 3px 6px rgba(255, 255, 255, 0.56),
-    0 8px 16px -4px rgba(58, 46, 92, 0.16);
+    0 8px 16px -4px rgba(30, 41, 59, 0.15);
   --clay-control-active:
-    inset -1px -2px 5px rgba(58, 46, 92, 0.16),
+    inset -1px -2px 5px rgba(30, 41, 59, 0.15),
     inset 1px 2px 4px rgba(255, 255, 255, 0.45),
-    0 3px 8px -2px rgba(58, 46, 92, 0.14);
+    0 3px 8px -2px rgba(30, 41, 59, 0.13);
   --clay-blob:
-    inset -3px -6px 10px rgba(58, 46, 92, 0.16),
-    inset 3px 4px 8px rgba(255, 255, 255, 0.6),
-    0 8px 16px -3px rgba(58, 46, 92, 0.15);
+    inset -3px -6px 10px rgba(30, 41, 59, 0.15),
+    inset 3px 4px 8px rgba(255, 255, 255, 0.62),
+    0 8px 16px -3px rgba(30, 41, 59, 0.14);
   --clay-field:
-    inset -2px -4px 8px rgba(58, 46, 92, 0.08),
+    inset -2px -4px 8px rgba(30, 41, 59, 0.08),
     inset 2px 3px 6px rgba(255, 255, 255, 0.85),
-    inset 0 0 0 1.5px rgba(201, 168, 255, 0.36);
+    inset 0 0 0 1.5px rgba(148, 142, 130, 0.3);
   --clay-row:
-    inset -2px -4px 8px rgba(173, 134, 240, 0.22),
+    inset -2px -4px 8px rgba(168, 162, 150, 0.22),
     inset 2px 3px 6px rgba(255, 255, 255, 0.92),
-    0 8px 16px -4px rgba(58, 46, 92, 0.1);
-  --room-sky: linear-gradient(180deg, #b8d8ff 0%, #dcebff 56%, #f5f0ff 100%);
+    0 8px 16px -4px rgba(30, 41, 59, 0.1);
+  --room-sky: linear-gradient(180deg, #9ec8f0 0%, #d4e8f8 56%, #f3f1ec 100%);
   &[data-theme='dark'] {
     color-scheme: dark;
-    --bg: #12111a;
-    --panel: #211f2b;
-    --edge: rgba(156, 124, 220, 0.24);
-    --text: #f7f3ff;
-    --muted: #b8afcb;
-    --secondary: #ddd5f0;
-    --accent: #c9a8ff;
-    --on-accent: #2a2145;
-    --soft: #2b2838;
-    --hover: #353146;
+    --bg: #13161c;
+    --panel: #1f242e;
+    --edge: rgba(125, 160, 210, 0.22);
+    --text: #f1f5f9;
+    --muted: #9aa6b8;
+    --secondary: #cbd5e1;
+    --accent: #7dd3fc;
+    --on-accent: #0e2236;
+    --soft: #272d3a;
+    --hover: #313949;
     --pine: #7ee3b8;
-    --brass: #ffe58a;
-    --blue: #9ec8ff;
-    --purple: #d4b8ff;
-    --orange: #ffc19c;
-    --rose: #ffb3d1;
-    --unread: #ff98b6;
+    --brass: #fde08d;
+    --blue: #7dd3fc;
+    --purple: #7dd3fc;
+    --orange: #fdba74;
+    --rose: #fda4af;
+    --unread: #fb7185;
     --diamond: #67e8f9;
     --diamond-glint: #ffffff;
     --gold: #fde047;
     --silver: #cbd5e1;
     --bronze: #f0a875;
-    --shadow: 0 14px 28px rgba(0, 0, 0, 0.36);
+    --shadow: 0 14px 28px rgba(0, 0, 0, 0.38);
     --clay-card:
-      inset -4px -10px 16px rgba(156, 124, 220, 0.16),
-      inset 4px 5px 12px rgba(255, 255, 255, 0.07),
-      0 20px 38px rgba(0, 0, 0, 0.44);
+      inset -4px -10px 16px rgba(125, 160, 210, 0.15),
+      inset 4px 5px 12px rgba(255, 255, 255, 0.06),
+      0 20px 38px rgba(0, 0, 0, 0.46);
     --clay-control:
       inset -2px -5px 8px rgba(0, 0, 0, 0.28),
       inset 2px 3px 6px rgba(255, 255, 255, 0.38),
@@ -102,14 +103,14 @@
     --clay-field:
       inset -2px -4px 8px rgba(0, 0, 0, 0.28),
       inset 2px 3px 6px rgba(255, 255, 255, 0.06),
-      inset 0 0 0 1.5px rgba(201, 168, 255, 0.24);
+      inset 0 0 0 1.5px rgba(125, 160, 210, 0.22);
     --clay-row:
-      inset -2px -4px 8px rgba(156, 124, 220, 0.16),
+      inset -2px -4px 8px rgba(125, 160, 210, 0.14),
       inset 2px 3px 6px rgba(255, 255, 255, 0.06),
-      0 8px 18px rgba(0, 0, 0, 0.32);
+      0 8px 18px rgba(0, 0, 0, 0.34);
     --room-sky:
-      radial-gradient(ellipse 65% 55% at 76% 12%, #2b2654 0%, transparent 72%),
-      linear-gradient(180deg, #0b0a18 0%, #15122b 62%, #1d193a 100%);
+      radial-gradient(ellipse 65% 55% at 76% 12%, #243456 0%, transparent 72%),
+      linear-gradient(180deg, #090e1c 0%, #111a2e 62%, #18233a 100%);
   }
   .sky.compact {
     position: absolute;
@@ -250,7 +251,7 @@
     letter-spacing: 0;
     vertical-align: 2px;
     margin-left: 6px;
-    box-shadow: inset 0 -2px 0 rgba(58, 46, 92, 0.08);
+    box-shadow: inset 0 -2px 0 rgba(30, 41, 59, 0.08);
   }
   & strong {
     font-weight: 800;
@@ -286,7 +287,7 @@
     background: var(--panel);
     box-shadow:
       inset 0 -5px 0 var(--edge),
-      0 10px 24px -10px rgba(58, 46, 92, 0.14);
+      0 10px 24px -10px rgba(30, 41, 59, 0.14);
   }
   & header .wrap {
     min-height: 76px;
@@ -361,7 +362,7 @@
     color: var(--on-accent);
     background: var(--clay-yellow);
     box-shadow:
-      inset -2px -3px 6px rgba(58, 46, 92, 0.16),
+      inset -2px -3px 6px rgba(30, 41, 59, 0.16),
       inset 2px 2px 5px rgba(255, 255, 255, 0.6);
   }
   .btn,
@@ -452,9 +453,9 @@
     background: var(--clay);
     color: var(--on-accent);
     box-shadow:
-      inset -4px -10px 16px rgba(58, 46, 92, 0.18),
+      inset -4px -10px 16px rgba(30, 41, 59, 0.18),
       inset 4px 6px 12px rgba(255, 255, 255, 0.48),
-      0 18px 34px -8px rgba(58, 46, 92, 0.22);
+      0 18px 34px -8px rgba(30, 41, 59, 0.22);
   }
   .kpis .kpi-top {
     display: flex;
@@ -488,7 +489,7 @@
     height: 28px;
     object-fit: contain;
     transform: translateY(-1px);
-    filter: drop-shadow(0 3px 4px rgba(58, 46, 92, 0.18));
+    filter: drop-shadow(0 3px 4px rgba(30, 41, 59, 0.18));
   }
   .kpis strong {
     display: block;
@@ -591,7 +592,7 @@
     overflow: visible;
   }
   .clay-line-shadow {
-    stroke: rgba(58, 46, 92, 0.14);
+    stroke: rgba(30, 41, 59, 0.14);
     filter: blur(2px);
   }
   &[data-theme='dark'] .clay-line-shadow {
@@ -630,9 +631,9 @@
     border: 2px solid var(--panel);
     background: var(--clay);
     box-shadow:
-      inset -1.5px -2px 4px rgba(58, 46, 92, 0.24),
+      inset -1.5px -2px 4px rgba(30, 41, 59, 0.24),
       inset 1.5px 2px 3px rgba(255, 255, 255, 0.78),
-      0 4px 8px rgba(58, 46, 92, 0.22);
+      0 4px 8px rgba(30, 41, 59, 0.2);
     border-radius: 50%;
     left: 50%;
     transform: translate(-50%, -50%);
@@ -760,7 +761,7 @@
     position: absolute;
     pointer-events: none;
     object-fit: contain;
-    filter: drop-shadow(0 2px 3px rgba(58, 46, 92, 0.24));
+    filter: drop-shadow(0 2px 3px rgba(30, 41, 59, 0.24));
   }
   .follow-val .gem {
     top: -10px;
@@ -1480,7 +1481,7 @@
     overflow-wrap: anywhere;
   }
   & dialog::backdrop {
-    background: rgba(24, 18, 44, 0.54);
+    background: rgba(15, 23, 42, 0.54);
     backdrop-filter: blur(4px);
   }
   .modal-content {
@@ -1579,7 +1580,7 @@
   100% {
     opacity: 0.9;
     transform: scale(1) rotate(0deg);
-    filter: drop-shadow(0 2px 3px rgba(58, 46, 92, 0.22));
+    filter: drop-shadow(0 2px 3px rgba(30, 41, 59, 0.22));
   }
   24% {
     opacity: 1;
