@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   IconContext,
   BuildingsIcon,
-  ChatsCircleIcon,
+  ChatCircleDotsIcon,
   MoonIcon,
   SunIcon,
   FilmSlateIcon,
@@ -441,7 +441,7 @@ function DashboardContent() {
               Office
             </a>
             <a href="#chat" aria-current={chat && 'page'}>
-              <ChatsCircleIcon weight="fill" />
+              <ChatCircleDotsIcon weight="fill" />
               Chat
             </a>
           </nav>
