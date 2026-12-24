@@ -62,7 +62,25 @@ function Picture({ account, index, cover }) {
   );
 }
 
-function Chart({ items, lag, color }) {
+function smoothPath(points) {
+  if (points.length === 1) return `M${points[0][0]},${points[0][1]}`;
+  if (points.length === 2) return `M${points[0][0]},${points[0][1]} L${points[1][0]},${points[1][1]}`;
+  let d = `M${points[0][0]},${points[0][1]}`;
+  for (let i = 0; i < points.length - 1; i++) {
+    const p0 = points[Math.max(0, i - 1)];
+    const p1 = points[i];
+    const p2 = points[i + 1];
+    const p3 = points[Math.min(points.length - 1, i + 2)];
+    const cp1x = p1[0] + (p2[0] - p0[0]) / 6;
+    const cp1y = Math.min(234, Math.max(8, p1[1] + (p2[1] - p0[1]) / 6));
+    const cp2x = p2[0] - (p3[0] - p1[0]) / 6;
+    const cp2y = Math.min(234, Math.max(8, p2[1] - (p3[1] - p1[1]) / 6));
+    d += ` C${cp1x.toFixed(1)},${cp1y.toFixed(1)} ${cp2x.toFixed(1)},${cp2y.toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+  }
+  return d;
+}
+
+function Chart({ items, lag, color, clay }) {
   const [hover, setHover] = useState(null);
   const values = items.map((d) => d.value).filter((x) => x != null);
   if (!values.length)
@@ -88,7 +106,7 @@ function Chart({ items, lag, color }) {
   const last = items.findLastIndex((d) => d.value != null);
   const chosen = hover ?? last;
   return (
-    <div className="graph" style={{ '--tone': color }}>
+    <div className="graph" style={{ '--tone': color, '--clay': clay }}>
       {[0, 1, 2, 3, 4].map((i) => (
         <div key={i} className="guide" style={{ top: (20 + i * 50) / 2.4 + '%' }}>
           <span>{format(bottom + (4 - i) * step)}</span>
@@ -100,20 +118,61 @@ function Chart({ items, lag, color }) {
         role="img"
         aria-label={'Từ ' + format(values[0]) + ' đến ' + format(values.at(-1))}
       >
+        <defs>
+          <linearGradient id="clay-area" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={clay} stopOpacity="0.45" />
+            <stop offset="100%" stopColor={clay} stopOpacity="0.02" />
+          </linearGradient>
+        </defs>
         {lines.map((points, i) => {
-          const d = 'M' + points.join(' L');
+          const d = smoothPath(points);
           return (
             <g key={i}>
               <path
                 d={d + ' L' + points.at(-1)[0] + ',240 L' + points[0][0] + ',240 Z'}
-                fill={color}
-                fillOpacity=".065"
+                fill="url(#clay-area)"
               />
+              {/* Bóng đổ mềm phía dưới đường ống đất sét */}
+              <path
+                d={d}
+                transform="translate(0, 7)"
+                fill="none"
+                className="clay-line-shadow"
+                strokeWidth="11"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+              />
+              {/* Gờ dày phía dưới của sợi đất sét */}
+              <path
+                d={d}
+                transform="translate(0, 1.5)"
+                fill="none"
+                stroke={color}
+                strokeWidth="10"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+              />
+              {/* Thân sợi đất sét pastel phồng */}
               <path
                 d={d}
                 fill="none"
-                stroke={color}
-                strokeWidth="2.5"
+                stroke={clay}
+                strokeWidth="8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+              />
+              {/* Dải sáng bóng nhẹ dọc sống lưng trên của sợi đất sét */}
+              <path
+                d={d}
+                transform="translate(0, -2)"
+                fill="none"
+                stroke="#ffffff"
+                strokeOpacity="0.7"
+                strokeWidth="2.6"
+                strokeLinecap="round"
                 strokeLinejoin="round"
                 vectorEffect="non-scaling-stroke"
               />
@@ -186,10 +245,9 @@ function Posts({ accounts, selected }) {
   return (
     <section className="panel videos">
       <div className="row section-title">
-        <h2>Bài đăng</h2>
-        <span className="published-count">
+        <h2>
           Đã đăng <small>{format(videos.length)}</small>
-        </span>
+        </h2>
         <label className="search">
           <MagnifyingGlassIcon />
           <input
@@ -291,7 +349,7 @@ export default function TikTok({ data }) {
   const chosen = accounts.find((a) => a.id === id);
   const selected = chosen ? [chosen] : accounts;
   const [metric, setMetric] = useState(0);
-  const [key, videoField, title, , , strokeTone] = metrics[metric];
+  const [key, videoField, title, , clayTone, strokeTone] = metrics[metric];
   const [range, setRange] = useState(30);
   const [boardDays, setBoardDays] = useState(0);
   const items = metricChartSeries(selected, today, range, key, videoField);
@@ -362,7 +420,7 @@ export default function TikTok({ data }) {
               ))}
             </div>
           </div>
-          <Chart key={range + '-' + metric + '-' + id} items={items} lag={0} color={color} />
+          <Chart key={range + '-' + metric + '-' + id} items={items} lag={0} color={color} clay={clayTone} />
         </section>
         <section className="panel channels">
           <div className="row section-title">

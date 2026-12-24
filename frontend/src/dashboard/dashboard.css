@@ -588,6 +588,14 @@
     width: 100%;
     height: 100%;
     position: absolute;
+    overflow: visible;
+  }
+  .clay-line-shadow {
+    stroke: rgba(58, 46, 92, 0.16);
+    filter: blur(3px);
+  }
+  &[data-theme='dark'] .clay-line-shadow {
+    stroke: rgba(0, 0, 0, 0.45);
   }
   .guide {
     border-top: 1px dashed var(--edge);
@@ -617,24 +625,29 @@
   }
   .point i {
     position: absolute;
-    width: 11px;
-    height: 11px;
-    border: 2px solid var(--panel);
-    background: var(--tone);
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--tone) 12%, transparent);
+    width: 16px;
+    height: 16px;
+    border: 2.5px solid var(--panel);
+    background: var(--clay);
+    box-shadow:
+      inset -2px -3px 5px rgba(58, 46, 92, 0.24),
+      inset 2px 3px 4px rgba(255, 255, 255, 0.78),
+      0 5px 10px rgba(58, 46, 92, 0.25);
     border-radius: 50%;
     left: 50%;
     transform: translate(-50%, -50%);
   }
   .point .hint {
     position: absolute;
-    top: -10px;
+    top: -12px;
     color: var(--text);
     white-space: nowrap;
     background: var(--panel);
-    padding: 6px 10px;
-    border: 1px solid var(--edge);
-    border-radius: 8px;
+    padding: 7px 13px;
+    border: 0;
+    border-radius: 14px;
+    font-weight: 800;
+    box-shadow: var(--clay-control);
     transform: translateX(-50%);
   }
   .point:has(.hint):before {
