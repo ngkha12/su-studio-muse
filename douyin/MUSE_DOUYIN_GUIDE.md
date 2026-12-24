@@ -14,7 +14,7 @@ Mục tiêu: **Chủ kênh không phải đi săn video hay làm thủ công.** 
 
 | Tầng | Chức năng | Công cụ chạy trên VM | Đích lưu |
 |---|---|---|---|
-| **Tầng 1** | Kéo Hot Search, từ khóa ngách & kênh đối thủ | `Douyin_TikTok_Download_API` (Docker) + Chrome GUI profile | Local API `127.0.0.1:8080` |
+| **Tầng 1** | Kéo Hot Search, từ khóa ngách & kênh đối thủ | `Douyin_TikTok_Download_API:V4.1.2` (Docker 1 container, mặc định) hoặc `docker-compose.v5.yml` (cổng `8000` + `DOUYIN_API_KEY`) + Chrome GUI profile | Local API `127.0.0.1:8080` (v4) hoặc `8000` (v5) |
 | **Tầng 2** | Lưu snapshot chuỗi thời gian `1h / 24h / 7d` & tính điểm chuẩn thuật toán Douyin | `douyin/src/analyzer.py` | **Supabase** (`douyin_videos`, `douyin_snapshots`, `douyin_hot_terms`) |
 | **Tầng 3** | Tải MP4 1080p/2K không watermark + gửi list duyệt nhanh lên Telegram | `douyin/src/douyin_client.py` + `telegram_approval.py` | `douyin/workspace/inbox/` + Telegram |
 | **Tầng 4** | Pre-Dubbing 0đ: tách BGM (`Demucs`), bóc thoại (`Groq Whisper` / `faster-whisper`), dịch nén câu (`Gemini`), tạo SRT + bản nháp giọng (`Edge-TTS`) | `douyin/src/predub.py` | `douyin/workspace/ready_for_dub/<DY-CODE>/` |

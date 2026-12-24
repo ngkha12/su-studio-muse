@@ -1,4 +1,7 @@
-# Chạy self-hosted Evil0ctal/Douyin_TikTok_Download_API (0đ) ngay trên VM của Muse AI.
+# Chạy bản v4 gọn nhẹ (1 container duy nhất, không cần Postgres/Redis vì Tầng 2 đã dùng Supabase).
+# Quan trọng: PHẢI pin tag :V4.1.2 (vì :latest đã lên v5 — dùng cổng 8000 + Postgres + Redis).
+# Nếu muốn chạy bản v5 full platform, dùng: docker compose -f docker-compose.v5.yml up -d
+#
 # Lệnh khởi chạy:
 #   cd douyin && docker compose up -d
 # Kiểm tra:
@@ -6,8 +9,8 @@
 
 services:
   douyin-api:
-    image: evil0ctal/douyin_tiktok_download_api:latest
-    container_name: muse-douyin-api
+    image: evil0ctal/douyin_tiktok_download_api:V4.1.2
+    container_name: muse-douyin-api-v4
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:80"

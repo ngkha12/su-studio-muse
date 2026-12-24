@@ -38,10 +38,11 @@ class DouyinSettings:
     workspace_dir: Path = WORKSPACE_DIR
     state_dir: Path = STATE_DIR
 
-    # Tầng 1: Self-hosted Douyin_TikTok_Download_API & Cookie từ GUI VM
+    # Tầng 1: Self-hosted Douyin_TikTok_Download_API (v4 cổng 8080 hoặc v5 cổng 8000 + X-API-Key)
     douyin_api_base: str = field(
         default_factory=lambda: os.getenv("DOUYIN_API_BASE", "http://127.0.0.1:8080").rstrip("/")
     )
+    douyin_api_key: str = field(default_factory=lambda: os.getenv("DOUYIN_API_KEY", "").strip())
     douyin_cookie: str = field(default_factory=lambda: os.getenv("DOUYIN_COOKIE", "").strip())
     douyin_cookie_file: Path = field(
         default_factory=lambda: Path(

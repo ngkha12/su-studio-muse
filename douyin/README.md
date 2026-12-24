@@ -24,7 +24,12 @@ pip install -r douyin/requirements.txt
 # pip install demucs faster-whisper
 
 # 2. Khởi chạy Douyin_TikTok_Download_API tự host (0đ)
+# Mặc định dùng bản v4 (:V4.1.2) — 1 container nhẹ, cổng 8080, không cần Postgres/Redis phụ (vì Tầng 2 đã dùng Supabase):
 cd douyin && docker compose up -d && cd ..
+
+# (Tùy chọn) Nếu muốn chạy bản v5 full platform (cổng 8000 + Postgres + Redis + Cookie Pool):
+# xem hướng dẫn biến môi trường đầu file douyin/docker-compose.v5.yml rồi chạy:
+# cd douyin && docker compose -f docker-compose.v5.yml up -d && cd ..
 ```
 
 ---
@@ -33,7 +38,10 @@ cd douyin && docker compose up -d && cd ..
 
 ```dotenv
 # Tầng 1: Self-hosted Douyin API & Cookie từ Chrome GUI trên VM
+# Bản v4 (mặc định): cổng 8080, để trống DOUYIN_API_KEY
+# Bản v5 (tùy chọn): DOUYIN_API_BASE=http://127.0.0.1:8000 và điền DOUYIN_API_KEY=dtk_... (scope: douyin:read)
 DOUYIN_API_BASE=http://127.0.0.1:8080
+DOUYIN_API_KEY=
 DOUYIN_COOKIE_FILE=douyin/state/douyin_cookie.txt
 
 # Tầng 2: Supabase (đúng chuẩn auth của Muse — KHÔNG dùng service_role)

@@ -145,10 +145,13 @@ class DouyinClient:
     def __init__(self, settings: DouyinSettings) -> None:
         self.settings = settings
         self.base_url = settings.douyin_api_base
+        self.api_key = settings.douyin_api_key
         self.cookie = settings.resolve_cookie()
 
-    def _headers(self) -> dict[str, str]:
+    def _headers(self, *, include_api_key: bool = True) -> dict[str, str]:
         headers = dict(DEFAULT_HEADERS)
+        if include_api_key and self.api_key:
+            headers["X-API-Key"] = self.api_key
         if self.cookie:
             headers["Cookie"] = self.cookie
         return headers
@@ -164,10 +167,10 @@ class DouyinClient:
         }
         try:
             with httpx.Client(timeout=15.0) as client:
-                # 1. Thử chạm local self-hosted Douyin_TikTok_Download_API
-                for probe in ("/docs", "/api/v1/health", "/"):
+                # 1. Thử chạm local self-hosted Douyin_TikTok_Download_API (cả v4 và v5)
+                for probe in ("/api/v1/health", "/docs", "/"):
                     try:
-                        r = client.get(f"{self.base_url}{probe}")
+                        r = client.get(f"{self.base_url}{probe}", headers=self._headers())
                         if r.status_code < 500:
                             result["api_reachable"] = True
                             break
@@ -214,14 +217,14 @@ class DouyinClient:
                 except Exception:
                     continue
 
-            # Nhánh 2: Endpoint hotsearch công khai của Douyin (không cần login)
+            # Nhánh 2: Endpoint hotsearch công khai của Douyin (không gửi X-API-Key ra ngoài)
             public_urls = [
                 "https://www.iesdouyin.com/web/api/v2/hotsearch/billboard/word/",
                 "https://www.douyin.com/aweme/v1/web/hot/search/list/?device_platform=webapp&aid=6383&channel=channel_pc_web&detail_list=1",
             ]
             for url in public_urls:
                 try:
-                    resp = client.get(url, headers=self._headers())
+                    resp = client.get(url, headers=self._headers(include_api_key=False))
                     if resp.status_code == 200:
                         parsed = self._parse_hot_response(resp.json(), board)
                         if parsed:
@@ -406,7 +409,7 @@ class DouyinClient:
         with httpx.Client(timeout=120.0, follow_redirects=True) as client:
             for url in candidate_urls:
                 try:
-                    with client.stream("GET", url, headers=self._headers()) as resp:
+                    with client.stream("GET", url, headers=self._headers(include_api_key=False)) as resp:
                         if resp.status_code == 200:
                             ct = resp.headers.get("content-type", "").lower()
                             if "text/html" in ct:
