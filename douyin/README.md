@@ -14,23 +14,34 @@ Chạy trong **Supabase SQL Editor** (sau khi đã có `integrations/muse/agents
 
 ---
 
-## 2. Cài đặt trên VM của Muse AI
+## 2. Cài đặt trên VM của Muse AI (Native — KHÔNG CẦN DOCKER, khuyên dùng)
+
+Chỉ cần **1 lệnh duy nhất** từ thư mục gốc repo (tự cài `.venv`, clone bản `Douyin_TikTok_Download_API` nhánh `v4` vào `douyin/state/douyin_api_v4/`, chạy nền trên `127.0.0.1:8080`, và tự cài `systemd`/`launchd` + `crontab @reboot` + watchdog 5 phút để **tự sống lại sau restart VM**):
 
 ```sh
-# 1. Cài thư viện Python (từ thư mục gốc repo)
-pip install -r douyin/requirements.txt
-
-# Tùy chọn cài thêm cho Tầng 4 chạy local (nếu VM có đủ RAM/GPU):
-# pip install demucs faster-whisper
-
-# 2. Khởi chạy Douyin_TikTok_Download_API tự host (0đ)
-# Mặc định dùng bản v4 (:V4.1.2) — 1 container nhẹ, cổng 8080, không cần Postgres/Redis phụ (vì Tầng 2 đã dùng Supabase):
-cd douyin && docker compose up -d && cd ..
-
-# (Tùy chọn) Nếu muốn chạy bản v5 full platform (cổng 8000 + Postgres + Redis + Cookie Pool):
-# xem hướng dẫn biến môi trường đầu file douyin/docker-compose.v5.yml rồi chạy:
-# cd douyin && docker compose -f docker-compose.v5.yml up -d && cd ..
+bash douyin/scripts/install_native.sh
 ```
+
+Quản lý nhanh tiến trình native (khi cần đồng bộ lại Cookie sau khi quét QR mới):
+```sh
+bash douyin/scripts/run_native_api.sh --status   # Kiểm tra sống/chết
+bash douyin/scripts/run_native_api.sh --restart  # Tự nạp lại Cookie mới và restart API
+bash douyin/scripts/run_native_api.sh --stop     # Dừng API
+```
+
+*(Tùy chọn cho Tầng 4 chạy tách BGM local nếu VM đủ RAM/GPU: `.venv/bin/pip install demucs faster-whisper`)*
+
+<details>
+<summary>Tùy chọn thay thế: Cài bằng Docker (nếu máy hỗ trợ Docker)</summary>
+
+```sh
+pip install -r douyin/requirements.txt
+# Bản v4 nhẹ 1 container (cổng 8080):
+cd douyin && docker compose up -d && cd ..
+# Hoặc bản v5 full platform (cổng 8000 + Postgres + Redis): xem đầu file douyin/docker-compose.v5.yml
+```
+
+</details>
 
 ---
 

@@ -205,6 +205,36 @@ class DouyinPipelineTest(unittest.TestCase):
         self.assertEqual(data["store"], "sqlite")
         self.assertEqual(data["window"], "hourly")
 
+    def test_native_sync_cookie_patches_v4_configs(self) -> None:
+        from douyin.scripts.sync_cookie import patch_api_config, sync_cookie_to_v4
+        import yaml
+
+        api_dir = self.tmp_dir / "douyin_api_v4"
+        (api_dir / "crawlers" / "douyin" / "web").mkdir(parents=True)
+        (api_dir / "config.yaml").write_text(
+            "Web:\n  PyWebIO_Enable: true\nAPI:\n  Host_IP: 0.0.0.0\n  Host_Port: 80\n",
+            encoding="utf-8",
+        )
+        (api_dir / "crawlers" / "douyin" / "web" / "config.yaml").write_text(
+            "TokenManager:\n  douyin:\n    headers:\n      Cookie: old_cookie=1\n",
+            encoding="utf-8",
+        )
+        self.assertTrue(patch_api_config(api_dir, host="127.0.0.1", port=8080))
+        self.assertTrue(sync_cookie_to_v4(api_dir, "sessionid=abc123; ttwid=xyz"))
+
+        cfg = yaml.safe_load((api_dir / "config.yaml").read_text(encoding="utf-8"))
+        self.assertEqual(cfg["API"]["Host_IP"], "127.0.0.1")
+        self.assertEqual(cfg["API"]["Host_Port"], 8080)
+        self.assertFalse(cfg["Web"]["PyWebIO_Enable"])
+
+        crawler_cfg = yaml.safe_load(
+            (api_dir / "crawlers" / "douyin" / "web" / "config.yaml").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            crawler_cfg["TokenManager"]["douyin"]["headers"]["Cookie"],
+            "sessionid=abc123; ttwid=xyz",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

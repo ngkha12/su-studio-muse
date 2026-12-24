@@ -14,7 +14,7 @@ Mục tiêu: **Chủ kênh không phải đi săn video hay làm thủ công.** 
 
 | Tầng | Chức năng | Công cụ chạy trên VM | Đích lưu |
 |---|---|---|---|
-| **Tầng 1** | Kéo Hot Search, từ khóa ngách & kênh đối thủ | `Douyin_TikTok_Download_API:V4.1.2` (Docker 1 container, mặc định) hoặc `docker-compose.v5.yml` (cổng `8000` + `DOUYIN_API_KEY`) + Chrome GUI profile | Local API `127.0.0.1:8080` (v4) hoặc `8000` (v5) |
+| **Tầng 1** | Kéo Hot Search, từ khóa ngách & kênh đối thủ | `bash douyin/scripts/install_native.sh` (Native Python v4, **không cần Docker**, tự sống lại sau restart VM) + Chrome GUI profile | Local API `127.0.0.1:8080` |
 | **Tầng 2** | Lưu snapshot chuỗi thời gian `1h / 24h / 7d` & tính điểm chuẩn thuật toán Douyin | `douyin/src/analyzer.py` | **Supabase** (`douyin_videos`, `douyin_snapshots`, `douyin_hot_terms`) |
 | **Tầng 3** | Tải MP4 1080p/2K không watermark + gửi list duyệt nhanh lên Telegram | `douyin/src/douyin_client.py` + `telegram_approval.py` | `douyin/workspace/inbox/` + Telegram |
 | **Tầng 4** | Pre-Dubbing 0đ: tách BGM (`Demucs`), bóc thoại (`Groq Whisper` / `faster-whisper`), dịch nén câu (`Gemini`), tạo SRT + bản nháp giọng (`Edge-TTS`) | `douyin/src/predub.py` | `douyin/workspace/ready_for_dub/<DY-CODE>/` |
@@ -25,7 +25,7 @@ Mục tiêu: **Chủ kênh không phải đi săn video hay làm thủ công.** 
 ## 2. Quy trình GUI Sign-in & Bảo dưỡng Cookie trên VM
 
 1. Mở trình duyệt Chrome/Chromium có GUI trên VM với profile cố định (ví dụ `douyin/state/chrome-profile`) và truy cập `https://www.douyin.com`.
-2. Xuất Cookie hợp lệ sang `douyin/state/douyin_cookie.txt` (hoặc lưu Playwright `douyin/state/douyin_state.json`). Không commit thư mục `douyin/state/`.
+2. Xuất Cookie hợp lệ sang `douyin/state/douyin_cookie.txt` (hoặc lưu Playwright `douyin/state/douyin_state.json`), rồi chạy `bash douyin/scripts/run_native_api.sh --restart` để tự nạp Cookie vào bản API native. Không commit thư mục `douyin/state/`.
 3. Trước mỗi chu kỳ quét, chạy kiểm tra sức khỏe Cookie:
    ```sh
    python -m douyin.src.cli healthcheck --alert-telegram
@@ -40,9 +40,15 @@ Mục tiêu: **Chủ kênh không phải đi săn video hay làm thủ công.** 
 
 ---
 
-## 3. Lịch chạy tự động (Cron trên VM của Muse AI)
+## 3. Cài đặt 1 lệnh & Lịch chạy tự động trên VM của Muse AI
 
-Trước khi chạy các job lớn, thực hiện `git pull --ff-only` để nhận thay đổi mới nhất trong `douyin/config/keywords.yaml`, `seed_channels.yaml` và `scoring.yaml` từ GitHub Cloud.
+Chạy đúng **1 lệnh** từ thư mục gốc repo (không cần Docker — tự cài API native, tự cài `systemd`/`launchd` + `crontab @reboot` + watchdog 5 phút + toàn bộ lịch chạy bên dưới):
+
+```sh
+bash douyin/scripts/install_native.sh
+```
+
+Trước mỗi lượt chạy 1 giờ, lịch cron tự chạy `git pull --ff-only` để nhận thay đổi mới nhất trong `douyin/config/keywords.yaml`, `seed_channels.yaml` và `scoring.yaml` từ GitHub Cloud.
 
 | Chu kỳ | Lệnh Muse AI chạy | Mục đích |
 |---|---|---|
