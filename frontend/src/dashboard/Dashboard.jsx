@@ -437,11 +437,11 @@ function DashboardContent() {
               onMouseEnter={preloadScene}
               onFocus={preloadScene}
             >
-              <BuildingsIcon />
+              <BuildingsIcon weight="fill" />
               Office
             </a>
             <a href="#chat" aria-current={chat && 'page'}>
-              <ChatsCircleIcon />
+              <ChatsCircleIcon weight="fill" />
               Chat
             </a>
           </nav>
