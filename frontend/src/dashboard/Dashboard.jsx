@@ -15,8 +15,11 @@ import {
   LockIcon,
 } from '@phosphor-icons/react';
 import { siTiktok } from 'simple-icons';
-import '@fontsource-variable/geist';
-import '@fontsource-variable/newsreader';
+import '@fontsource/nunito/500.css';
+import '@fontsource/nunito/600.css';
+import '@fontsource/nunito/700.css';
+import '@fontsource/nunito/800.css';
+import '@fontsource/nunito/900.css';
 import './dashboard.css';
 import { Modal } from './Modal';
 import TikTok from './TikTok';

@@ -13,15 +13,57 @@ export const offset = (day, n) => new Date(Date.parse(day) + n * 86400000).toISO
 // Only compare like-for-like sets of channels. Absence is never a zero.
 export function totals(accounts) {
   const days = new Map();
+  const keys = ['followers', 'likes', 'posts', 'views', 'shares'];
   for (const account of accounts) {
     for (const row of account.history) {
-      const total = days.get(row.day) || { count: 0, followers: 0, likes: 0, posts: 0 };
-      for (const key of ['followers', 'likes', 'posts']) total[key] += row[key];
+      let total = days.get(row.day);
+      if (!total) {
+        total = { count: 0, counts: { followers: 0, likes: 0, posts: 0, views: 0, shares: 0 } };
+        for (const k of keys) total[k] = 0;
+        days.set(row.day, total);
+      }
+      for (const key of keys) {
+        const val = row[key];
+        if (val != null && Number.isFinite(Number(val))) {
+          total[key] += Number(val);
+          total.counts[key]++;
+        }
+      }
       total.count++;
-      days.set(row.day, total);
     }
   }
-  return new Map([...days].filter(([, v]) => v.count === accounts.length));
+  const result = new Map();
+  for (const [day, entry] of days) {
+    if (entry.count !== accounts.length) continue;
+    const out = { count: entry.count };
+    for (const key of keys) {
+      out[key] = entry.counts[key] === accounts.length ? entry[key] : null;
+    }
+    result.set(day, out);
+  }
+  return result;
+}
+
+export function dailyDelta(accounts, today, metric) {
+  const values = totals(accounts);
+  const now = values.get(today)?.[metric];
+  const yest = values.get(offset(today, -1))?.[metric];
+  if (now != null && yest != null) return { value: now - yest, label: 'so với hôm qua' };
+  // Nếu hôm nay chưa có snapshot (ví dụ đầu ngày), so sánh mốc gần nhất với ngày liền trước.
+  const days = [...values.keys()].filter((d) => d <= today && values.get(d)?.[metric] != null).sort();
+  const last = days.at(-1);
+  if (last && last !== today) {
+    const prev = values.get(offset(last, -1))?.[metric];
+    if (prev != null) return { value: values.get(last)[metric] - prev, label: 'so với ngày trước' };
+  }
+  return { value: null, label: 'so với hôm qua' };
+}
+
+export function metricChartSeries(accounts, today, count, key, videoField) {
+  const hist = series(accounts, today, count, key, 0);
+  if (!videoField) return hist;
+  const fallback = videoMetricSeries(accounts, today, count, videoField);
+  return hist.map((pt, i) => (pt.value != null ? pt : fallback[i]));
 }
 
 export function series(accounts, today, count, metric, lag = 0) {
@@ -168,11 +210,16 @@ export function demo(today) {
         (100 - i * 16) *
           (0.7 + Math.sin(j * 2.13 + i) * 0.72 + Math.cos(j * 0.56) * 0.53 + (j % 9 === 4 ? 2.3 : 0)),
       );
+      const likes = followers * (17 + i * 2) + 52000;
+      const views = Math.round(likes * (7.2 - i * 0.45));
+      const shares = Math.round(views / 165);
       return {
         day: offset(today, -j),
         followers,
-        likes: followers * (17 + i * 2) + 52000,
+        likes,
         posts: 156 - i * 17 - Math.floor(j * 0.62),
+        views,
+        shares,
       };
     }).reverse();
     const videos = Array.from({ length: 2 }, (_, j) => {

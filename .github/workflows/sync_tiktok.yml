@@ -1,0 +1,26 @@
+name: Sync TikTok Daily Snapshot
+
+on:
+  schedule:
+    # 23:45 UTC+7 (16:45 UTC) chốt số liệu cuối ngày + 12:00 UTC+7 (05:00 UTC) cập nhật giữa ngày
+    - cron: "45 16 * * *"
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Trigger Su Studio TikTok snapshot sync
+        env:
+          CRON_SECRET: ${{ secrets.DASHBOARD_CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "Thiếu secret DASHBOARD_CRON_SECRET"
+            exit 1
+          fi
+          curl --fail-with-body -sS -X POST \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "https://su-stu.vercel.app/api/dashboard/cron/sync"
+          echo ""

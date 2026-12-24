@@ -1,6 +1,12 @@
 {
   "version": 2,
   "regions": ["sin1"],
+  "crons": [
+    {
+      "path": "/api/dashboard/cron/sync",
+      "schedule": "50 16 * * *"
+    }
+  ],
   "builds": [
     {
       "src": "frontend/package.json",
@@ -26,6 +32,10 @@
     {
       "src": "/assets/(.*)",
       "dest": "/frontend/assets/$1"
+    },
+    {
+      "src": "/clay/([A-Za-z0-9_-]+\\.png)",
+      "dest": "/frontend/clay/$1"
     },
     {
       "src": "/muse/([A-Za-z0-9_-]+\\.jpg)",

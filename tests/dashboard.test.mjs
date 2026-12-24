@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { series, offset, demo, totalViews, viewSeries, videoTotals, channelBoard } from '../frontend/src/dashboard/analytics.js';
+import { series, offset, demo, totalViews, viewSeries, videoTotals, channelBoard, dailyDelta } from '../frontend/src/dashboard/analytics.js';
 
 test('Vietnam dates across new year, including missing samples and follower losses', () => {
   const today = '2026-01-01';
@@ -60,4 +60,20 @@ test('channelBoard sorts descending by follow and ranks diamond + top-3 like rat
   );
   const d7 = channelBoard(accounts, today, 7);
   assert.ok(d7.every((r, i) => i === 0 || (d7[i - 1].follow ?? -Infinity) >= (r.follow ?? -Infinity)));
+});
+
+test('dailyDelta computes real today-vs-yesterday diffs for followers, likes, views and shares', () => {
+  const today = '2026-12-24';
+  const accounts = [
+    {
+      history: [
+        { day: offset(today, -1), followers: 100, likes: 500, posts: 4, views: 2000, shares: 30 },
+        { day: today, followers: 112, likes: 540, posts: 4, views: 2450, shares: 41 },
+      ],
+    },
+  ];
+  assert.deepEqual(dailyDelta(accounts, today, 'followers'), { value: 12, label: 'so với hôm qua' });
+  assert.deepEqual(dailyDelta(accounts, today, 'views'), { value: 450, label: 'so với hôm qua' });
+  assert.deepEqual(dailyDelta(accounts, today, 'shares'), { value: 11, label: 'so với hôm qua' });
+  assert.deepEqual(dailyDelta(accounts, offset(today, 1), 'views'), { value: 450, label: 'so với ngày trước' });
 });

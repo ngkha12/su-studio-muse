@@ -186,7 +186,8 @@ def save_stats(account, user):
     day = today().isoformat()
     batch.set(ref.collection("history").document(day),
               dict(day=day, followers=user["follower_count"], likes=user["likes_count"],
-                   posts=user["video_count"]))
+                   posts=user["video_count"]),
+              merge=True)
     batch.update(ref, dict(name=user["display_name"], avatar=user.get("avatar_url"), updated=time.time()))
     touch(batch)
     batch.commit()
@@ -201,6 +202,9 @@ def video_chunks(items):
 def save_videos(account, items):
     ref = account_ref(account)
     chunks = video_chunks(items)
+    total_views = sum(int(v.get("view_count") or 0) for v in items)
+    total_shares = sum(int(v.get("share_count") or 0) for v in items)
+    day = today().isoformat()
     batch = client().batch()
     snap = ref.get(field_paths=["chunks"])
     previous = snap.to_dict().get("chunks", 0)
@@ -208,10 +212,18 @@ def save_videos(account, items):
         batch.set(ref.collection("videos").document(str(index)), {"data": chunk})
     for index in range(len(chunks), previous):
         batch.delete(ref.collection("videos").document(str(index)))
+    # Lưu tổng lượt xem & chia sẻ vào snapshot ngày hôm nay để tính đúng biến động so với hôm qua.
+    batch.set(ref.collection("history").document(day),
+              dict(day=day, views=total_views, shares=total_shares),
+              merge=True)
     batch.update(ref, {"chunks": len(chunks), "error": None},
                  option=client().write_option(last_update_time=snap.update_time))
     touch(batch)
     batch.commit()
+
+
+def mark_synced():
+    root().update({"last_check": time.time(), "changed": firestore.SERVER_TIMESTAMP})
 
 
 def save_error(account, error):

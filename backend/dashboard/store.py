@@ -58,11 +58,17 @@ def init():
             videos TEXT DEFAULT '[]', updated REAL, error TEXT);
           CREATE TABLE IF NOT EXISTS history (
             account TEXT, day TEXT, followers INTEGER, likes INTEGER, posts INTEGER,
+            views INTEGER, shares INTEGER,
             PRIMARY KEY(account,day));
         """)
         cols = {row["name"] for row in con.execute("PRAGMA table_info(staff)")}
         if "code" not in cols:
             con.execute("ALTER TABLE staff ADD COLUMN code TEXT")
+        hcols = {row["name"] for row in con.execute("PRAGMA table_info(history)")}
+        if "views" not in hcols:
+            con.execute("ALTER TABLE history ADD COLUMN views INTEGER")
+        if "shares" not in hcols:
+            con.execute("ALTER TABLE history ADD COLUMN shares INTEGER")
         # Đổi màu mặc định cũ sang bảng màu mới, giữ nguyên màu người dùng đã tự chọn.
         palettes = (("#c4f82a", "#ff875c", "#5cdad2", "#b9a0ff", "#ff83b5"),
                     ("#467467", "#ba7458", "#6786a2", "#867699", "#bf9151"))
@@ -92,7 +98,7 @@ def view(repo):
             account = dict(row)
             account["videos"] = json.loads(account["videos"])
             account["history"] = [dict(entry) for entry in con.execute(
-                """SELECT day,followers,likes,posts FROM history
+                """SELECT day,followers,likes,posts,views,shares FROM history
                 WHERE account=? AND day>=? ORDER BY day""",
                 (account["id"], (today() - timedelta(days=96)).isoformat()))]
             accounts.append(account)
@@ -154,7 +160,11 @@ def save_credentials(auth, *, connect=False):
 
 def save_stats(account, user):
     with db() as con:
-        con.execute("INSERT OR REPLACE INTO history VALUES(?,?,?,?,?)",
+        con.execute("""INSERT INTO history(account,day,followers,likes,posts) VALUES(?,?,?,?,?)
+                       ON CONFLICT(account,day) DO UPDATE SET
+                         followers=excluded.followers,
+                         likes=excluded.likes,
+                         posts=MAX(COALESCE(history.posts,0), excluded.posts)""",
                     (account, today().isoformat(), user["follower_count"],
                      user["likes_count"], user["video_count"]))
         con.execute("UPDATE accounts SET name=?,avatar=?,updated=? WHERE id=?",
@@ -162,8 +172,14 @@ def save_stats(account, user):
 
 
 def save_videos(account, items):
+    total_views = sum(int(v.get("view_count") or 0) for v in items)
+    total_shares = sum(int(v.get("share_count") or 0) for v in items)
     with db() as con:
         con.execute("UPDATE accounts SET videos=?,error=NULL WHERE id=?", (json.dumps(items), account))
+        con.execute("""UPDATE history
+                       SET views=?, shares=?, posts=MAX(COALESCE(posts,0), ?)
+                       WHERE account=? AND day=?""",
+                    (total_views, total_shares, len(items), account, today().isoformat()))
 
 
 def save_error(account, error):

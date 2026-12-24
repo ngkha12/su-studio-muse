@@ -288,3 +288,19 @@ async def archive(request: Request):
     sha = hashlib.sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
     await asyncio.to_thread(store.backend().save_report, github.REPO, path, sha, stamp, payload)
     return {"sha": sha}
+
+
+# Cron job định kỳ (Vercel Cron & GitHub Actions) tự động kéo snapshot TikTok cuối ngày.
+@login.api_route("/api/dashboard/cron/sync", methods=["GET", "POST"], include_in_schema=False)
+async def cron_sync(request: Request):
+    global _OVERVIEW_CACHE
+    secret = os.getenv("CRON_SECRET", "").strip()
+    auth = request.headers.get("authorization", "")
+    if not secret or not secrets.compare_digest(auth.encode(), ("Bearer " + secret).encode()):
+        raise HTTPException(401, "Không có quyền chạy tác vụ đồng bộ.")
+    await tiktok.sync()
+    backend = store.backend()
+    if hasattr(backend, "mark_synced"):
+        await asyncio.to_thread(backend.mark_synced)
+    _OVERVIEW_CACHE = None
+    return {"ok": True, "day": store.today().isoformat(), "synced_at": time.time()}

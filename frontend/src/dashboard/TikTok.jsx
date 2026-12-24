@@ -1,9 +1,5 @@
 import { useMemo, useState } from 'react';
 import {
-  UsersIcon,
-  EyeIcon,
-  HeartIcon,
-  ShareNetworkIcon,
   MagnifyingGlassIcon,
   ArrowDownIcon,
   ArrowUpIcon,
@@ -13,7 +9,6 @@ import {
   CaretDownIcon,
   ArrowSquareOutIcon,
   PlayIcon,
-  DiamondIcon,
 } from '@phosphor-icons/react';
 import { siThreads, siReddit } from 'simple-icons';
 import {
@@ -23,17 +18,18 @@ import {
   vnDate,
   series,
   totalVideoMetric,
-  videoMetricSeries,
+  dailyDelta,
+  metricChartSeries,
   videoTotals,
   channelBoard,
 } from './analytics';
 
-const palette = ['#c7dbd0', '#f2d8bf', '#d2dee7', '#ded5e5', '#e9d8af'];
+const palette = ['#9ec8ff', '#ffb38a', '#c9a8ff', '#ffb3d1', '#ffe58a'];
 const metrics = [
-  ['followers', null, 'Người theo dõi', UsersIcon],
-  ['views', 'view_count', 'Lượt xem', EyeIcon],
-  ['likes', null, 'Lượt tim', HeartIcon],
-  ['shares', 'share_count', 'Lượt chia sẻ', ShareNetworkIcon],
+  ['followers', null, 'Người theo dõi', '/clay/followers.png', 'var(--clay-blue)', 'var(--blue)'],
+  ['views', 'view_count', 'Lượt xem', '/clay/views.png', 'var(--clay-purple)', 'var(--purple)'],
+  ['likes', null, 'Lượt tim', '/clay/likes.png', 'var(--clay-pink)', 'var(--rose)'],
+  ['shares', 'share_count', 'Lượt chia sẻ', '/clay/shares.png', 'var(--clay-orange)', 'var(--orange)'],
 ];
 const columns = {
   view_count: 'Lượt xem',
@@ -43,7 +39,6 @@ const columns = {
   share_count: 'Chia sẻ',
   create_time: 'Ngày đăng',
 };
-const tones = ['var(--pine)', 'var(--blue)', 'var(--rose)', 'var(--orange)'];
 const shortDay = (day) => day.slice(8) + '/' + day.slice(5, 7);
 
 function Picture({ account, index, cover }) {
@@ -296,17 +291,15 @@ export default function TikTok({ data }) {
   const chosen = accounts.find((a) => a.id === id);
   const selected = chosen ? [chosen] : accounts;
   const [metric, setMetric] = useState(0);
-  const [key, videoField, title] = metrics[metric];
+  const [key, videoField, title, , , strokeTone] = metrics[metric];
   const [range, setRange] = useState(30);
   const [boardDays, setBoardDays] = useState(0);
-  const items = videoField
-    ? videoMetricSeries(selected, today, range, videoField)
-    : series(selected, today, range, key, 0);
+  const items = metricChartSeries(selected, today, range, key, videoField);
   const board = useMemo(() => channelBoard(accounts, today, boardDays), [accounts, today, boardDays]);
 
   const latestTotal =
     series(selected, today, 97, 'followers').findLast((item) => item.value != null)?.day || today;
-  const color = tones[metric];
+  const color = strokeTone;
   return (
     <>
       {accounts.map(
@@ -324,34 +317,29 @@ export default function TikTok({ data }) {
         </p>
       )}
       <div className="kpis">
-        {metrics.map(([k, vField, label, Icon], i) => {
-          const value = vField
-            ? totalVideoMetric(selected, vField)
-            : series(selected, latestTotal, 1, k, 0)[0].value;
-          let delta = null;
-          if (vField) {
-            const pair = videoMetricSeries(selected, today, 2, vField);
-            if (pair[0].value != null && pair[1].value != null) delta = pair[1].value - pair[0].value;
-          } else {
-            delta = series(selected, today, 1, k, 1)[0].value;
-          }
+        {metrics.map(([k, vField, label, clayIcon, clayBg, inkTone], i) => {
+          const histVal = series(selected, latestTotal, 1, k, 0)[0].value;
+          const value = vField ? (totalVideoMetric(selected, vField) ?? histVal) : histVal;
+          const { value: delta, label: deltaLabel } = dailyDelta(selected, today, k);
           const deltaClass =
             delta == null || delta === 0 ? 'kpi-delta' : delta > 0 ? 'kpi-delta up' : 'kpi-delta down';
           return (
             <button
               key={i}
-              className="panel"
+              className="panel kpi-card"
               aria-pressed={metric === i}
               onClick={() => setMetric(i)}
-              style={{ '--tone': tones[i] }}
+              style={{ '--clay': clayBg, '--tone': inkTone }}
             >
-              <span>
-                {label}
-                <Icon weight="fill" />
-              </span>
+              <div className="kpi-top">
+                <span className="kpi-label">{label}</span>
+                <span className="clay-blob" aria-hidden="true">
+                  <img src={clayIcon} alt="" />
+                </span>
+              </div>
               <strong>{format(value)}</strong>
               <small className={deltaClass}>
-                <b>{delta == null ? '—' : signed(delta)}</b> so với hôm qua
+                <b>{delta == null ? '—' : signed(delta)}</b> {deltaLabel}
               </small>
             </button>
           );
@@ -363,7 +351,7 @@ export default function TikTok({ data }) {
             <div>
               <h2>{metric === 0 ? 'Tăng trưởng follower' : title}</h2>
               <p>
-                {chosen?.name || 'Tất cả kênh'} · {videoField ? 'Lũy kế theo ngày đăng' : 'Tổng theo ngày'}
+                {chosen?.name || 'Tất cả kênh'} · Tổng theo ngày
               </p>
             </div>
             <div className="switch">
@@ -418,16 +406,20 @@ export default function TikTok({ data }) {
                   <span className="follow-cell">
                     <span className={'follow-val' + (isTopFollow ? ' diamond' : '')}>
                       <span className="num">{followText}</span>
-                      {isTopFollow && <DiamondIcon className="gem" aria-label="Dẫn đầu Follow" />}
+                      {isTopFollow && (
+                        <img src="/clay/gem.png" className="gem clay-badge" alt="Dẫn đầu Follow" />
+                      )}
                     </span>
                   </span>
                   <span className="rate-cell">
                     <span className={'rate-val' + (rateRank ? ' rank-' + rateRank : '')}>
                       {rateText}
                       {rateRank && (
-                        <span className="medal" aria-label={'Top ' + rateRank + ' tỷ lệ tim'}>
-                          {rateRank}
-                        </span>
+                        <img
+                          src={'/clay/medal-' + rateRank + '.png'}
+                          className="medal clay-badge"
+                          alt={'Top ' + rateRank + ' tỷ lệ tim'}
+                        />
                       )}
                     </span>
                   </span>
