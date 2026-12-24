@@ -1,0 +1,30 @@
+# Bộ trọng số chấm điểm chuẩn thuật toán Douyin theo khung Giờ (1h) - Ngày (24h) - Tuần (168h)
+
+weights:
+  share: 5.0      # Chia sẻ là tín hiệu lan truyền mạnh nhất trên Douyin
+  comment: 3.0    # Bình luận phản ánh độ tranh luận / giữ chân
+  collect: 2.0    # Lưu/yêu thích phản ánh giá trị xem lại
+  digg: 1.0       # Thả tim là tín hiệu nền
+
+# Trọng số tổng hợp điểm Viral tổng (0 -> vô hạn, dùng để xếp hạng Top)
+composite_weights:
+  velocity_1h: 0.45       # Gia tốc tăng trưởng 1 giờ gần nhất (bắt sóng nóng)
+  velocity_24h: 0.25      # Gia tốc 24 giờ
+  low_fan_bonus: 0.20     # Thưởng cực mạnh cho kênh nhỏ nổ view (Low-Fan Viral)
+  deep_engage_bonus: 0.10 # Thưởng tỷ lệ Share+Comment+Collect trên Like
+
+# Ngưỡng lọc tự động đưa vào danh sách đề xuất duyệt trên Telegram
+thresholds:
+  min_digg_count: 500           # Bỏ qua video quá ít tương tác
+  max_video_age_hours: 168      # Chỉ lấy video đăng trong 7 ngày gần nhất cho hàng đợi duyệt
+  min_duration_sec: 12          # Tránh clip quá ngắn khó dubbing
+  max_duration_sec: 180         # Tránh clip quá dài (> 3 phút)
+  low_fan_ratio_highlight: 0.5  # LFR >= 0.5 gắn nhãn 🔥 Kênh nhỏ nổ view
+  deep_engage_highlight: 0.12   # DER >= 12% gắn nhãn 💎 Tương tác sâu
+
+# Giới hạn số video gửi duyệt nhanh lên Telegram mỗi đợt
+shortlist:
+  hourly_top_n: 5
+  daily_top_n: 10
+  weekly_top_n: 15
+  auto_download_shortlist: true   # Tự tải MP4 sạch (Tầng 3) trước khi gửi list duyệt nhanh

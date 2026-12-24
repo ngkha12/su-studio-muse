@@ -1,0 +1,18 @@
+# Chạy self-hosted Evil0ctal/Douyin_TikTok_Download_API (0đ) ngay trên VM của Muse AI.
+# Lệnh khởi chạy:
+#   cd douyin && docker compose up -d
+# Kiểm tra:
+#   curl http://127.0.0.1:8080/docs
+
+services:
+  douyin-api:
+    image: evil0ctal/douyin_tiktok_download_api:latest
+    container_name: muse-douyin-api
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:80"
+    environment:
+      - TZ=Asia/Ho_Chi_Minh
+    # Nếu cần gắn file config Cookie cố định từ VM vào container:
+    # volumes:
+    #   - ./state/douyin_api_config.yaml:/app/crawlers/douyin/web/config.yaml:ro

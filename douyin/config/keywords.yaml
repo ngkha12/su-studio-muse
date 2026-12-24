@@ -1,0 +1,40 @@
+# Cấu hình từ khóa & ngách săn content Douyin
+# Chỉnh file này trên GitHub Cloud -> VM của Muse AI tự `git pull` trước mỗi chu kỳ quét.
+
+default_niche: "general"
+
+# Bảng trending công khai cần quét mỗi giờ (hỗ trợ bởi Douyin_TikTok_Download_API)
+trending_boards:
+  - hot
+  - entertainment
+  - challenge
+
+# Danh sách từ khóa săn content theo ngách (tiếng Trung)
+# sort_type: 0 (mặc định/thuật toán), 1 (nhiều tim nhất), 2 (mới đăng nhất)
+# publish_time: 0 (tất cả), 1 (1 ngày), 7 (7 ngày)
+keywords:
+  - query: "干货分享"
+    niche: "knowledge"
+    publish_time: 1
+    sort_type: 0
+    limit: 20
+  - query: "涨知识"
+    niche: "knowledge"
+    publish_time: 7
+    sort_type: 0
+    limit: 20
+  - query: "AI工具"
+    niche: "ai_tech"
+    publish_time: 7
+    sort_type: 0
+    limit: 20
+  - query: "冷知识"
+    niche: "trivia"
+    publish_time: 7
+    sort_type: 0
+    limit: 20
+  - query: "神反转"
+    niche: "story"
+    publish_time: 1
+    sort_type: 0
+    limit: 20

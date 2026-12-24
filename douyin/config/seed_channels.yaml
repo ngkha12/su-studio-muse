@@ -1,0 +1,11 @@
+# Danh sách kênh Douyin hạt giống (đối thủ / kênh ngách hay nổ video)
+# Thêm sec_user_id hoặc URL trang cá nhân Douyin của kênh cần bám sát mỗi giờ.
+
+channels:
+  # Ví dụ mẫu (bật active: true và điền sec_user_id thật khi bắt đầu chạy):
+  - name: "sample_knowledge_creator"
+    niche: "knowledge"
+    sec_user_id: ""
+    profile_url: ""
+    max_videos: 15
+    active: false

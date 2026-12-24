@@ -1,0 +1,14 @@
+# Runtime media, browser profiles, cookies, local DBs & temp outputs (never commit!)
+workspace/
+state/
+*.sqlite
+*.sqlite3
+*.db
+*.mp4
+*.mov
+*.wav
+*.mp3
+*.m4a
+__pycache__/
+*.pyc
+.DS_Store
