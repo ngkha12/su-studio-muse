@@ -591,11 +591,11 @@
     overflow: visible;
   }
   .clay-line-shadow {
-    stroke: rgba(58, 46, 92, 0.16);
-    filter: blur(3px);
+    stroke: rgba(58, 46, 92, 0.14);
+    filter: blur(2px);
   }
   &[data-theme='dark'] .clay-line-shadow {
-    stroke: rgba(0, 0, 0, 0.45);
+    stroke: rgba(0, 0, 0, 0.42);
   }
   .guide {
     border-top: 1px dashed var(--edge);
@@ -625,14 +625,14 @@
   }
   .point i {
     position: absolute;
-    width: 16px;
-    height: 16px;
-    border: 2.5px solid var(--panel);
+    width: 13px;
+    height: 13px;
+    border: 2px solid var(--panel);
     background: var(--clay);
     box-shadow:
-      inset -2px -3px 5px rgba(58, 46, 92, 0.24),
-      inset 2px 3px 4px rgba(255, 255, 255, 0.78),
-      0 5px 10px rgba(58, 46, 92, 0.25);
+      inset -1.5px -2px 4px rgba(58, 46, 92, 0.24),
+      inset 1.5px 2px 3px rgba(255, 255, 255, 0.78),
+      0 4px 8px rgba(58, 46, 92, 0.22);
     border-radius: 50%;
     left: 50%;
     transform: translate(-50%, -50%);

@@ -62,20 +62,47 @@ function Picture({ account, index, cover }) {
   );
 }
 
+// Nội suy Hermite đơn điệu (Fritsch-Carlson): mượt nhưng tuyệt đối không vồng quá hoặc tạo sóng ảo.
 function smoothPath(points) {
-  if (points.length === 1) return `M${points[0][0]},${points[0][1]}`;
-  if (points.length === 2) return `M${points[0][0]},${points[0][1]} L${points[1][0]},${points[1][1]}`;
-  let d = `M${points[0][0]},${points[0][1]}`;
-  for (let i = 0; i < points.length - 1; i++) {
-    const p0 = points[Math.max(0, i - 1)];
-    const p1 = points[i];
-    const p2 = points[i + 1];
-    const p3 = points[Math.min(points.length - 1, i + 2)];
-    const cp1x = p1[0] + (p2[0] - p0[0]) / 6;
-    const cp1y = Math.min(234, Math.max(8, p1[1] + (p2[1] - p0[1]) / 6));
-    const cp2x = p2[0] - (p3[0] - p1[0]) / 6;
-    const cp2y = Math.min(234, Math.max(8, p2[1] - (p3[1] - p1[1]) / 6));
-    d += ` C${cp1x.toFixed(1)},${cp1y.toFixed(1)} ${cp2x.toFixed(1)},${cp2y.toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+  const n = points.length;
+  if (n === 1) return `M${points[0][0]},${points[0][1]}`;
+  if (n === 2) return `M${points[0][0]},${points[0][1]} L${points[1][0]},${points[1][1]}`;
+  const dx = [],
+    m = [];
+  for (let i = 0; i < n - 1; i++) {
+    dx[i] = points[i + 1][0] - points[i][0];
+    m[i] = dx[i] ? (points[i + 1][1] - points[i][1]) / dx[i] : 0;
+  }
+  const t = new Array(n).fill(0);
+  t[0] = m[0];
+  t[n - 1] = m[n - 2];
+  for (let i = 1; i < n - 1; i++) {
+    if (m[i - 1] * m[i] <= 0) t[i] = 0;
+    else t[i] = (m[i - 1] + m[i]) / 2;
+  }
+  for (let i = 0; i < n - 1; i++) {
+    if (m[i] === 0) {
+      t[i] = 0;
+      t[i + 1] = 0;
+    } else {
+      const a = t[i] / m[i],
+        b = t[i + 1] / m[i];
+      const h = Math.hypot(a, b);
+      if (h > 3) {
+        const s = 3 / h;
+        t[i] = s * a * m[i];
+        t[i + 1] = s * b * m[i];
+      }
+    }
+  }
+  let d = `M${points[0][0].toFixed(1)},${points[0][1].toFixed(1)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const step = dx[i] / 3;
+    const x1 = points[i][0] + step,
+      y1 = points[i][1] + t[i] * step;
+    const x2 = points[i + 1][0] - step,
+      y2 = points[i + 1][1] - t[i + 1] * step;
+    d += ` C${x1.toFixed(1)},${y1.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)} ${points[i + 1][0].toFixed(1)},${points[i + 1][1].toFixed(1)}`;
   }
   return d;
 }
@@ -132,13 +159,13 @@ function Chart({ items, lag, color, clay }) {
                 d={d + ' L' + points.at(-1)[0] + ',240 L' + points[0][0] + ',240 Z'}
                 fill="url(#clay-area)"
               />
-              {/* Bóng đổ mềm phía dưới đường ống đất sét */}
+              {/* Bóng đổ mềm phía dưới sợi đất sét */}
               <path
                 d={d}
-                transform="translate(0, 7)"
+                transform="translate(0, 4.5)"
                 fill="none"
                 className="clay-line-shadow"
-                strokeWidth="11"
+                strokeWidth="6.5"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 vectorEffect="non-scaling-stroke"
@@ -146,32 +173,32 @@ function Chart({ items, lag, color, clay }) {
               {/* Gờ dày phía dưới của sợi đất sét */}
               <path
                 d={d}
-                transform="translate(0, 1.5)"
+                transform="translate(0, 1)"
                 fill="none"
                 stroke={color}
-                strokeWidth="10"
+                strokeWidth="5.5"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 vectorEffect="non-scaling-stroke"
               />
-              {/* Thân sợi đất sét pastel phồng */}
+              {/* Thân sợi đất sét pastel mảnh */}
               <path
                 d={d}
                 fill="none"
                 stroke={clay}
-                strokeWidth="8"
+                strokeWidth="4.4"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 vectorEffect="non-scaling-stroke"
               />
-              {/* Dải sáng bóng nhẹ dọc sống lưng trên của sợi đất sét */}
+              {/* Dải sáng bóng nhẹ dọc sống lưng trên */}
               <path
                 d={d}
-                transform="translate(0, -2)"
+                transform="translate(0, -1.2)"
                 fill="none"
                 stroke="#ffffff"
-                strokeOpacity="0.7"
-                strokeWidth="2.6"
+                strokeOpacity="0.65"
+                strokeWidth="1.5"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 vectorEffect="non-scaling-stroke"
@@ -245,9 +272,7 @@ function Posts({ accounts, selected }) {
   return (
     <section className="panel videos">
       <div className="row section-title">
-        <h2>
-          Đã đăng <small>{format(videos.length)}</small>
-        </h2>
+        <h2>Bài đăng</h2>
         <label className="search">
           <MagnifyingGlassIcon />
           <input
@@ -266,7 +291,7 @@ function Posts({ accounts, selected }) {
         <table aria-label="Bài đã đăng">
           <thead>
             <tr>
-              <th>Video</th>
+              <th>Đã đăng</th>
               {Object.entries(columns).map(([key, name]) => (
                 <th key={key} aria-sort={key === sort ? (asc ? 'ascending' : 'descending') : 'none'}>
                   <button
