@@ -165,7 +165,9 @@ def score_video(
     max_age_raw = thresholds.get("max_video_age_hours")
     min_dur = int(thresholds.get("min_duration_sec") or 0)
     max_dur_raw = thresholds.get("max_duration_sec")  # None = không giới hạn trần thời lượng!
+    require_duration = bool(thresholds.get("require_duration", True))
     lfr_min = float(thresholds.get("low_fan_ratio_min") or 0.0)
+    exclude_kws = [str(k).strip().lower() for k in (thresholds.get("exclude_title_keywords") or []) if str(k).strip()]
 
     age_ok = True
     if max_age_raw is not None and published_at is not None:
@@ -173,14 +175,26 @@ def score_video(
         age_ok = age_hours <= float(max_age_raw)
 
     dur_ok = True
-    if dur is not None:
+    if dur is None:
+        if require_duration and min_dur > 0:
+            dur_ok = False
+    else:
         dur_int = int(dur)
         if dur_int < min_dur:
             dur_ok = False
         if max_dur_raw is not None and dur_int > int(max_dur_raw):
             dur_ok = False
 
-    eligible = digg >= min_digg and low_fan_ratio >= lfr_min and age_ok and dur_ok
+    haystack = " ".join(
+        [
+            str(video.get("title") or ""),
+            str(video.get("summary_vi") or ""),
+            " ".join(str(t) for t in (video.get("hashtags") or [])),
+        ]
+    ).lower()
+    blocked_kw = any(kw in haystack for kw in exclude_kws)
+
+    eligible = (not blocked_kw) and digg >= min_digg and low_fan_ratio >= lfr_min and age_ok and dur_ok
 
     return {
         "weighted_engagement": current_e,
@@ -258,10 +272,14 @@ def recompute_scores_and_shortlist(
     settings: DouyinSettings,
     *,
     shortlist_limit: Optional[int] = None,
+    batch_aweme_ids: Optional[set[str]] = None,
 ) -> list[dict[str, Any]]:
     """Chấm điểm thuần toán học cho toàn bộ ứng viên; chỉ dịch tiếng Việt vào summary_vi, không dùng AI lọc."""
     now = datetime.now(timezone.utc)
     since_7d = (now - timedelta(days=8)).isoformat()
+    short_cfg = settings.scoring_cfg.get("shortlist") or {}
+    only_batch = bool(short_cfg.get("only_current_batch", True)) and bool(batch_aweme_ids)
+
     candidates = store.list_videos(
         statuses=["discovered", "shortlisted", "awaiting_review"],
         limit=300,
@@ -271,6 +289,8 @@ def recompute_scores_and_shortlist(
     all_updated: list[dict[str, Any]] = []
     for video in candidates:
         aweme_id = str(video["aweme_id"])
+        if only_batch and batch_aweme_ids is not None and aweme_id not in batch_aweme_ids:
+            continue
         snaps = store.get_snapshots_since(aweme_id, since_7d)
         metrics = score_video(video, snaps, settings.scoring_cfg, now=now)
         patch = {
@@ -292,7 +312,6 @@ def recompute_scores_and_shortlist(
             pool.append(updated)
 
     pool.sort(key=lambda x: float(x.get("viral_score") or 0), reverse=True)
-    short_cfg = settings.scoring_cfg.get("shortlist") or {}
     top_n = shortlist_limit or int(short_cfg.get("top_n", 5))
     selected = pool[:top_n]
 

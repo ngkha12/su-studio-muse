@@ -301,19 +301,77 @@ class DouyinPipelineTest(unittest.TestCase):
         self.assertGreater(s_high["viral_score"], s_low["viral_score"])
         self.assertNotEqual(s_low["viral_score"], 200.0)
 
-        # Kiểm tra tự ánh xạ 3 ngách 1·3·5 sang cấu trúc tags TikHub
+        # Kiểm tra tự ánh xạ tag từ danh sách tên mẫu
         fake_catalog = [
             {"value": 101, "label": "生活", "children": [{"value": 10101, "label": "家居好物"}]},
             {"value": 202, "label": "舞蹈", "children": [{"value": 20201, "label": "街舞"}]},
             {"value": 303, "label": "科技数码", "children": [{"value": 30301, "label": "数码测评"}]},
             {"value": 404, "label": "美妆", "children": [{"value": 40401, "label": "护肤"}]},
         ]
-        matched = match_content_tags(fake_catalog, self.settings.keywords_cfg["tikhub"]["preferred_tag_names"])
+        matched = match_content_tags(fake_catalog, ["家居好物", "科技数码", "美妆"])
         matched_ids = [m["value"] for m in matched]
         self.assertIn(101, matched_ids)
         self.assertIn(303, matched_ids)
         self.assertIn(404, matched_ids)
-        self.assertNotIn(202, matched_ids)  # Không dính nhảy nhót!
+        self.assertNotIn(202, matched_ids)
+
+    def test_blocklist_require_duration_batch_isolation_and_presets(self) -> None:
+        now = datetime.now(timezone.utc)
+
+        # 1. Thiếu duration -> phải bị chặn khi require_duration=True
+        v_no_dur = {
+            "aweme_id": "7450000000000000201",
+            "author_followers": 1000,
+            "title": "Dọn nhà siêu sạch",
+            "duration_seconds": None,
+            "published_at": (now - timedelta(hours=4)).isoformat(),
+            "latest_digg_count": 20000,
+        }
+        self.assertFalse(score_video(v_no_dur, [], self.settings.scoring_cfg, now=now)["eligible"])
+
+        # 2. Chứa từ khóa cấm bảo hiểm (社保) -> phải bị chặn cứng
+        v_insurance = {
+            "aweme_id": "7450000000000000202",
+            "author_followers": 1000,
+            "title": "2026年最新社保政策变化必看",
+            "duration_seconds": 60,
+            "published_at": (now - timedelta(hours=4)).isoformat(),
+            "latest_digg_count": 50000,
+        }
+        self.assertFalse(score_video(v_insurance, [], self.settings.scoring_cfg, now=now)["eligible"])
+
+        # 3. Cô lập theo mẻ hiện tại (only_current_batch=True): video cũ từ đợt trước không trồi lên
+        old_id = "7450000000000000203"
+        new_id = "7450000000000000204"
+        for aid, digg in ((old_id, 90000), (new_id, 15000)):
+            self.store.upsert_video(
+                {
+                    "aweme_id": aid,
+                    "short_code": make_short_code(aid),
+                    "niche": "home_clean_makeover",
+                    "source_kind": "hot_board",
+                    "author_name": "Cleaner",
+                    "author_followers": 2000,
+                    "title": "深度保洁极限清理",
+                    "duration_seconds": 80,
+                    "published_at": (now - timedelta(hours=5)).isoformat(),
+                    "share_url": f"https://www.douyin.com/video/{aid}",
+                    "latest_digg_count": digg,
+                }
+            )
+        picked = recompute_scores_and_shortlist(
+            self.store,
+            self.settings,
+            shortlist_limit=3,
+            batch_aweme_ids={new_id},
+        )
+        self.assertEqual([p["aweme_id"] for p in picked], [new_id])
+
+        # 4. Preset dòng series áp đúng ID sub-tag thật của TikHub
+        self.settings.apply_json_overrides({"preset": "hoarder_clean"})
+        self.assertEqual(self.settings.keywords_cfg["tikhub"]["tags"][0]["value"], 619)
+        self.settings.apply_json_overrides({"preset": "street_food_stall"})
+        self.assertEqual(self.settings.keywords_cfg["tikhub"]["keyword"], "摆摊")
 
     def test_auto_split_at_sentence_boundaries_and_srt_shift(self) -> None:
         from douyin.src.predub import plan_auto_split_ranges, slice_segments_for_window

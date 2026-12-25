@@ -147,6 +147,18 @@ class DouyinSettings:
         sc_short = self.scoring_cfg.setdefault("shortlist", {})
         sc_budget = self.scoring_cfg.setdefault("budget", {})
 
+        # Nhóm preset series (ví dụ {"preset": "hoarder_clean"} hoặc {"preset": "street_food_stall"})
+        preset_name = str(overrides.get("preset") or "").strip()
+        if preset_name:
+            preset_cfg = (self.keywords_cfg.get("presets") or {}).get(preset_name)
+            if isinstance(preset_cfg, dict):
+                if isinstance(preset_cfg.get("tags"), list):
+                    tk["tags"] = copy.deepcopy(preset_cfg["tags"])
+                if "keyword" in preset_cfg:
+                    tk["keyword"] = str(preset_cfg["keyword"] or "").strip()
+                if preset_cfg.get("niche"):
+                    self.keywords_cfg["default_niche"] = str(preset_cfg["niche"]).strip()
+
         # Nhóm TikHub Billboard
         if "page_size" in overrides and overrides["page_size"] is not None:
             tk["page_size"] = max(1, min(50, int(overrides["page_size"])))
@@ -174,11 +186,13 @@ class DouyinSettings:
             "min_digg_count",
             "min_duration_sec",
             "max_duration_sec",
+            "require_duration",
             "max_video_age_hours",
             "low_fan_ratio_min",
             "low_fan_ratio_highlight",
             "deep_engage_highlight",
             "breakout_multiplier",
+            "exclude_title_keywords",
         ):
             if key in overrides:
                 sc_thresh[key] = overrides[key]
@@ -186,6 +200,8 @@ class DouyinSettings:
         # Nhóm shortlist & hiển thị Telegram
         if "top_n" in overrides and overrides["top_n"] is not None:
             sc_short["top_n"] = max(1, int(overrides["top_n"]))
+        if "only_current_batch" in overrides and overrides["only_current_batch"] is not None:
+            sc_short["only_current_batch"] = bool(overrides["only_current_batch"])
         if "preview_mode" in overrides and overrides["preview_mode"] in ("video", "card", "text"):
             sc_short["preview_mode"] = overrides["preview_mode"]
         if "translate_titles" in overrides and overrides["translate_titles"] is not None:

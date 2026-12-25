@@ -1,56 +1,139 @@
-# Cấu hình nguồn săn trend TikHub (Douyin Billboard API — ưu tiên nội dung có series & tiềm năng Affiliate)
-# Đã chọn sẵn 3 ngách:
-#   1. Đời sống / Đồ gia dụng / Đồ bếp
-#   3. Công nghệ / Đồ chơi số / Setup
-#   5. Làm đẹp / Chăm sóc cá nhân / Thời trang
-# Muse AI có thể ghi đè mọi tham số qua --config-json hoặc --config-file.
+# Cấu hình nguồn săn trend TikHub — GHIM ĐÍCH DANH MÃ SUB-TAG THUẦN GIẢI TRÍ & SERIES (dễ gắn Affiliate)
+# Đã loại bỏ hoàn toàn tag lớn rộng (như 生活/日常/财经/法律) để KHÔNG BAO GIỜ lọt bảo hiểm hay chính sách.
+#
+# Các sub-tag chính chủ đã khóa từ douyin_tags_cache.json:
+#   - 615 (科技):    61501 科技产品 (Unbox công nghệ), 61507 数码产品 (Đồ chơi số), 61508 科技DIY
+#   - 619 (生活家居): 61902 家居家政 (Dọn nhà kinh khủng khiếp!), 61904 硬装 (Cải tạo), 61905 软装 (Decor biến hình), 61906 生活技巧
+#   - 631 (时尚):    63101 美妆 (Makeup), 63109 美容护理 (Skincare), 63110 穿搭 (Phối đồ), 63105 时尚带货
+#   - 628 (美食):    62801 美食探店 (Khám phá quán), 62803 美食测评 (Review đồ ăn), 62804 美食教程 (Nấu món), 62805 吃播
+#   - 614 (三农):    61403 乡村美食 (Mỗi ngày 1 món lên thị trấn/chợ quê bán!), 61405 农村手艺
+#   - 636 (生活记录): 63603 职业生活 (Shipper chạy vòng vòng / nghề nghiệp!), 63602 国内城市生活 (Khám phá khu vực)
+#   - 629 (旅行):    62910 旅行见闻 (Khám phá vùng đất), 62908 户外生活 (Dã ngoại/Camping)
+#   - 634 (休闲娱乐): 63401 探店攻略/评测
 
-default_niche: "aff_3_niches"
+default_niche: "entertainment_series"
 
 tikhub:
-  page_size: 50          # 1 request lấy tối đa 50 video -> pool rộng, vẫn tốn đúng 1 request
-  keyword: ""            # Để trống = lấy trọn 3 ngách đã chọn (hoặc điền từ khóa tiếng Trung nếu muốn thu hẹp)
-  tags: []               # Nếu để rỗng, hệ thống tự map từ preferred_tag_names bên dưới qua cache fetch_content_tag (tốn 1 req duy nhất lần đầu)
-  preferred_tag_names:
-    # Ngách 1: Đời sống / Đồ gia dụng / Đồ bếp
-    - "生活"
-    - "家居"
-    - "好物"
-    - "家居家装"
-    - "日常"
-    # Ngách 3: Công nghệ / Đồ chơi số / Setup
-    - "科技"
-    - "数码"
-    - "科技数码"
-    - "测评"
-    # Ngách 5: Làm đẹp / Chăm sóc cá nhân / Thời trang
-    - "美妆"
-    - "护肤"
-    - "美妆护肤"
-    - "个护"
-    - "时尚"
-    - "穿搭"
+  page_size: 50
+  keyword: ""
+  # Bộ tags tổng hợp chuẩn xác 100% theo ID thật của TikHub
+  tags:
+    - value: 615
+      children: [{value: 61501}, {value: 61507}, {value: 61508}]
+    - value: 619
+      children: [{value: 61902}, {value: 61904}, {value: 61905}, {value: 61906}]
+    - value: 631
+      children: [{value: 63101}, {value: 63109}, {value: 63110}, {value: 63105}]
+    - value: 628
+      children: [{value: 62801}, {value: 62803}, {value: 62804}, {value: 62805}]
+    - value: 614
+      children: [{value: 61403}, {value: 61405}]
+    - value: 636
+      children: [{value: 63603}, {value: 63602}]
+    - value: 629
+      children: [{value: 62910}, {value: 62908}]
+    - value: 634
+      children: [{value: 63401}]
 
-# Các sub_type chuẩn của endpoint /api/v1/douyin/billboard/fetch_hot_total_video_list:
-#   1001 = Video Total (Tổng video hot)
-#   1002 = Low Fan Explosion (Kênh nhỏ nổ view — dễ dính clip ngắn 10-15s)
-#   1003 = High Completion Rate (Tỷ lệ xem hết cao — vlog, kể chuyện, review cuốn từ đầu đến cuối)
-#   1004 = High Fan Growth Rate (Tăng follow mạnh — kênh có chủ đề & series thật, cực hợp Affiliate)
-#   1005 = High Like Rate (Tỷ lệ thả tim cao)
+# Bộ preset chuyên biệt cho từng dòng series — Muse chỉ cần truyền: --config-json '{"preset":"hoarder_clean"}'
+presets:
+  # 1. Dọn những căn nhà kinh khủng khiếp & Cải tạo lột xác phòng
+  hoarder_clean:
+    niche: "home_clean_makeover"
+    keyword: ""
+    tags:
+      - value: 619
+        children: [{value: 61902}, {value: 61904}, {value: 61905}, {value: 61906}]
+
+  # 2. Dọn nhà kinh khủng (bắn đích danh từ khóa dọn vệ sinh cực bẩn)
+  extreme_clean:
+    niche: "extreme_cleaning"
+    keyword: "深度保洁"
+    tags:
+      - value: 619
+        children: [{value: 61902}]
+
+  # 3. Tự mở quán ăn / Mỗi ngày 1 món lên thị trấn bán / Khám phá đồ ăn
+  street_food_stall:
+    niche: "food_stall_vlog"
+    keyword: "摆摊"
+    tags:
+      - value: 628
+        children: [{value: 62801}, {value: 62803}, {value: 62804}]
+      - value: 614
+        children: [{value: 61403}]
+
+  # 4. Vlog ẩm thực & khám phá quán (không ép từ khóa 摆摊)
+  food_vlog:
+    niche: "food_vlog"
+    keyword: ""
+    tags:
+      - value: 628
+        children: [{value: 62801}, {value: 62803}, {value: 62804}, {value: 62805}]
+      - value: 614
+        children: [{value: 61403}]
+
+  # 5. Khám phá khu vực / Shipper chạy vòng vòng / Nhật ký nghề nghiệp
+  shipper_explore:
+    niche: "city_shipper_explore"
+    keyword: ""
+    tags:
+      - value: 636
+        children: [{value: 63603}, {value: 63602}]
+      - value: 629
+        children: [{value: 62910}, {value: 62908}]
+      - value: 634
+        children: [{value: 63401}]
+
+  # 6. Unbox / Test đồ công nghệ & DIY
+  tech_unbox:
+    niche: "tech_unbox"
+    keyword: ""
+    tags:
+      - value: 615
+        children: [{value: 61501}, {value: 61507}, {value: 61508}]
+
+  # 7. Làm đẹp / Biến hình / Phối đồ
+  beauty_style:
+    niche: "beauty_style"
+    keyword: ""
+    tags:
+      - value: 631
+        children: [{value: 63101}, {value: 63109}, {value: 63110}, {value: 63105}]
+
+# Lịch 3 đợt/ngày (chia rõ từng nhóm để mỗi đợt ra đúng màu content, không loãng)
 slots:
-  morning:               # 08:00 VN -> 2 req TikHub (24h Tăng Follow + 24h Xem Hết Cao)
+  morning:               # 08:00 VN -> Dọn nhà / Cải tạo + Unbox công nghệ + Làm đẹp (24h, 2 req)
     windows: ["24h"]
     billboards: ["video_list"]
     sub_types: [1004, 1003]
-  noon:                  # 13:00 VN -> 2 req TikHub (1h Tăng Follow + Rising Hot)
-    windows: ["1h"]
-    billboards: ["video_list", "rising"]
-    sub_types: [1004]
-  afternoon:             # 17:00 VN -> 2 req TikHub (72h Tăng Follow + 72h Xem Hết Cao)
+    tags:
+      - value: 619
+        children: [{value: 61902}, {value: 61904}, {value: 61905}, {value: 61906}]
+      - value: 615
+        children: [{value: 61501}, {value: 61507}, {value: 61508}]
+      - value: 631
+        children: [{value: 63101}, {value: 63109}, {value: 63110}, {value: 63105}]
+  noon:                  # 13:00 VN -> Quán ăn / Chợ quê / Khám phá khu vực / Shipper (24h, 2 req)
+    windows: ["24h"]
+    billboards: ["video_list"]
+    sub_types: [1004, 1003]
+    tags:
+      - value: 628
+        children: [{value: 62801}, {value: 62803}, {value: 62804}, {value: 62805}]
+      - value: 614
+        children: [{value: 61403}, {value: 61405}]
+      - value: 636
+        children: [{value: 63603}, {value: 63602}]
+      - value: 629
+        children: [{value: 62910}, {value: 62908}]
+      - value: 634
+        children: [{value: 63401}]
+  afternoon:             # 17:00 VN -> Tổng hợp tất cả các gu giải trí khung 72h (2 req)
     windows: ["72h"]
     billboards: ["video_list"]
     sub_types: [1004, 1003]
-  weekly:                # Chủ nhật 21:00 VN -> 1 req TikHub (168h Tăng Follow + báo cáo tuần)
+  weekly:                # Chủ nhật 21:00 VN -> Tổng kết tuần 168h (1 req)
     windows: ["168h"]
     billboards: ["video_list"]
     sub_types: [1004]

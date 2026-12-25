@@ -144,7 +144,7 @@ def cmd_tags(args: argparse.Namespace, settings: DouyinSettings, _overrides: dic
 
 def _resolve_crawl_plan(
     args: argparse.Namespace, settings: DouyinSettings, overrides: dict[str, Any]
-) -> tuple[list[int], list[str], list[int], str]:
+) -> tuple[list[int], list[str], list[int], Optional[list[Any]], str]:
     slots = settings.keywords_cfg.get("slots") or {}
     slot_name = str(overrides.get("slot") or getattr(args, "slot", "") or "").strip().lower()
     slot_cfg = slots.get(slot_name) if slot_name in slots else {}
@@ -174,21 +174,30 @@ def _resolve_crawl_plan(
         raw_subs = [raw_subs]
     sub_types = [int(s) for s in raw_subs]
 
-    run_label = slot_name or (f"{windows[0]}h" if windows else "manual")
-    return windows, billboards, sub_types, run_label
+    # Nếu không có preset hay tags truyền tay qua JSON thì ưu tiên dùng bộ tags riêng của slot (morning/noon)
+    slot_tags: Optional[list[Any]] = None
+    if not overrides.get("preset") and not getattr(args, "preset", None) and "tags" not in overrides:
+        if isinstance(slot_cfg.get("tags"), list) and slot_cfg["tags"]:
+            slot_tags = slot_cfg["tags"]
+
+    preset_label = str(overrides.get("preset") or getattr(args, "preset", "") or "").strip()
+    run_label = preset_label or slot_name or (f"{windows[0]}h" if windows else "manual")
+    return windows, billboards, sub_types, slot_tags, run_label
 
 
 def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dict[str, Any]) -> dict[str, Any]:
+    if getattr(args, "preset", None):
+        settings.apply_json_overrides({"preset": args.preset})
     store = build_store(settings)
     client = TikHubClient(settings)
     weights = settings.scoring_cfg.get("weights") or {}
     tk_cfg = settings.keywords_cfg.get("tikhub") or {}
     short_cfg = settings.scoring_cfg.get("shortlist") or {}
 
-    windows, billboards, sub_types, run_label = _resolve_crawl_plan(args, settings, overrides)
+    windows, billboards, sub_types, slot_tags, run_label = _resolve_crawl_plan(args, settings, overrides)
     page_size = int(tk_cfg.get("page_size", 50))
     keyword = str(tk_cfg.get("keyword") or "")
-    niche = str(settings.keywords_cfg.get("default_niche") or "aff_3_niches")
+    niche = str(settings.keywords_cfg.get("default_niche") or "entertainment_series")
 
     seen_map: dict[str, dict[str, Any]] = {}
     hot_saved = 0
@@ -196,10 +205,10 @@ def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dic
     resolved_tags: list[Any] = []
 
     try:
-        # Tự động ánh xạ 3 ngách (1·3·5) sang mã tags TikHub (cache vĩnh viễn sau lần đầu)
         if "video_list" in billboards or "low_fan" in billboards:
+            explicit = slot_tags if slot_tags is not None else (tk_cfg.get("tags") or [])
             resolved_tags = client.resolve_billboard_tags(
-                explicit_tags=tk_cfg.get("tags") or [],
+                explicit_tags=explicit,
                 preferred_names=tk_cfg.get("preferred_tag_names") or [],
             )
 
@@ -282,7 +291,12 @@ def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dic
         )
 
     top_n = getattr(args, "limit", None) or int(short_cfg.get("top_n", 5))
-    shortlisted = recompute_scores_and_shortlist(store, settings, shortlist_limit=top_n)
+    shortlisted = recompute_scores_and_shortlist(
+        store,
+        settings,
+        shortlist_limit=top_n,
+        batch_aweme_ids=set(seen_map.keys()) if seen_map else None,
+    )
 
     preview_mode = str(short_cfg.get("preview_mode", "video"))
     lazy_dl = bool(short_cfg.get("lazy_download_after_approval", False))
@@ -627,6 +641,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_cr = sub.add_parser("crawl", help="Tầng 1 & 2: Kéo TikHub Billboard, lưu Supabase, chấm điểm & gửi duyệt")
     p_cr.add_argument("--slot", choices=["morning", "noon", "afternoon", "weekly"], default=None)
+    p_cr.add_argument(
+        "--preset",
+        default=None,
+        help="Chạy đích danh 1 dòng series trong keywords.yaml (hoarder_clean, extreme_clean, street_food_stall, food_vlog, shipper_explore, tech_unbox, beauty_style)",
+    )
     p_cr.add_argument("--window", default=None, help="Khung giờ tùy chọn: 1h, 24h, 72h, 168h")
     p_cr.add_argument("--limit", type=int, default=None, help="Ghi đè top_n video gửi duyệt")
     p_cr.add_argument("--download-shortlist", action="store_true", help="Ép tải MP4 trước khi gửi duyệt")

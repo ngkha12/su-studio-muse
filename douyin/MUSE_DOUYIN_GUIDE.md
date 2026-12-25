@@ -46,10 +46,15 @@ bash douyin/scripts/setup_vm.sh
 
 ## 3. Tham số mặc định & Ghi đè bằng JSON cho Muse AI
 
-Nếu Muse **không truyền JSON**, pipeline tự dùng bộ mặc định chuẩn cho nội dung có chiều sâu & bán Affiliate trong `douyin/config/`:
-- **3 ngách tự map mã ngành hàng:** `1. Đời sống/Gia dụng/Đồ bếp` · `3. Công nghệ/Số/Setup` · `5. Làm đẹp/Chăm sóc cá nhân/Thời trang`
-- `page_size: 50`, `sub_types: [1004, 1003]`, `top_n: 5`, `preview_mode: "video"`
-- `min_digg_count: 500`, **`min_duration_sec: 30`**, **`max_duration_sec: null` (không giới hạn trần thời lượng)**
+Nếu Muse **không truyền JSON**, pipeline tự dùng bộ mặc định thuần giải trí & series (đã ghim cứng mã sub-tag thật của TikHub, tuyệt đối không lọt bảo hiểm/pháp luật):
+- **Preset dòng series có sẵn** (truyền `--preset <tên>` hoặc `{"preset":"..."}` trong JSON):
+  - `hoarder_clean` (dọn nhà kinh khủng `61902` & cải tạo phòng `61904/61905`) · `extreme_clean` (từ khóa `深度保洁`)
+  - `street_food_stall` (tự mở quán / lên thị trấn bán `摆摊` + `628/61403`) · `food_vlog` (khám phá đồ ăn)
+  - `shipper_explore` (shipper / nghề chạy vòng vòng `63603` + khám phá khu vực `63602/62910/63401`)
+  - `tech_unbox` (unbox & DIY công nghệ `61501/61507/61508`) · `beauty_style` (làm đẹp/phối đồ `63101/63109/63110/63105`)
+- `page_size: 50`, `sub_types: [1004, 1003]`, `top_n: 5`, `preview_mode: "video"`, `only_current_batch: true`
+- `min_digg_count: 500`, **`min_duration_sec: 30`**, **`require_duration: true`**, **`max_duration_sec: null`**
+- `exclude_title_keywords`: chặn cứng từ khóa bảo hiểm/pháp luật/chính sách (`社保`, `医保`, `保险`, `法律`, `普法`…)
 - `translate_titles: true` + `translate_all_crawled: true`: **CHỈ dịch tiêu đề sang tiếng Việt vào `summary_vi` trên Supabase**, tuyệt đối không dùng Gemini chấm điểm hay lọc video!
 - `breakout_multiplier: 2.5` · `daily_max_requests: 25`
 
