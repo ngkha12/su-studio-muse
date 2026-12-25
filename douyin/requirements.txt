@@ -1,10 +1,12 @@
-# Thư viện gọn nhẹ cho pipeline Douyin (TikHub-first — không cần Docker, không cần Playwright)
+# Thư viện gọn nhẹ cho pipeline Douyin (TikHub Channel-First + OCR nhận diện vùng chữ cháy)
 httpx>=0.28.0
 pydantic>=2.10.0
 python-dotenv>=1.0.1
 PyYAML>=6.0.2
+Pillow>=11.0.0
 yt-dlp>=2026.12.0
 edge-tts>=7.0.0
+rapidocr-onnxruntime>=1.4.0
 
 # Tùy chọn cài thêm trên VM nếu muốn tách nhạc nền (BGM) local:
 # demucs>=4.0.1

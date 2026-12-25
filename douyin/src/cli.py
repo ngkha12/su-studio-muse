@@ -18,6 +18,7 @@ from .analyzer import (
 )
 from .config import DouyinSettings, parse_window_hours
 from .douyin_client import BudgetExceededError, TikHubClient
+from .ocr_mask import detect_burned_text_mask, render_masked_video
 from .predub import prepare_predub_bundle, split_predub_bundle
 from .supabase_store import BaseDouyinStore, build_store
 from .telegram_approval import (
@@ -161,10 +162,19 @@ def _resolve_crawl_plan(
         raw_windows = [raw_windows]
     windows = [parse_window_hours(w) for w in raw_windows]
 
-    raw_boards = overrides.get("billboards") or slot_cfg.get("billboards") or ["search"]
+    raw_boards = overrides.get("billboards") or slot_cfg.get("billboards") or ["channels"]
     if not isinstance(raw_boards, list):
         raw_boards = [raw_boards]
     billboards = [str(b).strip().lower() for b in raw_boards if str(b).strip()]
+
+    channel_slot = str(
+        overrides.get("channel_slot")
+        or slot_cfg.get("channel_slot")
+        or slot_name
+        or "all"
+    ).strip().lower()
+    raw_ch_names = overrides.get("channel_names")
+    channel_names = [str(x).strip() for x in raw_ch_names if str(x).strip()] if isinstance(raw_ch_names, list) else []
 
     raw_subs = overrides.get("sub_types")
     if raw_subs is None and "sub_type" in overrides:
@@ -226,6 +236,8 @@ def _resolve_crawl_plan(
         "sort_type": sort_type,
         "publish_time": publish_time,
         "slot_tags": slot_tags,
+        "channel_slot": channel_slot,
+        "channel_names": channel_names,
         "run_label": run_label,
     }
 
@@ -313,20 +325,30 @@ def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dic
             for v in vids:
                 seen_map[str(v["aweme_id"])] = v
 
-        # Kéo tập mới từ các kênh series hạt giống đang bật active: true trong seed_channels.yaml
-        for ch in settings.channels_cfg.get("channels") or []:
-            if not ch.get("active"):
-                continue
-            sec_uid = str(ch.get("sec_user_id") or "").strip()
-            if not sec_uid:
-                continue
-            vids = client.fetch_user_posts(
-                sec_uid,
-                count=int(ch.get("max_videos", 15)),
-                niche=str(ch.get("niche") or niche),
-            )
-            for v in vids:
-                seen_map[str(v["aweme_id"])] = v
+        # Chế độ CHANNEL-FIRST: kéo tập mới từ các kênh tủ trong seed_channels.yaml
+        if "channels" in billboards:
+            ch_slot = plan["channel_slot"]
+            ch_filter_names = set(plan["channel_names"])
+            for ch in settings.channels_cfg.get("channels") or []:
+                if not ch.get("active"):
+                    continue
+                ch_name = str(ch.get("name") or "").strip()
+                if ch_filter_names and ch_name not in ch_filter_names:
+                    continue
+                if not ch_filter_names and ch_slot not in ("", "all") and str(ch.get("slot") or "").lower() != ch_slot:
+                    continue
+                sec_uid = str(ch.get("sec_user_id") or "").strip()
+                if not sec_uid:
+                    sec_uid = client.resolve_channel_sec_uid(str(ch.get("query") or ch_name)) or ""
+                if not sec_uid:
+                    continue
+                vids = client.fetch_user_posts(
+                    sec_uid,
+                    count=int(ch.get("max_videos", 8)),
+                    niche=str(ch.get("niche") or niche),
+                )
+                for v in vids:
+                    seen_map[str(v["aweme_id"])] = v
     except BudgetExceededError:
         budget_hit = True
 
@@ -638,6 +660,112 @@ def cmd_preview_send(args: argparse.Namespace, settings: DouyinSettings, _overri
     }
 
 
+def cmd_find_channel(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
+    """Tìm kênh Douyin lấy `sec_user_id` (ưu tiên Billboard account search -> User search)."""
+    client = TikHubClient(settings)
+    hits = client.find_channel(args.query)
+    return {
+        "query": args.query,
+        "count": len(hits),
+        "channels": hits[:8],
+        "api_diagnostics": client.last_api_diagnostics,
+        "budget": client.budget.status(),
+    }
+
+
+def cmd_resolve_channels(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
+    """Tra và lưu cache `sec_user_id` cho các kênh trong seed_channels.yaml."""
+    client = TikHubClient(settings)
+    slot_filter = str(args.slot or "all").strip().lower()
+    resolved: list[dict[str, Any]] = []
+    missing: list[str] = []
+    budget_hit = False
+
+    for ch in settings.channels_cfg.get("channels") or []:
+        if not ch.get("active"):
+            continue
+        if slot_filter != "all" and str(ch.get("slot") or "").lower() != slot_filter:
+            continue
+        name = str(ch.get("name") or "")
+        query = str(ch.get("query") or name)
+        sec_uid = str(ch.get("sec_user_id") or "").strip()
+        try:
+            if not sec_uid:
+                sec_uid = client.resolve_channel_sec_uid(query, refresh=bool(args.refresh)) or ""
+        except BudgetExceededError:
+            budget_hit = True
+            missing.append(name)
+            break
+        if sec_uid:
+            resolved.append({"name": name, "slot": ch.get("slot"), "niche": ch.get("niche"), "sec_user_id": sec_uid})
+        else:
+            missing.append(name)
+
+    return {
+        "slot": slot_filter,
+        "resolved_count": len(resolved),
+        "missing": missing,
+        "resolved": resolved,
+        "api_diagnostics": client.last_api_diagnostics,
+        "budget": client.budget.status(),
+        "budget_hit": budget_hit,
+    }
+
+
+def cmd_ocr_mask(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
+    """Chạy OCR nhận diện vùng chữ cháy (hardsub) -> xuất ocr_mask.json + ocr_mask_preview.jpg + (tùy chọn) render video đã che."""
+    target_path = Path(args.target)
+    if target_path.is_file():
+        video_path = target_path
+        out_dir = target_path.parent
+    elif target_path.is_dir() and (target_path / "source.mp4").exists():
+        video_path = target_path / "source.mp4"
+        out_dir = target_path
+    else:
+        store = build_store(settings)
+        rec = _resolve_video(store, args.target)
+        short_code = str(rec.get("short_code") or rec["aweme_id"])
+        ready_dir = settings.workspace_dir / "ready_for_dub" / short_code
+        if (ready_dir / "source.mp4").exists():
+            video_path = ready_dir / "source.mp4"
+            out_dir = ready_dir
+        elif rec.get("local_dir") and (Path(str(rec["local_dir"])) / "source.mp4").exists():
+            video_path = Path(str(rec["local_dir"])) / "source.mp4"
+            out_dir = Path(str(rec["local_dir"]))
+        else:
+            raise FileNotFoundError(f"Chưa tìm thấy source.mp4 cho {short_code}.")
+
+    meta_path = out_dir / "meta.json"
+    segments: list[dict[str, Any]] = []
+    if meta_path.exists():
+        try:
+            segments = list(json.loads(meta_path.read_text(encoding="utf-8")).get("segments") or [])
+        except Exception:
+            pass
+
+    res = detect_burned_text_mask(
+        video_path=video_path,
+        out_dir=out_dir,
+        segments=segments,
+        sample_fps=float(args.fps),
+    )
+    masked_mp4: Optional[str] = None
+    sub_box = (res.get("data") or {}).get("subtitle_zone_box")
+    if args.render_masked and sub_box:
+        dst = out_dir / f"source_masked_{args.render_masked}.mp4"
+        render_masked_video(src_mp4=video_path, dst_mp4=dst, box=sub_box, style=args.render_masked)
+        masked_mp4 = str(dst)
+
+    return {
+        "mask_path": res["mask_path"],
+        "preview_path": res["preview_path"],
+        "masked_mp4": masked_mp4,
+        "status": (res.get("data") or {}).get("status"),
+        "subtitle_zone_box": sub_box,
+        "header_zone_box": (res.get("data") or {}).get("header_zone_box"),
+    }
+
+
 def cmd_clear_stale(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
     """Đánh dấu rejected toàn bộ video tồn đọng ở discovered/shortlisted/awaiting_review (0 req TikHub) để làm sạch hàng đợi."""
     store = build_store(settings)
@@ -787,6 +915,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_cs = sub.add_parser("clear-stale", help="Dọn sạch video rác đợt cũ đang tồn ở discovered/shortlisted (0 req TikHub)")
     p_cs.add_argument("--include-awaiting", action="store_true", help="Dọn cả video awaiting_review chưa duyệt")
 
+    p_fc = sub.add_parser("find-channel", help="Tra sec_user_id của một kênh Douyin theo tên")
+    p_fc.add_argument("query", help="Tên kênh Douyin (vd '李想要理想')")
+
+    p_rc = sub.add_parser("resolve-channels", help="Tự động tra & cache sec_user_id cho các kênh trong seed_channels.yaml")
+    p_rc.add_argument("--slot", choices=["morning", "noon", "afternoon", "all"], default="all")
+    p_rc.add_argument("--refresh", action="store_true")
+
+    p_ocr = sub.add_parser("ocr-mask", help="OCR nhận diện vùng chữ cháy -> xuất ocr_mask.json + ảnh preview + (tùy chọn) video đã che")
+    p_ocr.add_argument("target", help="Mã DY-XXXXXX, thư mục bundle hoặc file .mp4")
+    p_ocr.add_argument("--fps", type=float, default=1.0, help="Tần suất lấy mẫu frame/giây (mặc định 1.0)")
+    p_ocr.add_argument("--render-masked", choices=["solid", "frosted"], default=None, help="Tùy chọn xuất sẵn video đã che phủ vùng chữ cháy")
+
     return parser
 
 
@@ -814,6 +954,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         "preview-send": cmd_preview_send,
         "mark-published": cmd_mark_published,
         "clear-stale": cmd_clear_stale,
+        "find-channel": cmd_find_channel,
+        "resolve-channels": cmd_resolve_channels,
+        "ocr-mask": cmd_ocr_mask,
     }
     try:
         output = handlers[args.command](args, settings, overrides)

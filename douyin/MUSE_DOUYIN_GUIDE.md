@@ -32,11 +32,11 @@ bash douyin/scripts/setup_vm.sh
 
 | Đợt | Giờ chạy (VN) | Lệnh chạy | Nguồn TikHub | Mục đích |
 |---|---|---|---|---|
-| **Đợt sáng** | `08:00` | `run-slot morning` | `search` (`1-5p`, 7 ngày, nhiều tim nhất): **`深度保洁`** (dọn nhà kinh khủng) + **`爆改`** (cải tạo) | Chọn 1 video cho khung **12:00 trưa** |
-| **Đợt trưa** | `13:00` | `run-slot noon` | `search` (`1-5p`, 7 ngày): **`摆摊`** (tự mở quán ăn) + **`送外卖`** (shipper chạy vòng vòng) | Chọn 1 video cho khung **18:00 chiều** |
-| **Đợt chiều** | `17:00` | `run-slot afternoon` | `search` (`1-5p`, 7 ngày): **`开箱测评`** (unbox test đồ) + **`盲盒`** (hộp mù) | Chọn 1 video cho khung **21:00 tối** |
-| **Báo cáo tuần** | `CN 21:00` | `run-slot weekly` | `search` (**`5-10000` >5 phút**, 7 ngày): **`深度保洁`** + **`摆摊`** (cắt tập bằng `split`) | Tổng kết tuần & series dài |
-| **Poll nút duyệt** | `Mỗi 10 phút` *(08:00–23:00)* | `run-approved` | **0 req TikHub** khi rảnh | Nhận bấm nút `✅ Duyệt làm` / `⏭️ Bỏ qua` hoặc lệnh `/ok` → chạy Tầng 4 |
+| **Đợt sáng** | `08:00` | `run-slot morning` | **4 kênh tủ (`channels`)**: `马俐管家`, `洁事帮`, `蜂鸟快洁` (dọn nhà kinh khủng) + `外卖小哥葛较瘦` (shipper) | Chọn 1 tập cho khung **12:00 trưa** |
+| **Đợt trưa** | `13:00` | `run-slot noon` | **5 kênh tủ (`channels`)**: `李想要理想`, `特别乌啦啦`, `盗月社食遇记`, `阿星探店`, `野食小哥` (bày sạp / ẩm thực) | Chọn 1 tập cho khung **18:00 chiều** |
+| **Đợt chiều** | `17:00` | `run-slot afternoon` | **4 kênh tủ (`channels`)**: `影视飓风`, `手工耿`, `大漠叔叔`, `老爸评测` (unbox / chế tạo / test đồ Aff) | Chọn 1 tập cho khung **21:00 tối** |
+| **Báo cáo tuần** | `CN 21:00` | `run-slot weekly` | Tổng hợp toàn bộ **13 kênh tủ** & báo cáo tuần | Tổng kết tập nào bứt phá nhất tuần |
+| **Poll nút duyệt** | `Mỗi 10 phút` *(08:00–23:00)* | `run-approved` | **0 req TikHub** khi rảnh | Nhận bấm nút `✅ Duyệt làm` / `⏭️ Bỏ qua` → chạy Tầng 4 + OCR mask |
 
 *(Nếu VM không hỗ trợ crontab hệ thống, Muse AI tự chạy đúng các lệnh trên bằng scheduler nội bộ của Muse).*
 
@@ -95,8 +95,9 @@ Khi Muse muốn tùy biến cho riêng 1 lượt chạy (ví dụ kéo **Top 10*
 ## 4. Cơ chế Trigger Muse AI ở Tầng 5 (Biên tập Dubbing Round Cuối)
 
 1. Chủ kênh bấm nút **`✅ Duyệt làm`** dưới video trên Telegram (hoặc gõ `/ok DY-XXXXXX`, `/ok all` — kể cả mã tự chọn từ bảng `douyin_viral_board` trên Supabase).
-2. `run-approved` cập nhật `status = 'approved'` → tải MP4 (nếu chưa có) → chạy Tầng 4 đóng gói vào `douyin/workspace/ready_for_dub/<DY-CODE>/` gồm:
-   - `source.mp4` (bản gốc đầy đủ, không cắt dù video dài), `bgm.wav`, `script_vi.srt`, `script_zh.srt`, `dub_draft.mp3`, `meta.json`.
+2. `run-approved` cập nhật `status = 'approved'` → tải MP4 (nếu chưa có) → chạy Tầng 4 (kèm **OCR nhận diện vùng chữ cháy**) đóng gói vào `douyin/workspace/ready_for_dub/<DY-CODE>/` gồm:
+   - `source.mp4` (bản gốc đầy đủ), `bgm.wav`, `script_vi.srt`, `script_zh.srt`, `dub_draft.mp3`, `meta.json`.
+   - `ocr_mask.json` & `ocr_mask_preview.jpg`: chứa tọa độ `subtitle_zone_box` và `header_zone_box` (đảm bảo **diện tích textbox `>=` vùng chữ cháy**) + `per_cue_boxes` khớp từng câu SRT để Muse chèn đúng hộp che theo template (có thể chạy riêng `ocr-mask <DY-CODE> --render-masked frosted` hoặc `solid`).
 3. Trạng thái trên Supabase đổi thành `predub_ready` (và nếu có `MUSE_TRIGGER_CMD` trong `.env` sẽ gọi hook đánh thức Muse ngay lập tức).
 4. **Muse AI làm Tầng 5:**
    - Đọc `meta.json` + `script_vi.srt`, tinh chỉnh câu chữ tự nhiên, giữ hook 3 giây đầu thật gắt.

@@ -1,99 +1,29 @@
-# Cấu hình săn SERIES GIẢI TRÍ DÀI (1–5 phút & >5 phút) bằng TikHub Douyin Video Search API
-# Endpoint chính: /api/v1/douyin/search/fetch_video_search_v1 (lọc thời lượng ngay từ server Douyin!)
-#   - filter_duration: "0" (tất cả) | "0-1" (<1p) | "1-5" (1-5 phút) | "5-10000" (>5 phút)
-#   - sort_type:       "0" (thuật toán tổng hợp) | "1" (nhiều tim nhất) | "2" (mới nhất)
-#   - publish_time:    "1" (24h) | "7" (7 ngày) | "180" (6 tháng) | "0" (không giới hạn)
+# Cấu hình CHANNEL-FIRST: CHỈ lấy video từ danh sách kênh tủ đã chốt trong seed_channels.yaml!
+# Không quét từ khóa hay Billboard đại trà nữa để tránh nội dung loãng.
+# Muse AI vẫn có thể override tạm bằng --config-json nếu muốn chạy 1 lượt đặc biệt.
 
-default_niche: "entertainment_series"
+default_niche: "curated_channels"
 
 tikhub:
-  page_size: 50
+  page_size: 20
   keyword: ""
-  # Cấu hình mặc định cho chế độ `search` (nếu Muse không truyền JSON override)
-  search_keywords:
-    - "深度保洁"    # Dọn căn nhà kinh khủng khiếp
-    - "摆摊"        # Tự mở sạp / mỗi ngày 1 món lên thị trấn bán
-  filter_duration: "1-5"  # Ép lấy video dài 1–5 phút -> 0 clip rác 5-15s!
-  sort_type: "1"          # Sắp xếp nhiều tim nhất
-  publish_time: "7"       # Trong 7 ngày gần nhất
+  search_keywords: []
+  filter_duration: "1-5"
+  sort_type: "1"
+  publish_time: "7"
+  tags: []
 
-  # Giữ sẵn bộ tags Billboard dự phòng (<= 3 nhóm ngành/request) khi Muse muốn chạy mode `video_list`
-  tags:
-    - value: 619
-      children: [{value: 61902}, {value: 61904}, {value: 61905}]
-    - value: 628
-      children: [{value: 62801}, {value: 62803}, {value: 62804}]
-    - value: 615
-      children: [{value: 61501}, {value: 61507}, {value: 61508}]
-
-# Bộ preset cho từng dòng series giải trí (gọi nhanh: --preset extreme_clean hoặc --config-json '{"preset":"street_food_stall"}')
-presets:
-  extreme_clean:
-    niche: "extreme_cleaning"
-    search_keywords: ["深度保洁", "极限清理"]
-    filter_duration: "1-5"
-    sort_type: "1"
-    publish_time: "7"
-  hoarder_makeover:
-    niche: "home_makeover"
-    search_keywords: ["爆改出租屋", "旧房改造"]
-    filter_duration: "1-5"
-    sort_type: "1"
-    publish_time: "7"
-  street_food_stall:
-    niche: "food_stall_vlog"
-    search_keywords: ["摆摊", "赶集卖"]
-    filter_duration: "1-5"
-    sort_type: "1"
-    publish_time: "7"
-  shipper_explore:
-    niche: "city_shipper_explore"
-    search_keywords: ["送外卖", "外卖骑手日常"]
-    filter_duration: "1-5"
-    sort_type: "1"
-    publish_time: "7"
-  tech_unbox:
-    niche: "tech_unbox"
-    search_keywords: ["开箱测评", "黑科技好物"]
-    filter_duration: "1-5"
-    sort_type: "1"
-    publish_time: "7"
-  blind_box:
-    niche: "blind_box_unbox"
-    search_keywords: ["拆盲盒", "盲盒开箱"]
-    filter_duration: "1-5"
-    sort_type: "1"
-    publish_time: "7"
-  long_series_5m:
-    niche: "long_series"
-    search_keywords: ["深度保洁", "摆摊"]
-    filter_duration: "5-10000"
-    sort_type: "1"
-    publish_time: "7"
-
-# Lịch xoay vòng 3 đợt/ngày (6 request/ngày, đúng mục tiêu 3 video/ngày — 100% series giải trí dài 1–5p & >5p)
+# Lịch 3 đợt/ngày — CHỈ kéo tập mới từ các kênh tủ trong seed_channels.yaml (4–5 kênh/đợt)
 slots:
-  morning:               # 08:00 VN (2 req) -> Dọn nhà kinh khủng + Cải tạo lột xác
-    billboards: ["search"]
-    search_keywords: ["深度保洁", "爆改"]
-    filter_duration: "1-5"
-    sort_type: "1"
-    publish_time: "7"
-  noon:                  # 13:00 VN (2 req) -> Tự mở quán ăn bán dạo + Shipper chạy vòng vòng
-    billboards: ["search"]
-    search_keywords: ["摆摊", "送外卖"]
-    filter_duration: "1-5"
-    sort_type: "1"
-    publish_time: "7"
-  afternoon:             # 17:00 VN (2 req) -> Unbox test đồ công nghệ/Aff + Hộp mù
-    billboards: ["search"]
-    search_keywords: ["开箱测评", "盲盒"]
-    filter_duration: "1-5"
-    sort_type: "1"
-    publish_time: "7"
-  weekly:                # Chủ nhật 21:00 VN (2 req) -> Kéo series SIÊU DÀI (>5 phút) để cắt tập bằng `split`
-    billboards: ["search"]
-    search_keywords: ["深度保洁", "摆摊"]
-    filter_duration: "5-10000"
-    sort_type: "1"
-    publish_time: "7"
+  morning:               # 08:00 VN -> 4 kênh Dọn nhà kinh khủng + Shipper
+    billboards: ["channels"]
+    channel_slot: "morning"
+  noon:                  # 13:00 VN -> 5 kênh Bày sạp / Ẩm thực / Chợ quê / Dã ngoại
+    billboards: ["channels"]
+    channel_slot: "noon"
+  afternoon:             # 17:00 VN -> 4 kênh Unbox / Chế tạo / Test đồ thật-giả (Aff)
+    billboards: ["channels"]
+    channel_slot: "afternoon"
+  weekly:                # Chủ nhật 21:00 VN -> Quét tổng toàn bộ 13 kênh & xuất báo cáo tuần
+    billboards: ["channels"]
+    channel_slot: "all"

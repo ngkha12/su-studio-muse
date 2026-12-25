@@ -1,11 +1,111 @@
-# Danh sách kênh Douyin hạt giống (đối thủ / kênh ngách hay nổ video)
-# Thêm sec_user_id hoặc URL trang cá nhân Douyin của kênh cần bám sát mỗi giờ.
+# Danh sách 13 kênh Douyin TỦ ĐÃ CHỐT (Chơi chết theo kênh — không quét từ khóa loãng nữa!)
+# Chạy `python -m douyin.src.cli resolve-channels` để tự động tra & cache `sec_user_id` (lưu vào douyin/state/channel_ids_cache.json).
+# Chia sẵn vào 3 đợt/ngày (morning / noon / afternoon) để mỗi đợt chỉ tốn 4-5 request TikHub!
 
 channels:
-  # Ví dụ mẫu (bật active: true và điền sec_user_id thật khi bắt đầu chạy):
-  - name: "sample_knowledge_creator"
-    niche: "knowledge"
+  # === ĐỢT SÁNG (morning · 08:00): Dọn căn nhà kinh khủng khiếp + Shipper chạy vòng vòng ===
+  - name: "马俐管家"
+    query: "马俐管家"
+    niche: "extreme_cleaning"
+    slot: "morning"
     sec_user_id: ""
-    profile_url: ""
-    max_videos: 15
-    active: false
+    max_videos: 8
+    active: true
+
+  - name: "洁事帮"
+    query: "洁事帮"
+    niche: "extreme_cleaning"
+    slot: "morning"
+    sec_user_id: ""
+    max_videos: 8
+    active: true
+
+  - name: "蜂鸟快洁"
+    query: "蜂鸟快洁"
+    niche: "extreme_cleaning"
+    slot: "morning"
+    sec_user_id: ""
+    max_videos: 8
+    active: true
+
+  - name: "外卖小哥葛较瘦"
+    query: "外卖小哥葛较瘦"
+    niche: "shipper_explore"
+    slot: "morning"
+    sec_user_id: ""
+    max_videos: 8
+    active: true
+
+  # === ĐỢT TRƯA (noon · 13:00): Tự mở sạp / Ẩm thực đường phố / Chợ quê ===
+  - name: "李想要理想"
+    query: "李想要理想"
+    niche: "street_food_stall"
+    slot: "noon"
+    sec_user_id: ""
+    max_videos: 8
+    active: true
+
+  - name: "特别乌啦啦"
+    query: "特别乌啦啦"
+    niche: "food_vlog"
+    slot: "noon"
+    sec_user_id: ""
+    max_videos: 8
+    active: true
+
+  - name: "盗月社食遇记"
+    query: "盗月社食遇记"
+    niche: "food_vlog"
+    slot: "noon"
+    sec_user_id: ""
+    max_videos: 8
+    active: true
+
+  - name: "阿星探店"
+    query: "阿星探店"
+    niche: "food_vlog"
+    slot: "noon"
+    sec_user_id: ""
+    max_videos: 8
+    active: true
+
+  - name: "野食小哥"
+    query: "野食小哥"
+    niche: "outdoor_cooking"
+    slot: "noon"
+    sec_user_id: ""
+    max_videos: 8
+    active: true
+
+  # === ĐỢT CHIỀU (afternoon · 17:00): Unbox / Chế tạo / Test đồ thật-giả (siêu hợp Affiliate) ===
+  - name: "影视飓风"
+    query: "影视飓风"
+    niche: "tech_unbox"
+    slot: "afternoon"
+    sec_user_id: ""
+    max_videos: 8
+    active: true
+
+  - name: "手工耿"
+    query: "手工耿"
+    niche: "creative_diy"
+    slot: "afternoon"
+    sec_user_id: ""
+    max_videos: 8
+    active: true
+
+  - name: "大漠叔叔"
+    query: "大漠叔叔"
+    niche: "hardcore_unbox"
+    slot: "afternoon"
+    sec_user_id: ""
+    max_videos: 8
+    active: true
+
+  - name: "老爸评测"
+    query: "老爸评测"
+    niche: "product_review_aff"
+    slot: "afternoon"
+    sec_user_id: ""
+    max_videos: 8
+    active: true

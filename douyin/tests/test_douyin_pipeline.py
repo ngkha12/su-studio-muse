@@ -403,12 +403,12 @@ class DouyinPipelineTest(unittest.TestCase):
         }
         self.assertFalse(score_video(v_empty_title, [], self.settings.scoring_cfg, now=now)["eligible"])
 
-        # 4. Preset dòng series áp đúng search_keywords & filter_duration
-        self.settings.apply_json_overrides({"preset": "extreme_clean"})
-        self.assertEqual(self.settings.keywords_cfg["tikhub"]["search_keywords"], ["深度保洁", "极限清理"])
-        self.assertEqual(self.settings.keywords_cfg["tikhub"]["filter_duration"], "1-5")
-        self.settings.apply_json_overrides({"preset": "long_series_5m"})
-        self.assertEqual(self.settings.keywords_cfg["tikhub"]["filter_duration"], "5-10000")
+        # 4. Kiểm tra lịch mặc định đã chuyển hoàn toàn sang Channel-First (không săn từ khóa loãng)
+        slots = self.settings.keywords_cfg["slots"]
+        self.assertEqual(slots["morning"]["billboards"], ["channels"])
+        self.assertEqual(slots["noon"]["billboards"], ["channels"])
+        self.assertEqual(slots["afternoon"]["billboards"], ["channels"])
+        self.assertEqual(slots["morning"]["channel_slot"], "morning")
 
         # 5. Unwrap dạng business_data -> data.aweme_info của Douyin Search v1/v2
         nested_search_item = {
@@ -450,6 +450,53 @@ class DouyinPipelineTest(unittest.TestCase):
         self.assertEqual(p2_segs[0]["start"], 0.0)   # Đã dời mốc về 00:00:00!
         self.assertEqual(p2_segs[0]["end"], 34.0)
         self.assertEqual(p2_segs[0]["text_vi"], "Sang phần 2 rõ ràng.")
+
+    def test_ocr_safe_cover_box_and_zone_clustering_and_13_channels(self) -> None:
+        from douyin.src.ocr_mask import (
+            cluster_burned_text_zones,
+            compute_per_cue_boxes,
+            compute_safe_cover_box,
+        )
+
+        # 1. Kiểm chứng khung che PHẢI bao trọn 100% vùng chữ cháy và area_box >= area_text
+        raw_boxes = [
+            {"x1": 180.0, "y1": 1420.0, "x2": 900.0, "y2": 1495.0},
+            {"x1": 140.0, "y1": 1480.0, "x2": 940.0, "y2": 1560.0},
+        ]
+        safe = compute_safe_cover_box(raw_boxes, frame_w=1080, frame_h=1920)
+        assert safe is not None
+        self.assertLessEqual(safe["x"], 140)
+        self.assertLessEqual(safe["y"], 1420)
+        self.assertGreaterEqual(safe["x2"], 940)
+        self.assertGreaterEqual(safe["y2"], 1560)
+        self.assertGreaterEqual(safe["box_area_px"], safe["raw_text_bbox"]["area_px"])
+        self.assertGreaterEqual(safe["coverage_ratio"], 1.0)
+
+        # 2. Lọc nhiễu biển hiệu lướt qua 1 frame, giữ đúng dải chữ phụ đề lặp lại >= 2 frame
+        detections = [
+            {"ts": 1.0, "boxes": [{"x1": 200, "y1": 1450, "x2": 880, "y2": 1520}, {"x1": 50, "y1": 120, "x2": 300, "y2": 170}]},
+            {"ts": 2.0, "boxes": [{"x1": 180, "y1": 1445, "x2": 900, "y2": 1525}]},
+            {"ts": 3.0, "boxes": [{"x1": 210, "y1": 1455, "x2": 860, "y2": 1518}]},
+        ]
+        zones = cluster_burned_text_zones(detections, frame_w=1080, frame_h=1920, min_frame_hits=2)
+        self.assertIsNotNone(zones["subtitle_zone_box"])
+        self.assertIsNone(zones["header_zone_box"])  # Biển hiệu chỉ xuất hiện 1/3 frame bị loại!
+
+        cues = compute_per_cue_boxes(
+            detections,
+            [
+                {"id": 1, "start": 0.5, "end": 2.2, "text_vi": "Câu có chữ cháy"},
+                {"id": 2, "start": 10.0, "end": 12.0, "text_vi": "Đoạn trống không chữ cháy"},
+            ],
+            frame_w=1080,
+            frame_h=1920,
+        )
+        self.assertIsNotNone(cues[0]["cover_box"])
+        self.assertIsNone(cues[1]["cover_box"])
+
+        # 3. Đủ 13 kênh tủ active trong seed_channels.yaml
+        active_channels = [c for c in (self.settings.channels_cfg.get("channels") or []) if c.get("active")]
+        self.assertEqual(len(active_channels), 13)
 
 
 if __name__ == "__main__":

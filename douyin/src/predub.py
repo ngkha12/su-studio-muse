@@ -12,6 +12,7 @@ from typing import Any, Optional
 import httpx
 
 from .config import DouyinSettings
+from .ocr_mask import detect_burned_text_mask
 
 
 def format_srt_timestamp(seconds: float) -> str:
@@ -312,11 +313,23 @@ def prepare_predub_bundle(
             segments_all, bundle_dir / "dub_draft.mp3", settings.edge_tts_voice
         )
 
+    # Tự động quét OCR tìm vùng chữ cháy tiếng Trung -> sinh khung Textbox che phủ (>= vùng chữ) cho Template
+    ocr_info: dict[str, Any] = {"mask_path": None, "preview_path": None, "data": {}}
+    try:
+        ocr_info = detect_burned_text_mask(
+            video_path=target_mp4,
+            out_dir=bundle_dir,
+            segments=segments_all,
+        )
+    except Exception:
+        pass
+
     # Dọn file trung gian nặng không cần thiết
     for tmp in (stereo_wav, asr_mp3):
         if tmp.exists():
             tmp.unlink(missing_ok=True)
 
+    ocr_data = ocr_info.get("data") or {}
     meta = {
         "aweme_id": str(video_record.get("aweme_id")),
         "short_code": short_code,
@@ -334,6 +347,9 @@ def prepare_predub_bundle(
         "asr_engine": asr_engine,
         "translator": translated["translator"],
         "bgm_separated": bgm_info["separated"],
+        "ocr_status": ocr_data.get("status"),
+        "subtitle_zone_box": ocr_data.get("subtitle_zone_box"),
+        "header_zone_box": ocr_data.get("header_zone_box"),
         "files": {
             "source_mp4": str(target_mp4),
             "bgm_wav": bgm_info["bgm_path"],
@@ -341,6 +357,8 @@ def prepare_predub_bundle(
             "script_zh_srt": str(srt_zh),
             "script_vi_srt": str(srt_vi),
             "dub_draft_mp3": str(draft_mp3) if draft_mp3 else None,
+            "ocr_mask_json": ocr_info.get("mask_path"),
+            "ocr_mask_preview": ocr_info.get("preview_path"),
         },
         "segments": segments_all,
     }

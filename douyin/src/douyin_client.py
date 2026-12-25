@@ -396,6 +396,7 @@ class TikHubClient:
         self.base_url = settings.tikhub_api_base
         self.api_key = settings.tikhub_api_key
         self.tags_cache_path = settings.state_dir / "douyin_tags_cache.json"
+        self.channels_cache_path = settings.state_dir / "channel_ids_cache.json"
         self.last_api_diagnostics: list[dict[str, Any]] = []
         self.budget = RequestBudgetGuard(
             settings.state_dir / "tikhub_budget.json",
@@ -708,6 +709,108 @@ class TikHubClient:
                                 videos.append(cnorm)
         return hot_terms, videos
 
+    def find_channel(self, keyword: str) -> list[dict[str, Any]]:
+        """Tìm kênh Douyin lấy `sec_user_id` (ưu tiên Billboard account search — chạy được trên free credit -> Search user)."""
+        kw = str(keyword or "").strip()
+        if not kw:
+            return []
+        attempts = (
+            ("GET", "/api/v1/douyin/billboard/fetch_hot_account_search_list", {"keyword": kw, "cursor": 0}, None),
+            (
+                "POST",
+                "/api/v1/douyin/search/fetch_user_search",
+                None,
+                {"keyword": kw, "cursor": 0, "douyin_user_fans": "", "douyin_user_type": "", "search_id": ""},
+            ),
+        )
+        for method, path, params, jbody in attempts:
+            try:
+                payload = self._request_json(method, path, params=params, json_body=jbody)
+                raw_users = self._extract_user_items(payload)
+                if raw_users:
+                    parsed: list[dict[str, Any]] = []
+                    for u in raw_users:
+                        info = u.get("user_info") if isinstance(u.get("user_info"), dict) else u
+                        sec_uid = str(
+                            info.get("sec_uid") or info.get("sec_user_id") or u.get("sec_uid") or ""
+                        ).strip()
+                        nick = str(info.get("nickname") or info.get("nick_name") or info.get("name") or "").strip()
+                        if not sec_uid:
+                            continue
+                        parsed.append(
+                            {
+                                "nickname": nick,
+                                "unique_id": str(info.get("unique_id") or info.get("short_id") or "").strip(),
+                                "sec_user_id": sec_uid,
+                                "follower_count": _first_nonzero(
+                                    info.get("follower_count"), info.get("fans_cnt"), info.get("fans_count")
+                                ),
+                                "signature": str(info.get("signature") or "")[:120],
+                                "source_endpoint": path,
+                            }
+                        )
+                    if parsed:
+                        # Ưu tiên khớp đúng tên kênh trước, sau đó theo lượng follow cao nhất
+                        parsed.sort(
+                            key=lambda x: (1 if x["nickname"].lower() == kw.lower() else 0, x["follower_count"]),
+                            reverse=True,
+                        )
+                        return parsed
+                self.last_api_diagnostics.append(
+                    {"endpoint": path, "keyword": kw, "top_code": payload.get("code"), "top_msg": payload.get("message")}
+                )
+            except BudgetExceededError:
+                raise
+            except Exception as exc:
+                self.last_api_diagnostics.append({"endpoint": path, "keyword": kw, "error": str(exc)[:220]})
+                continue
+        return []
+
+    def _load_channel_cache(self) -> dict[str, dict[str, Any]]:
+        if self.channels_cache_path.exists():
+            try:
+                data = json.loads(self.channels_cache_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return data
+            except Exception:
+                pass
+        return {}
+
+    def _save_channel_cache(self, cache: dict[str, dict[str, Any]]) -> None:
+        self.channels_cache_path.parent.mkdir(parents=True, exist_ok=True)
+        self.channels_cache_path.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def resolve_channel_sec_uid(self, query: str, *, refresh: bool = False) -> Optional[str]:
+        """Tra & cache vĩnh viễn sec_user_id của một kênh tủ (không gọi trùng tốn request)."""
+        key = str(query or "").strip()
+        if not key:
+            return None
+        cache = self._load_channel_cache()
+        if not refresh and key in cache and cache[key].get("sec_user_id"):
+            return str(cache[key]["sec_user_id"])
+        hits = self.find_channel(key)
+        if not hits:
+            return None
+        best = hits[0]
+        cache[key] = best
+        self._save_channel_cache(cache)
+        return str(best["sec_user_id"])
+
+    def _extract_user_items(self, payload: Any) -> list[dict[str, Any]]:
+        if not isinstance(payload, dict):
+            return []
+        data = payload.get("data")
+        if isinstance(data, list):
+            return [x for x in data if isinstance(x, dict)]
+        if isinstance(data, dict):
+            nested = data.get("data") if isinstance(data.get("data"), dict) else data
+            for container in (nested, data):
+                for key in ("user_list", "list", "objs", "items", "accounts", "data"):
+                    val = container.get(key)
+                    if isinstance(val, list):
+                        return [x for x in val if isinstance(x, dict)]
+        return []
+
     def fetch_user_posts(
         self,
         sec_user_id: str,
@@ -739,9 +842,15 @@ class TikHubClient:
                     ]
                     if out:
                         return out
+                self.last_api_diagnostics.append(
+                    {"endpoint": path, "sec_user_id": sec_user_id[:24], "top_code": payload.get("code")}
+                )
             except BudgetExceededError:
                 raise
-            except Exception:
+            except Exception as exc:
+                self.last_api_diagnostics.append(
+                    {"endpoint": path, "sec_user_id": sec_user_id[:24], "error": str(exc)[:220]}
+                )
                 continue
         return []
 
