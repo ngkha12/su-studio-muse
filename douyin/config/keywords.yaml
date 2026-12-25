@@ -1,40 +1,25 @@
-# Cấu hình từ khóa & ngách săn content Douyin
-# Chỉnh file này trên GitHub Cloud -> VM của Muse AI tự `git pull` trước mỗi chu kỳ quét.
+# Cấu hình nguồn săn trend TikHub (Douyin Billboard API — không cần nick Douyin hay Cookie)
+# Muse AI có thể ghi đè mọi tham số bên dưới cho từng lượt bằng --config-json hoặc --config-file.
 
-default_niche: "general"
+default_niche: "all"
 
-# Bảng trending công khai cần quét mỗi giờ (hỗ trợ bởi Douyin_TikTok_Download_API)
-trending_boards:
-  - hot
-  - entertainment
-  - challenge
+# Thiết lập mặc định cho Billboard TikHub
+tikhub:
+  page_size: 20          # 1 request lấy 20 video/bảng -> đổ vào Supabase tự lọc (0đ)
+  keyword: ""            # Để trống = quét toàn sàn Douyin (hoặc điền từ khóa tiếng Trung)
+  tags: []               # Mảng mã ngành hàng Douyin (chạy `cli.py tags` để tra mã), [] = toàn sàn
 
-# Danh sách từ khóa săn content theo ngách (tiếng Trung)
-# sort_type: 0 (mặc định/thuật toán), 1 (nhiều tim nhất), 2 (mới đăng nhất)
-# publish_time: 0 (tất cả), 1 (1 ngày), 7 (7 ngày)
-keywords:
-  - query: "干货分享"
-    niche: "knowledge"
-    publish_time: 1
-    sort_type: 0
-    limit: 20
-  - query: "涨知识"
-    niche: "knowledge"
-    publish_time: 7
-    sort_type: 0
-    limit: 20
-  - query: "AI工具"
-    niche: "ai_tech"
-    publish_time: 7
-    sort_type: 0
-    limit: 20
-  - query: "冷知识"
-    niche: "trivia"
-    publish_time: 7
-    sort_type: 0
-    limit: 20
-  - query: "神反转"
-    niche: "story"
-    publish_time: 1
-    sort_type: 0
-    limit: 20
+# Lịch 3 đợt/ngày (múi giờ VN UTC+7) đúng mục tiêu 3 video/ngày + 1 báo cáo tuần
+slots:
+  morning:               # 08:00 VN -> chọn 1 video cho khung 12:00 trưa (2 req TikHub)
+    windows: ["24h"]
+    billboards: ["low_fan", "rising"]
+  noon:                  # 13:00 VN -> chọn 1 video cho khung 18:00 chiều (2 req TikHub)
+    windows: ["1h"]
+    billboards: ["low_fan", "rising"]
+  afternoon:             # 17:00 VN -> chọn 1 video cho khung 21:00 tối (2 req TikHub)
+    windows: ["1h", "72h"]
+    billboards: ["low_fan"]
+  weekly:                # Chủ nhật 21:00 VN -> tổng kết dạng content thắng tuần (1 req TikHub)
+    windows: ["168h"]
+    billboards: ["low_fan"]

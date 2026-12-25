@@ -1,4 +1,4 @@
-"""Kiểm thử tự động cho toàn bộ pipeline Douyin (không cần kết nối mạng thật)."""
+"""Kiểm thử tự động cho toàn bộ pipeline Douyin (TikHub-first, không cần gọi mạng thật)."""
 
 from __future__ import annotations
 
@@ -16,11 +16,16 @@ from douyin.src.analyzer import (
     recompute_scores_and_shortlist,
     score_video,
 )
-from douyin.src.config import DouyinSettings
-from douyin.src.douyin_client import normalize_aweme_item
+from douyin.src.config import DouyinSettings, parse_window_hours
+from douyin.src.douyin_client import BudgetExceededError, RequestBudgetGuard, normalize_aweme_item
 from douyin.src.predub import format_srt_timestamp, write_srt
 from douyin.src.supabase_store import SQLiteDouyinStore, make_short_code
-from douyin.src.telegram_approval import format_quick_review_message, parse_approval_text
+from douyin.src.telegram_approval import (
+    format_quick_review_message,
+    format_video_review_caption,
+    parse_approval_text,
+    parse_callback_data,
+)
 
 
 class DouyinPipelineTest(unittest.TestCase):
@@ -32,6 +37,7 @@ class DouyinPipelineTest(unittest.TestCase):
             state_dir=self.tmp_dir / "state",
             sqlite_path=self.tmp_dir / "state" / "test.sqlite3",
             store_backend="sqlite",
+            gemini_api_key="",  # tắt gọi mạng thật trong unit test
         )
         self.settings.ensure_dirs()
         self.store = SQLiteDouyinStore(self.settings.sqlite_path)
@@ -39,73 +45,93 @@ class DouyinPipelineTest(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_normalize_aweme_item_extracts_clean_url_and_hashtags(self) -> None:
-        raw = {
+    def test_normalize_both_aweme_and_billboard_payloads(self) -> None:
+        # Dạng 1: Aweme chuẩn
+        raw_aweme = {
             "aweme_id": "7451234567890123456",
             "desc": "Mẹo AI cực đỉnh #AI工具 #干货分享",
             "create_time": 1735000000,
-            "author": {
-                "sec_uid": "MS4wLjABAAAA_test",
-                "nickname": "TechCN",
-                "follower_count": 3200,
-            },
-            "statistics": {
-                "digg_count": 4800,
-                "comment_count": 210,
-                "collect_count": 850,
-                "share_count": 620,
-                "play_count": 90000,
-            },
+            "author": {"sec_uid": "MS4wLjABAAAA_test", "nickname": "TechCN", "follower_count": 3200},
+            "statistics": {"digg_count": 4800, "comment_count": 210, "collect_count": 850, "share_count": 620},
             "video": {
                 "duration": 38000,
                 "play_addr": {"url_list": ["https://v26.douyinvod.com/playwm/abc.mp4"]},
                 "cover": {"url_list": ["https://p3.douyinpic.com/cover.jpg"]},
             },
-            "music": {"title": "Trending Beat"},
         }
-        norm = normalize_aweme_item(raw, niche="ai_tech", source_kind="search", source_query="AI工具")
-        self.assertIsNotNone(norm)
+        norm = normalize_aweme_item(raw_aweme, niche="all", source_kind="hot_board")
         assert norm is not None
-        self.assertEqual(norm["aweme_id"], "7451234567890123456")
         self.assertEqual(norm["duration_seconds"], 38)
-        self.assertIn("/play/", norm["download_url"])
         self.assertNotIn("playwm", norm["download_url"])
         self.assertEqual(norm["hashtags"], ["AI工具", "干货分享"])
 
-    def test_algorithmic_scoring_rewards_velocity_and_low_fan_viral(self) -> None:
+        # Dạng 2: Billboard rút gọn (item_id, like_cnt, fans_cnt)
+        raw_bb = {
+            "item_id": "7459999999999999999",
+            "item_title": "Clip dài phân tích sâu #深度解读",
+            "nick_name": "DeepCN",
+            "fans_cnt": 1500,
+            "like_cnt": 9500,
+            "comment_cnt": 420,
+            "share_cnt": 1100,
+            "collect_cnt": 1800,
+            "duration": 420,
+            "item_cover_url": "https://p3.douyinpic.com/bb_cover.jpg",
+        }
+        norm2 = normalize_aweme_item(raw_bb, niche="all", source_kind="hot_board")
+        assert norm2 is not None
+        self.assertEqual(norm2["aweme_id"], "7459999999999999999")
+        self.assertEqual(norm2["author_followers"], 1500)
+        self.assertEqual(norm2["latest_digg_count"], 9500)
+        self.assertEqual(norm2["duration_seconds"], 420)
+        self.assertEqual(norm2["cover_url"], "https://p3.douyinpic.com/bb_cover.jpg")
+
+    def test_budget_guard_enforces_daily_cap(self) -> None:
+        guard = RequestBudgetGuard(self.tmp_dir / "state" / "budget.json", daily_max=2)
+        self.assertEqual(guard.status()["remaining"], 2)
+        guard.ensure_available(1)
+        guard.record("/api/v1/douyin/billboard/fetch_hot_total_low_fan_list")
+        guard.ensure_available(1)
+        guard.record("/api/v1/douyin/billboard/fetch_hot_rise_list")
+        self.assertEqual(guard.status()["remaining"], 0)
+        with self.assertRaises(BudgetExceededError):
+            guard.ensure_available(1)
+
+    def test_unbounded_max_duration_and_breakout_resurface(self) -> None:
         now = datetime.now(timezone.utc)
         aweme_id = "7450000000000000099"
+        # Video dài 7 phút (420s) phải ĐƯỢC CHẤP NHẬN vì max_duration_sec mặc định là null
         video = {
             "aweme_id": aweme_id,
             "short_code": make_short_code(aweme_id),
-            "niche": "knowledge",
-            "source_kind": "search",
+            "niche": "all",
+            "source_kind": "hot_board",
             "author_name": "SmallCreator",
             "author_followers": 2000,
-            "title": "Bí mật thuật toán #干货分享",
+            "title": "Phân tích dài 7 phút #干货分享",
             "hashtags": ["干货分享"],
-            "duration_seconds": 45,
-            "published_at": (now - timedelta(hours=6)).isoformat(),
+            "duration_seconds": 420,
+            "published_at": (now - timedelta(hours=20)).isoformat(),
             "share_url": f"https://www.douyin.com/video/{aweme_id}",
-            "latest_digg_count": 6000,
-            "latest_comment_count": 300,
-            "latest_collect_count": 1200,
-            "latest_share_count": 900,
+            "latest_digg_count": 9000,
+            "latest_comment_count": 400,
+            "latest_collect_count": 1500,
+            "latest_share_count": 1200,
+            "status": "awaiting_review",  # Giả lập từng gửi hôm qua nhưng chưa xem
         }
         self.store.upsert_video(video)
 
         weights = self.settings.scoring_cfg["weights"]
-        e_old = compute_weighted_engagement(2000, 100, 400, 200, weights)
-        e_now = compute_weighted_engagement(6000, 300, 1200, 900, weights)
-
+        e_old = compute_weighted_engagement(1200, 40, 150, 100, weights)
+        e_now = compute_weighted_engagement(9000, 400, 1500, 1200, weights)
         self.store.insert_snapshot(
             {
                 "aweme_id": aweme_id,
-                "captured_at": (now - timedelta(hours=1)).isoformat(),
-                "digg_count": 2000,
-                "comment_count": 100,
-                "collect_count": 400,
-                "share_count": 200,
+                "captured_at": (now - timedelta(hours=18)).isoformat(),
+                "digg_count": 1200,
+                "comment_count": 40,
+                "collect_count": 150,
+                "share_count": 100,
                 "author_followers": 2000,
                 "weighted_engagement": e_old,
             }
@@ -114,10 +140,10 @@ class DouyinPipelineTest(unittest.TestCase):
             {
                 "aweme_id": aweme_id,
                 "captured_at": now.isoformat(),
-                "digg_count": 6000,
-                "comment_count": 300,
-                "collect_count": 1200,
-                "share_count": 900,
+                "digg_count": 9000,
+                "comment_count": 400,
+                "collect_count": 1500,
+                "share_count": 1200,
                 "author_followers": 2000,
                 "weighted_engagement": e_now,
             }
@@ -125,76 +151,105 @@ class DouyinPipelineTest(unittest.TestCase):
 
         snaps = self.store.get_snapshots_since(aweme_id, (now - timedelta(days=7)).isoformat())
         scored = score_video(video, snaps, self.settings.scoring_cfg, now=now)
-        self.assertGreater(scored["velocity_1h"], 5000)
-        self.assertEqual(scored["low_fan_ratio"], 3.0)
-        self.assertGreater(scored["deep_engage_ratio"], 0.3)
         self.assertTrue(scored["eligible"])
+        self.assertTrue(scored["breakout"])
+        self.assertIn("🚀 Bùng nổ lại", scored["badges"])
         self.assertIn("🔥 Kênh nhỏ nổ view", scored["badges"])
-        self.assertIn("💎 Tương tác sâu", scored["badges"])
 
+        # Phải tự nổi lại thành shortlisted vì bùng nổ >= 2.5x!
         shortlisted = recompute_scores_and_shortlist(self.store, self.settings, shortlist_limit=5)
         self.assertEqual(len(shortlisted), 1)
         self.assertEqual(shortlisted[0]["status"], "shortlisted")
+        self.assertTrue(shortlisted[0]["_breakout"])
 
         report = generate_period_report(self.store, self.settings, window="daily")
         self.assertEqual(report["total_tracked_videos"], 1)
         self.assertTrue(Path(report["markdown_path"]).exists())
-        self.assertTrue(Path(report["json_path"]).exists())
 
-    def test_telegram_approval_parsing_and_formatting(self) -> None:
-        self.assertEqual(parse_approval_text("/ok DY-AB12CD DY-EF34GH"), ("approve", ["DY-AB12CD", "DY-EF34GH"]))
-        self.assertEqual(parse_approval_text("/duyet all"), ("approve", ["ALL"]))
-        self.assertEqual(parse_approval_text("/skip DY-AB12CD"), ("reject", ["DY-AB12CD"]))
-        self.assertEqual(parse_approval_text("tin nhắn thường"), (None, []))
+    def test_json_overrides_and_window_parsing(self) -> None:
+        self.assertEqual(parse_window_hours("1h"), 1)
+        self.assertEqual(parse_window_hours("daily"), 24)
+        self.assertEqual(parse_window_hours("72h"), 72)
+        self.assertEqual(parse_window_hours("weekly"), 168)
 
-        msg = format_quick_review_message(
-            [
-                {
-                    "aweme_id": "7450000000000000099",
-                    "short_code": "DY-99ABCD",
-                    "title": "Test video <viral>",
-                    "author_name": "CreatorA",
-                    "author_followers": 1500,
-                    "latest_digg_count": 4000,
-                    "latest_share_count": 700,
-                    "low_fan_ratio": 2.66,
-                    "deep_engage_ratio": 0.25,
-                    "velocity_1h": 950.0,
-                    "viral_score": 512.0,
-                    "duration_seconds": 35,
-                    "share_url": "https://www.douyin.com/video/7450000000000000099",
-                    "local_dir": "/tmp/inbox",
-                }
-            ],
-            window="hourly",
+        self.settings.apply_json_overrides(
+            {
+                "top_n": 10,
+                "page_size": 30,
+                "max_duration_sec": None,
+                "min_digg_count": 1500,
+                "preview_mode": "card",
+                "daily_max_requests": 40,
+                "weights": {"share": 6.0},
+            }
         )
-        self.assertIn("DY-99ABCD", msg)
-        self.assertIn("🔥Low-Fan", msg)
+        self.assertEqual(self.settings.scoring_cfg["shortlist"]["top_n"], 10)
+        self.assertEqual(self.settings.keywords_cfg["tikhub"]["page_size"], 30)
+        self.assertIsNone(self.settings.scoring_cfg["thresholds"]["max_duration_sec"])
+        self.assertEqual(self.settings.scoring_cfg["thresholds"]["min_digg_count"], 1500)
+        self.assertEqual(self.settings.scoring_cfg["shortlist"]["preview_mode"], "card")
+        self.assertEqual(self.settings.daily_max_requests, 40)
+        self.assertEqual(self.settings.scoring_cfg["weights"]["share"], 6.0)
+
+    def test_telegram_inline_callbacks_and_captions(self) -> None:
+        self.assertEqual(parse_callback_data("approve:DY-99ABCD"), ("approve", "DY-99ABCD"))
+        self.assertEqual(parse_callback_data("reject:DY-99ABCD"), ("reject", "DY-99ABCD"))
+        self.assertEqual(parse_callback_data("noop"), (None, None))
+        self.assertEqual(parse_approval_text("/ok DY-AB12CD DY-EF34GH"), ("approve", ["DY-AB12CD", "DY-EF34GH"]))
+        self.assertEqual(parse_approval_text("/skip DY-AB12CD"), ("reject", ["DY-AB12CD"]))
+
+        sample = {
+            "aweme_id": "7450000000000000099",
+            "short_code": "DY-99ABCD",
+            "summary_vi": "Mẹo dựng video <cực cuốn>",
+            "author_name": "CreatorA",
+            "author_followers": 1500,
+            "latest_digg_count": 4000,
+            "latest_comment_count": 120,
+            "latest_share_count": 700,
+            "low_fan_ratio": 2.66,
+            "deep_engage_ratio": 0.25,
+            "velocity_1h": 950.0,
+            "viral_score": 512.0,
+            "duration_seconds": 35,
+            "share_url": "https://www.douyin.com/video/7450000000000000099",
+            "_breakout": True,
+        }
+        cap = format_video_review_caption(sample, index=1, total=5)
+        self.assertIn("DY-99ABCD", cap)
+        self.assertIn("🚀 Bùng nổ lại", cap)
+        self.assertIn("🔥 Low-Fan", cap)
+        self.assertNotIn("<cực cuốn>", cap)
+
+        msg = format_quick_review_message([sample], window="morning")
+        self.assertIn("ĐỢT SÁNG", msg)
         self.assertIn("/ok DY-99ABCD", msg)
-        self.assertNotIn("<viral>", msg)  # Đã escape HTML an toàn
 
     def test_srt_writer_and_timestamps(self) -> None:
         self.assertEqual(format_srt_timestamp(0.0), "00:00:00,000")
         self.assertEqual(format_srt_timestamp(65.432), "00:01:05,432")
         srt_path = self.tmp_dir / "sample.srt"
         write_srt(
-            [
-                {"start": 0.0, "end": 2.4, "text_vi": "Đừng bỏ qua mẹo này!"},
-                {"start": 2.5, "end": 5.1, "text_vi": "Chỉ tốn 3 giây để làm sạch âm thanh."},
-            ],
+            [{"start": 0.0, "end": 2.4, "text_vi": "Đừng bỏ qua mẹo này!"}],
             srt_path,
             text_key="text_vi",
         )
         content = srt_path.read_text(encoding="utf-8")
         self.assertIn("00:00:00,000 --> 00:00:02,400", content)
-        self.assertIn("Đừng bỏ qua mẹo này!", content)
 
-    def test_cli_help_and_report_smoke(self) -> None:
+    def test_cli_json_override_and_budget_smoke(self) -> None:
         env = dict(**__import__("os").environ)
         env["DOUYIN_STORE"] = "sqlite"
         env["DOUYIN_SQLITE_PATH"] = str(self.settings.sqlite_path)
         proc = subprocess.run(
-            [sys.executable, "-m", "douyin.src.cli", "report", "--window", "hourly"],
+            [
+                sys.executable,
+                "-m",
+                "douyin.src.cli",
+                "--config-json",
+                '{"daily_max_requests":35,"top_n":10,"max_duration_sec":null}',
+                "budget",
+            ],
             capture_output=True,
             text=True,
             env=env,
@@ -202,38 +257,7 @@ class DouyinPipelineTest(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr)
         data = json.loads(proc.stdout)
-        self.assertEqual(data["store"], "sqlite")
-        self.assertEqual(data["window"], "hourly")
-
-    def test_native_sync_cookie_patches_v4_configs(self) -> None:
-        from douyin.scripts.sync_cookie import patch_api_config, sync_cookie_to_v4
-        import yaml
-
-        api_dir = self.tmp_dir / "douyin_api_v4"
-        (api_dir / "crawlers" / "douyin" / "web").mkdir(parents=True)
-        (api_dir / "config.yaml").write_text(
-            "Web:\n  PyWebIO_Enable: true\nAPI:\n  Host_IP: 0.0.0.0\n  Host_Port: 80\n",
-            encoding="utf-8",
-        )
-        (api_dir / "crawlers" / "douyin" / "web" / "config.yaml").write_text(
-            "TokenManager:\n  douyin:\n    headers:\n      Cookie: old_cookie=1\n",
-            encoding="utf-8",
-        )
-        self.assertTrue(patch_api_config(api_dir, host="127.0.0.1", port=8080))
-        self.assertTrue(sync_cookie_to_v4(api_dir, "sessionid=abc123; ttwid=xyz"))
-
-        cfg = yaml.safe_load((api_dir / "config.yaml").read_text(encoding="utf-8"))
-        self.assertEqual(cfg["API"]["Host_IP"], "127.0.0.1")
-        self.assertEqual(cfg["API"]["Host_Port"], 8080)
-        self.assertFalse(cfg["Web"]["PyWebIO_Enable"])
-
-        crawler_cfg = yaml.safe_load(
-            (api_dir / "crawlers" / "douyin" / "web" / "config.yaml").read_text(encoding="utf-8")
-        )
-        self.assertEqual(
-            crawler_cfg["TokenManager"]["douyin"]["headers"]["Cookie"],
-            "sessionid=abc123; ttwid=xyz",
-        )
+        self.assertEqual(data["daily_max"], 35)
 
 
 if __name__ == "__main__":

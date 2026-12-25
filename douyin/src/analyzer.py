@@ -1,4 +1,4 @@
-"""Tầng 2: Bộ chấm điểm chuẩn thuật toán Douyin theo khung Giờ (1h) - Ngày (24h) - Tuần (7d)."""
+"""Tầng 2: Bộ chấm điểm chuẩn thuật toán Douyin (1h / 24h / 7d), lọc không giới hạn trần thời lượng, dịch tiêu đề nhanh & phát hiện Bùng nổ lại."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ import json
 import math
 from pathlib import Path
 from typing import Any, Optional
+
+import httpx
 
 from .config import DouyinSettings
 from .supabase_store import BaseDouyinStore
@@ -60,7 +62,6 @@ def compute_window_velocity(
         dated.append((dt, float(snap.get("weighted_engagement", 0.0))))
     dated.sort(key=lambda x: x[0])
 
-    # Tìm snapshot gần mốc target_time nhất (ưu tiên mốc cũ hơn hoặc nằm trong cửa sổ)
     baseline: Optional[tuple[datetime, float]] = None
     for dt, val in dated:
         if dt <= target_time:
@@ -76,12 +77,21 @@ def compute_window_velocity(
         delta_e = max(0.0, current_e - e_base)
         return round(delta_e / delta_hours, 2)
 
-    # Nếu video mới gặp lần đầu (chưa có 2 snapshot): ước lượng theo tuổi video khi mới đăng
     if published_at is not None:
         age_hours = max(0.5, (now - published_at).total_seconds() / 3600.0)
         if age_hours <= window_hours * 1.5:
             return round(current_e / age_hours, 2)
     return 0.0
+
+
+def detect_breakout(snapshots: list[dict[str, Any]], current_e: float, multiplier: float = 2.5) -> bool:
+    """Phát hiện video từng quét trước đó nhưng vừa phất lên gấp >= multiplier lần."""
+    if len(snapshots) < 2 or current_e <= 0:
+        return False
+    earliest_e = float(snapshots[0].get("weighted_engagement") or 0.0)
+    if earliest_e <= 0:
+        return False
+    return (current_e / earliest_e) >= max(1.5, float(multiplier))
 
 
 def score_video(
@@ -91,7 +101,7 @@ def score_video(
     *,
     now: Optional[datetime] = None,
 ) -> dict[str, Any]:
-    """Tính toàn bộ chỉ số thuật toán cho một video Douyin."""
+    """Tính toàn bộ chỉ số thuật toán cho một video Douyin (hỗ trợ max_duration_sec=None không giới hạn trần)."""
     now = now or datetime.now(timezone.utc)
     weights = scoring_cfg.get("weights") or {}
     comp = scoring_cfg.get("composite_weights") or {}
@@ -109,12 +119,14 @@ def score_video(
     v_24h = compute_window_velocity(snapshots, current_e, now, 24.0, published_at)
     v_7d = compute_window_velocity(snapshots, current_e, now, 168.0, published_at)
 
-    # Kênh nhỏ nổ view (tái tạo bảng 低粉爆款榜)
     low_fan_ratio = round(digg / max(followers, 1000), 4)
-    # Độ dính nội dung (tỷ lệ hành động sâu trên lượt tim)
     deep_engage_ratio = round((share + comment + collect) / max(digg, 1), 4)
+    breakout = detect_breakout(
+        snapshots,
+        current_e,
+        multiplier=float(thresholds.get("breakout_multiplier", 2.5)),
+    )
 
-    # Chuẩn hóa log cho các thành phần để tránh video siêu cũ đè bẹp video nhỏ mới nổ
     s_v1h = math.log1p(max(0.0, v_1h)) * 100.0
     s_v24h = math.log1p(max(0.0, v_24h)) * 100.0
     s_lfr = min(low_fan_ratio, 10.0) * 100.0
@@ -124,12 +136,14 @@ def score_video(
         s_v1h * float(comp.get("velocity_1h", 0.45))
         + s_v24h * float(comp.get("velocity_24h", 0.25))
         + s_lfr * float(comp.get("low_fan_bonus", 0.20))
-        + s_der * float(comp.get("deep_engage_bonus", 0.10)),
+        + s_der * float(comp.get("deep_engage_bonus", 0.10))
+        + (75.0 if breakout else 0.0),
         2,
     )
 
-    # Gắn nhãn tín hiệu để duyệt nhanh trên Telegram
     badges: list[str] = []
+    if breakout:
+        badges.append("🚀 Bùng nổ lại")
     if low_fan_ratio >= float(thresholds.get("low_fan_ratio_highlight", 0.5)):
         badges.append("🔥 Kênh nhỏ nổ view")
     if deep_engage_ratio >= float(thresholds.get("deep_engage_highlight", 0.12)):
@@ -137,20 +151,27 @@ def score_video(
     if v_1h >= 500:
         badges.append("⚡ Đang vọt 1h")
 
-    # Kiểm tra điều kiện đưa vào shortlist duyệt nhanh
-    min_digg = int(thresholds.get("min_digg_count", 500))
-    max_age_h = float(thresholds.get("max_video_age_hours", 168))
-    min_dur = int(thresholds.get("min_duration_sec", 12))
-    max_dur = int(thresholds.get("max_duration_sec", 180))
+    min_digg = int(thresholds.get("min_digg_count") or 0)
+    max_age_raw = thresholds.get("max_video_age_hours")
+    min_dur = int(thresholds.get("min_duration_sec") or 0)
+    max_dur_raw = thresholds.get("max_duration_sec")  # None = không giới hạn trần thời lượng!
+    lfr_min = float(thresholds.get("low_fan_ratio_min") or 0.0)
 
     age_ok = True
-    if published_at is not None:
+    if max_age_raw is not None and published_at is not None:
         age_hours = (now - published_at).total_seconds() / 3600.0
-        age_ok = age_hours <= max_age_h
+        age_ok = age_hours <= float(max_age_raw)
 
     dur = video.get("duration_seconds")
-    dur_ok = True if dur is None else (min_dur <= int(dur) <= max_dur)
-    eligible = digg >= min_digg and age_ok and dur_ok
+    dur_ok = True
+    if dur is not None:
+        dur_int = int(dur)
+        if dur_int < min_dur:
+            dur_ok = False
+        if max_dur_raw is not None and dur_int > int(max_dur_raw):
+            dur_ok = False
+
+    eligible = digg >= min_digg and low_fan_ratio >= lfr_min and age_ok and dur_ok
 
     return {
         "weighted_engagement": current_e,
@@ -160,9 +181,59 @@ def score_video(
         "low_fan_ratio": low_fan_ratio,
         "deep_engage_ratio": deep_engage_ratio,
         "viral_score": viral_score,
+        "breakout": breakout,
         "badges": badges,
         "eligible": eligible,
     }
+
+
+def translate_titles_batch(
+    videos: list[dict[str, Any]],
+    settings: DouyinSettings,
+) -> dict[str, str]:
+    """Dịch nhanh tiêu đề Trung -> Việt cho Top N video bằng 1 lượt gọi Gemini free trước khi gửi Telegram."""
+    if not videos or not settings.gemini_api_key:
+        return {}
+    need = [
+        {"aweme_id": str(v["aweme_id"]), "title": str(v.get("title") or "").strip()[:180]}
+        for v in videos
+        if not v.get("summary_vi") and str(v.get("title") or "").strip()
+    ]
+    if not need:
+        return {}
+    prompt = (
+        "Dịch nhanh các tiêu đề video Douyin sau sang tiếng Việt ngắn gọn, dễ hiểu, giữ đúng ý chính/hook (tối đa 16 từ mỗi câu).\n"
+        "Trả về DUY NHẤT một JSON object dạng {\"<aweme_id>\": \"<tiêu đề tiếng Việt>\"}.\n"
+        f"Danh sách:\n{json.dumps(need, ensure_ascii=False)}"
+    )
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{settings.gemini_model}:generateContent"
+    )
+    try:
+        with httpx.Client(timeout=35.0) as client:
+            resp = client.post(
+                url,
+                params={"key": settings.gemini_api_key},
+                json={
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
+                },
+            )
+            resp.raise_for_status()
+            body = resp.json()
+        raw_text = (
+            body.get("candidates", [{}])[0]
+            .get("content", {})
+            .get("parts", [{}])[0]
+            .get("text", "{}")
+        )
+        parsed = json.loads(raw_text)
+        if isinstance(parsed, dict):
+            return {str(k): str(v).strip()[:200] for k, v in parsed.items() if str(v).strip()}
+    except Exception:
+        pass
+    return {}
 
 
 def recompute_scores_and_shortlist(
@@ -171,7 +242,7 @@ def recompute_scores_and_shortlist(
     *,
     shortlist_limit: Optional[int] = None,
 ) -> list[dict[str, Any]]:
-    """Chấm điểm lại các video đang theo dõi và chọn Top video đủ chuẩn sang trạng thái shortlisted."""
+    """Chấm điểm lại toàn bộ kho ứng viên; tự nổi lại video bùng nổ mạnh nếu đang chờ chưa xem."""
     now = datetime.now(timezone.utc)
     since_7d = (now - timedelta(days=8)).isoformat()
     candidates = store.list_videos(
@@ -179,7 +250,7 @@ def recompute_scores_and_shortlist(
         limit=300,
     )
 
-    scored_eligible: list[dict[str, Any]] = []
+    pool: list[dict[str, Any]] = []
     for video in candidates:
         aweme_id = str(video["aweme_id"])
         snaps = store.get_snapshots_since(aweme_id, since_7d)
@@ -195,16 +266,31 @@ def recompute_scores_and_shortlist(
         }
         updated = store.update_video_fields(aweme_id, patch) or {**video, **patch}
         updated["_badges"] = metrics["badges"]
-        updated["_eligible"] = metrics["eligible"]
-        if metrics["eligible"] and updated.get("status") == "discovered":
-            scored_eligible.append(updated)
+        updated["_breakout"] = metrics["breakout"]
 
-    scored_eligible.sort(key=lambda x: float(x.get("viral_score") or 0), reverse=True)
-    top_n = shortlist_limit or int((settings.scoring_cfg.get("shortlist") or {}).get("hourly_top_n", 5))
+        status = str(updated.get("status") or "discovered")
+        # Cho vào Top đề xuất nếu: (1) video mới discovered đủ chuẩn, HOẶC (2) video chưa duyệt nhưng vừa Bùng nổ lại!
+        if metrics["eligible"] and (status == "discovered" or (status == "awaiting_review" and metrics["breakout"])):
+            pool.append(updated)
+
+    pool.sort(key=lambda x: float(x.get("viral_score") or 0), reverse=True)
+    top_n = shortlist_limit or int((settings.scoring_cfg.get("shortlist") or {}).get("top_n", 5))
+    selected = pool[:top_n]
+
+    # Dịch sẵn tiêu đề sang tiếng Việt bằng 1 lượt Gemini free nếu bật translate_titles
+    if selected and bool((settings.scoring_cfg.get("shortlist") or {}).get("translate_titles", True)):
+        vi_map = translate_titles_batch(selected, settings)
+        for item in selected:
+            aid = str(item["aweme_id"])
+            if aid in vi_map:
+                store.update_video_fields(aid, {"summary_vi": vi_map[aid]})
+                item["summary_vi"] = vi_map[aid]
+
     newly_shortlisted: list[dict[str, Any]] = []
-    for item in scored_eligible[:top_n]:
+    for item in selected:
         upd = store.update_video_fields(str(item["aweme_id"]), {"status": "shortlisted"}) or item
         upd["_badges"] = item.get("_badges", [])
+        upd["_breakout"] = item.get("_breakout", False)
         newly_shortlisted.append(upd)
     return newly_shortlisted
 
@@ -231,15 +317,14 @@ def generate_period_report(
         key=lambda v: (float(v.get("viral_score") or 0), float(v.get(vel_key) or 0)),
         reverse=True,
     )
-    top_n = int((settings.scoring_cfg.get("shortlist") or {}).get(f"{window}_top_n", 10))
+    top_n = max(10, int((settings.scoring_cfg.get("shortlist") or {}).get("top_n", 5)))
     top_videos = ranked[:top_n]
 
-    # Phân tích ngách & hashtag đang thắng trong khung thời gian
     niche_counter: Counter[str] = Counter()
     tag_counter: Counter[str] = Counter()
     author_scores: dict[str, dict[str, Any]] = {}
     for v in ranked[:60]:
-        niche_counter[str(v.get("niche") or "general")] += 1
+        niche_counter[str(v.get("niche") or "all")] += 1
         for tag in v.get("hashtags") or []:
             tag_counter[str(tag)] += 1
         author = str(v.get("author_name") or "unknown")
@@ -283,7 +368,6 @@ def generate_period_report(
         "hot_terms": seen_words,
     }
 
-    # Xuất Markdown + JSON ra thư mục báo cáo để đẩy lên GitHub Cloud nếu cần
     target_dir = out_dir or (settings.workspace_dir / "reports")
     target_dir.mkdir(parents=True, exist_ok=True)
     stamp = now.strftime("%Y%m%d_%H%M")
@@ -300,7 +384,7 @@ def generate_period_report(
         "|---|---:|---:|---:|---|---:|---|---|",
     ]
     for v in top_videos:
-        title = str(v.get("title") or "").replace("|", " ").replace("\n", " ")[:60]
+        title = str(v.get("summary_vi") or v.get("title") or "").replace("|", " ").replace("\n", " ")[:65]
         md_lines.append(
             f"| `{v.get('short_code')}` | {v.get('viral_score', 0):.1f} | "
             f"{v.get(vel_key, 0):.0f}/h | {v.get('low_fan_ratio', 0):.2f} | "

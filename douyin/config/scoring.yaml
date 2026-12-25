@@ -1,30 +1,37 @@
-# Bộ trọng số chấm điểm chuẩn thuật toán Douyin theo khung Giờ (1h) - Ngày (24h) - Tuần (168h)
+# Bộ trọng số chuẩn thuật toán Douyin & giới hạn an toàn ngân sách TikHub
+# Mọi trường đều có thể override theo từng lượt bằng JSON của Muse AI (--config-json).
 
 weights:
   share: 5.0      # Chia sẻ là tín hiệu lan truyền mạnh nhất trên Douyin
-  comment: 3.0    # Bình luận phản ánh độ tranh luận / giữ chân
+  comment: 3.0    # Bình luận phản ánh độ giữ chân & tranh luận
   collect: 2.0    # Lưu/yêu thích phản ánh giá trị xem lại
   digg: 1.0       # Thả tim là tín hiệu nền
 
-# Trọng số tổng hợp điểm Viral tổng (0 -> vô hạn, dùng để xếp hạng Top)
+# Trọng số điểm Viral tổng hợp
 composite_weights:
-  velocity_1h: 0.45       # Gia tốc tăng trưởng 1 giờ gần nhất (bắt sóng nóng)
+  velocity_1h: 0.45       # Gia tốc tăng trưởng 1 giờ
   velocity_24h: 0.25      # Gia tốc 24 giờ
-  low_fan_bonus: 0.20     # Thưởng cực mạnh cho kênh nhỏ nổ view (Low-Fan Viral)
-  deep_engage_bonus: 0.10 # Thưởng tỷ lệ Share+Comment+Collect trên Like
+  low_fan_bonus: 0.20     # Thưởng kênh nhỏ nổ view (Low-Fan Viral)
+  deep_engage_bonus: 0.10 # Thưởng tỷ lệ Share+Comment+Collect / Like
 
-# Ngưỡng lọc tự động đưa vào danh sách đề xuất duyệt trên Telegram
+# Bộ lọc ứng viên gửi duyệt Telegram
 thresholds:
-  min_digg_count: 500           # Bỏ qua video quá ít tương tác
-  max_video_age_hours: 168      # Chỉ lấy video đăng trong 7 ngày gần nhất cho hàng đợi duyệt
-  min_duration_sec: 12          # Tránh clip quá ngắn khó dubbing
-  max_duration_sec: 180         # Tránh clip quá dài (> 3 phút)
+  min_digg_count: 500           # Bỏ qua clip tương tác quá thấp
+  max_video_age_hours: 168      # Mặc định lọc clip trong 7 ngày (đặt null để không giới hạn)
+  min_duration_sec: 10          # Bỏ qua clip quá ngắn (< 10s), đặt 0 để lấy tất cả
+  max_duration_sec: null        # KHÔNG giới hạn trần thời lượng (null = không chặn clip dài)
+  low_fan_ratio_min: 0.0        # Ngưỡng lọc cứng LFR (0.0 = không chặn)
   low_fan_ratio_highlight: 0.5  # LFR >= 0.5 gắn nhãn 🔥 Kênh nhỏ nổ view
-  deep_engage_highlight: 0.12   # DER >= 12% gắn nhãn 💎 Tương tác sâu
+  deep_engage_highlight: 0.12   # DER >= 12% gắn nhãn 💎 Share/Lưu cao
+  breakout_multiplier: 2.5      # Video chưa duyệt tăng >= 2.5x tương tác sẽ tự nổi lại kèm nhãn 🚀 Bùng nổ lại
 
-# Giới hạn số video gửi duyệt nhanh lên Telegram mỗi đợt
+# Cấu hình danh sách duyệt & hiển thị Telegram
 shortlist:
-  hourly_top_n: 5
-  daily_top_n: 10
-  weekly_top_n: 15
-  auto_download_shortlist: true   # Tự tải MP4 sạch (Tầng 3) trước khi gửi list duyệt nhanh
+  top_n: 5                      # Mặc định gửi Top 5 video mỗi đợt (Muse có thể truyền top_n: 10 qua JSON)
+  preview_mode: "video"         # "video" (phát thẳng MP4 trong Telegram + nút bấm) | "card" (ảnh bìa + nút) | "text"
+  translate_titles: true        # Tự dịch tiêu đề sang tiếng Việt bằng Gemini free trước khi gửi Telegram
+  lazy_download_after_approval: false  # false khi preview_mode="video" để đẩy MP4 preview; true nếu chỉ dùng card
+
+# Bảo vệ ví TikHub (chống lỗi vòng lặp đốt tiền)
+budget:
+  daily_max_requests: 25        # Trần request TikHub mỗi ngày (3 đợt quét + preview dư dùng, chạm trần tự dừng)

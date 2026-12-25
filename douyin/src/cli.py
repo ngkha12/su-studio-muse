@@ -1,4 +1,4 @@
-"""CLI điều phối toàn bộ pipeline Douyin (Tầng 1 -> 4 + giao diện cho Muse AI Tầng 5)."""
+"""CLI điều phối pipeline Douyin (TikHub-first -> Supabase -> Telegram 1 chạm -> Pre-Dubbing -> Muse AI)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,9 @@ import argparse
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import subprocess
 import sys
+import time
 from typing import Any, Optional
 
 from .analyzer import (
@@ -14,16 +16,29 @@ from .analyzer import (
     generate_period_report,
     recompute_scores_and_shortlist,
 )
-from .config import DouyinSettings
-from .douyin_client import DouyinClient
+from .config import DouyinSettings, parse_window_hours
+from .douyin_client import BudgetExceededError, TikHubClient
 from .predub import prepare_predub_bundle
 from .supabase_store import BaseDouyinStore, build_store
 from .telegram_approval import (
     poll_approval_commands,
-    send_cookie_expired_alert,
     send_preview_video,
     send_quick_review_list,
 )
+
+
+def _load_json_overrides(args: argparse.Namespace) -> dict[str, Any]:
+    merged: dict[str, Any] = {}
+    if getattr(args, "config_file", None):
+        raw = Path(args.config_file).read_text(encoding="utf-8")
+        loaded = json.loads(raw)
+        if isinstance(loaded, dict):
+            merged.update(loaded)
+    if getattr(args, "config_json", None):
+        loaded = json.loads(args.config_json)
+        if isinstance(loaded, dict):
+            merged.update(loaded)
+    return merged
 
 
 def _resolve_video(store: BaseDouyinStore, identifier: str) -> dict[str, Any]:
@@ -38,7 +53,7 @@ def _resolve_video(store: BaseDouyinStore, identifier: str) -> dict[str, Any]:
 
 def _download_one(
     store: BaseDouyinStore,
-    client: DouyinClient,
+    client: TikHubClient,
     settings: DouyinSettings,
     record: dict[str, Any],
 ) -> Path:
@@ -61,7 +76,6 @@ def _download_one(
             download_url=record.get("download_url"),
             dest_mp4=dest_mp4,
         )
-        # Trả về đúng trạng thái hợp lý sau khi tải xong
         next_status = "approved" if prev_status == "approved" else "shortlisted"
         store.update_video_fields(
             aweme_id,
@@ -76,59 +90,119 @@ def _download_one(
         raise
 
 
-def cmd_healthcheck(args: argparse.Namespace, settings: DouyinSettings) -> dict[str, Any]:
-    client = DouyinClient(settings)
+def _trigger_muse_hook(settings: DouyinSettings, bundles: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """Tùy chọn gọi ngay lệnh đánh thức Muse AI (MUSE_TRIGGER_CMD) khi có bundle predub_ready mới."""
+    if not bundles or not settings.muse_trigger_cmd:
+        return None
+    env = dict(**__import__("os").environ)
+    env["DOUYIN_READY_BUNDLES_JSON"] = json.dumps(bundles, ensure_ascii=False)
+    env["DOUYIN_READY_CODES"] = ",".join(str(b.get("short_code") or "") for b in bundles)
+    proc = subprocess.run(
+        settings.muse_trigger_cmd,
+        shell=True,
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=120,
+    )
+    return {
+        "cmd": settings.muse_trigger_cmd,
+        "returncode": proc.returncode,
+        "stdout": (proc.stdout or "")[:300],
+        "stderr": (proc.stderr or "")[:300],
+    }
+
+
+def cmd_healthcheck(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
+    client = TikHubClient(settings)
     health = client.check_health()
-    if args.alert_telegram and not health.get("cookie_valid"):
-        shot = Path(args.screenshot) if args.screenshot else None
-        try:
-            send_cookie_expired_alert(settings, health.get("detail") or "Cookie không hợp lệ.", screenshot_path=shot)
-            health["telegram_alert_sent"] = True
-        except Exception as exc:
-            health["telegram_alert_error"] = str(exc)
+    health["store_configured"] = "supabase" if settings.has_supabase_creds else "sqlite_fallback"
+    health["telegram_configured"] = bool(settings.telegram_bot_token and settings.telegram_chat_id)
+    health["groq_configured"] = bool(settings.groq_api_key)
+    health["gemini_configured"] = bool(settings.gemini_api_key)
     return health
 
 
-def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings) -> dict[str, Any]:
-    store = build_store(settings)
-    client = DouyinClient(settings)
-    weights = settings.scoring_cfg.get("weights") or {}
+def cmd_budget(_args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
+    client = TikHubClient(settings)
+    return client.budget.status()
 
-    hot_saved = 0
-    for board in settings.keywords_cfg.get("trending_boards") or ["hot"]:
-        terms = client.fetch_hot_board(str(board))
-        hot_saved += store.insert_hot_terms(terms)
+
+def cmd_tags(_args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
+    client = TikHubClient(settings)
+    tags = client.fetch_content_tags()
+    return {"count": len(tags), "tags": tags, "budget": client.budget.status()}
+
+
+def _resolve_crawl_plan(args: argparse.Namespace, settings: DouyinSettings, overrides: dict[str, Any]) -> tuple[list[int], list[str], str]:
+    slots = settings.keywords_cfg.get("slots") or {}
+    slot_name = str(overrides.get("slot") or getattr(args, "slot", "") or "").strip().lower()
+    slot_cfg = slots.get(slot_name) if slot_name in slots else {}
+
+    raw_windows = overrides.get("windows")
+    if raw_windows is None and "date_window" in overrides:
+        raw_windows = [overrides["date_window"]]
+    if raw_windows is None and getattr(args, "window", None):
+        raw_windows = [args.window]
+    if raw_windows is None:
+        raw_windows = slot_cfg.get("windows") or ["24h"]
+    if not isinstance(raw_windows, list):
+        raw_windows = [raw_windows]
+    windows = [parse_window_hours(w) for w in raw_windows]
+
+    raw_boards = overrides.get("billboards") or slot_cfg.get("billboards") or ["low_fan", "rising"]
+    if not isinstance(raw_boards, list):
+        raw_boards = [raw_boards]
+    billboards = [str(b).strip().lower() for b in raw_boards if str(b).strip()]
+
+    run_label = slot_name or (f"{windows[0]}h" if windows else "manual")
+    return windows, billboards, run_label
+
+
+def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dict[str, Any]) -> dict[str, Any]:
+    store = build_store(settings)
+    client = TikHubClient(settings)
+    weights = settings.scoring_cfg.get("weights") or {}
+    tk_cfg = settings.keywords_cfg.get("tikhub") or {}
+    short_cfg = settings.scoring_cfg.get("shortlist") or {}
+
+    windows, billboards, run_label = _resolve_crawl_plan(args, settings, overrides)
+    page_size = int(tk_cfg.get("page_size", 20))
+    keyword = str(tk_cfg.get("keyword") or "")
+    tags = tk_cfg.get("tags") or []
+    niche = str(settings.keywords_cfg.get("default_niche") or "all")
 
     seen_map: dict[str, dict[str, Any]] = {}
-    for kw in settings.keywords_cfg.get("keywords") or []:
-        query = str(kw.get("query") or "").strip()
-        if not query:
-            continue
-        videos = client.search_videos(
-            query,
-            niche=str(kw.get("niche") or settings.keywords_cfg.get("default_niche", "general")),
-            publish_time=int(kw.get("publish_time", 7)),
-            sort_type=int(kw.get("sort_type", 0)),
-            limit=int(kw.get("limit", 20)),
-        )
-        for v in videos:
-            seen_map[str(v["aweme_id"])] = v
+    hot_saved = 0
+    budget_hit = False
 
-    for ch in settings.channels_cfg.get("channels") or []:
-        if not ch.get("active"):
-            continue
-        sec_uid = str(ch.get("sec_user_id") or "").strip()
-        if not sec_uid:
-            continue
-        videos = client.fetch_channel_videos(
-            sec_uid,
-            niche=str(ch.get("niche") or "general"),
-            limit=int(ch.get("max_videos", 15)),
-        )
-        for v in videos:
-            seen_map[str(v["aweme_id"])] = v
+    try:
+        if "low_fan" in billboards:
+            for hours in windows:
+                vids = client.fetch_low_fan_billboard(
+                    date_window=hours,
+                    page=1,
+                    page_size=page_size,
+                    keyword=keyword,
+                    tags=tags,
+                    niche=niche,
+                )
+                for v in vids:
+                    seen_map[str(v["aweme_id"])] = v
 
+        if "rising" in billboards:
+            terms, vids = client.fetch_rising_hot(page=1, page_size=page_size, niche=niche)
+            hot_saved += store.insert_hot_terms(terms)
+            for v in vids:
+                seen_map[str(v["aweme_id"])] = v
+    except BudgetExceededError:
+        budget_hit = True
+
+    # Lưu snapshot chỉ cho các video chưa bị rejected/published
     for v in seen_map.values():
+        existing = store.get_video(str(v["aweme_id"]))
+        if existing and existing.get("status") in ("rejected", "published"):
+            continue
         e_score = compute_weighted_engagement(
             int(v.get("latest_digg_count", 0)),
             int(v.get("latest_comment_count", 0)),
@@ -151,52 +225,74 @@ def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings) -> dict[str, A
             }
         )
 
-    shortlist_limit = args.limit or int(
-        (settings.scoring_cfg.get("shortlist") or {}).get(f"{args.kind}_top_n", 5)
-    )
-    shortlisted = recompute_scores_and_shortlist(store, settings, shortlist_limit=shortlist_limit)
+    top_n = getattr(args, "limit", None) or int(short_cfg.get("top_n", 5))
+    shortlisted = recompute_scores_and_shortlist(store, settings, shortlist_limit=top_n)
+
+    preview_mode = str(short_cfg.get("preview_mode", "video"))
+    lazy_dl = bool(short_cfg.get("lazy_download_after_approval", False))
+    should_download = getattr(args, "download_shortlist", False) or (preview_mode == "video" and not lazy_dl)
 
     downloaded_codes: list[str] = []
-    auto_dl = args.download_shortlist or bool(
-        (settings.scoring_cfg.get("shortlist") or {}).get("auto_download_shortlist", False)
-    )
-    if auto_dl and shortlisted:
+    if should_download and shortlisted:
         refreshed: list[dict[str, Any]] = []
         for item in shortlisted:
             try:
                 _download_one(store, client, settings, item)
                 downloaded_codes.append(str(item.get("short_code")))
-                refreshed.append(store.get_video(str(item["aweme_id"])) or item)
+                updated = store.get_video(str(item["aweme_id"])) or item
+                updated["_badges"] = item.get("_badges", [])
+                updated["_breakout"] = item.get("_breakout", False)
+                refreshed.append(updated)
+            except BudgetExceededError:
+                budget_hit = True
+                refreshed.append(item)
+                break
             except Exception:
                 refreshed.append(item)
         shortlisted = refreshed
 
-    tg_sent = False
-    if args.send_review and shortlisted:
-        send_quick_review_list(store, settings, videos=shortlisted, window=args.kind)
-        tg_sent = True
+    send_tg_override = overrides.get("send_telegram")
+    send_review = (
+        bool(send_tg_override)
+        if send_tg_override is not None
+        else bool(getattr(args, "send_review", False))
+    )
+    tg_result: Optional[dict[str, Any]] = None
+    if send_review and shortlisted:
+        tg_result = send_quick_review_list(
+            store,
+            settings,
+            videos=shortlisted,
+            window=run_label,
+            preview_mode=preview_mode,
+        )
 
-    run_status = "ok" if (seen_map or hot_saved > 0) else "partial"
+    run_kind = "weekly" if run_label == "weekly" else ("daily" if 24 in windows else "hourly")
+    run_status = "partial" if budget_hit else ("ok" if (seen_map or hot_saved > 0) else "partial")
     store.log_crawl_run(
-        run_kind=args.kind,
+        run_kind=run_kind,
         status=run_status,
         videos_seen=len(seen_map),
         shortlisted_count=len(shortlisted),
-        notes=f"hot_terms={hot_saved}; downloaded={len(downloaded_codes)}; tg_review={tg_sent}",
+        notes=f"slot={run_label}; windows={windows}; hot={hot_saved}; dl={len(downloaded_codes)}; mode={preview_mode}",
     )
 
     return {
         "store": store.backend_name,
-        "kind": args.kind,
+        "slot": run_label,
+        "windows_hours": windows,
+        "billboards": billboards,
         "hot_terms_saved": hot_saved,
         "videos_crawled": len(seen_map),
         "shortlisted": [str(v.get("short_code")) for v in shortlisted],
         "downloaded": downloaded_codes,
-        "telegram_review_sent": tg_sent,
+        "telegram_review": tg_result,
+        "budget": client.budget.status(),
+        "budget_hit": budget_hit,
     }
 
 
-def cmd_report(args: argparse.Namespace, settings: DouyinSettings) -> dict[str, Any]:
+def cmd_report(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
     store = build_store(settings)
     report = generate_period_report(store, settings, window=args.window)
     return {
@@ -209,23 +305,28 @@ def cmd_report(args: argparse.Namespace, settings: DouyinSettings) -> dict[str, 
     }
 
 
-def cmd_download(args: argparse.Namespace, settings: DouyinSettings) -> dict[str, Any]:
+def cmd_download(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
     store = build_store(settings)
-    client = DouyinClient(settings)
+    client = TikHubClient(settings)
     rec = _resolve_video(store, args.target)
     mp4_path = _download_one(store, client, settings, rec)
     return {
         "aweme_id": rec["aweme_id"],
         "short_code": rec.get("short_code"),
         "mp4_path": str(mp4_path),
+        "budget": client.budget.status(),
     }
 
 
-def cmd_approval_send(args: argparse.Namespace, settings: DouyinSettings) -> dict[str, Any]:
+def cmd_approval_send(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
     store = build_store(settings)
-    client = DouyinClient(settings)
-    videos = store.list_videos(statuses=["shortlisted"], limit=args.limit)
-    if args.download_first:
+    client = TikHubClient(settings)
+    short_cfg = settings.scoring_cfg.get("shortlist") or {}
+    limit = args.limit or int(short_cfg.get("top_n", 5))
+    preview_mode = args.preview_mode or str(short_cfg.get("preview_mode", "video"))
+
+    videos = store.list_videos(statuses=["shortlisted"], limit=limit)
+    if (args.download_first or preview_mode == "video") and videos:
         refreshed = []
         for v in videos:
             try:
@@ -236,18 +337,29 @@ def cmd_approval_send(args: argparse.Namespace, settings: DouyinSettings) -> dic
         videos = refreshed
     if not videos:
         return {"sent": 0, "message": "Không có video nào ở trạng thái shortlisted."}
-    send_quick_review_list(store, settings, videos=videos, window=args.window)
-    return {"sent": len(videos), "codes": [v.get("short_code") for v in videos]}
+    res = send_quick_review_list(store, settings, videos=videos, window=args.window, preview_mode=preview_mode)
+    return {**res, "codes": [v.get("short_code") for v in videos]}
 
 
-def cmd_approval_poll(args: argparse.Namespace, settings: DouyinSettings) -> dict[str, Any]:
+def cmd_approval_poll(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
     store = build_store(settings)
-    return poll_approval_commands(store, settings, notify=not args.no_notify)
+    if args.watch:
+        while True:
+            try:
+                res = poll_approval_commands(store, settings, notify=not args.no_notify, long_poll_timeout=25)
+                if res["approved"] or res["rejected"]:
+                    print(json.dumps(res, ensure_ascii=False), flush=True)
+            except KeyboardInterrupt:
+                return {"status": "stopped"}
+            except Exception as exc:
+                print(json.dumps({"poll_error": str(exc)}, ensure_ascii=False), file=sys.stderr, flush=True)
+                time.sleep(5)
+    return poll_approval_commands(store, settings, notify=not args.no_notify, long_poll_timeout=0)
 
 
 def _run_predub_for_record(
     store: BaseDouyinStore,
-    client: DouyinClient,
+    client: TikHubClient,
     settings: DouyinSettings,
     rec: dict[str, Any],
     *,
@@ -282,18 +394,18 @@ def _run_predub_for_record(
     return res
 
 
-def cmd_predub(args: argparse.Namespace, settings: DouyinSettings) -> dict[str, Any]:
+def cmd_predub(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
     store = build_store(settings)
-    client = DouyinClient(settings)
+    client = TikHubClient(settings)
     rec = _resolve_video(store, args.target)
     return _run_predub_for_record(
         store, client, settings, rec, generate_draft_tts=not args.no_draft_tts
     )
 
 
-def cmd_run_approved(args: argparse.Namespace, settings: DouyinSettings) -> dict[str, Any]:
+def cmd_run_approved(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
     store = build_store(settings)
-    client = DouyinClient(settings)
+    client = TikHubClient(settings)
 
     poll_result: dict[str, list[str]] = {"approved": [], "rejected": []}
     if not args.skip_poll and settings.telegram_bot_token and settings.telegram_chat_id:
@@ -325,14 +437,17 @@ def cmd_run_approved(args: argparse.Namespace, settings: DouyinSettings) -> dict
             )
             errors.append({"short_code": str(rec.get("short_code")), "error": str(exc)})
 
+    hook_res = _trigger_muse_hook(settings, bundles)
     return {
         "polled": poll_result,
         "ready_for_dub": bundles,
+        "muse_hook": hook_res,
         "errors": errors,
+        "budget": client.budget.status(),
     }
 
 
-def cmd_preview_send(args: argparse.Namespace, settings: DouyinSettings) -> dict[str, Any]:
+def cmd_preview_send(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
     store = build_store(settings)
     rec = _resolve_video(store, args.target)
     mp4 = Path(args.mp4)
@@ -345,7 +460,7 @@ def cmd_preview_send(args: argparse.Namespace, settings: DouyinSettings) -> dict
     }
 
 
-def cmd_mark_published(args: argparse.Namespace, settings: DouyinSettings) -> dict[str, Any]:
+def cmd_mark_published(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
     store = build_store(settings)
     rec = _resolve_video(store, args.target)
     tid = str(args.tiktok_video_id).strip()
@@ -363,28 +478,31 @@ def cmd_mark_published(args: argparse.Namespace, settings: DouyinSettings) -> di
     }
 
 
-def cmd_run_cycle(args: argparse.Namespace, settings: DouyinSettings) -> dict[str, Any]:
-    """Chu kỳ tự động khép kín cho Muse AI: check cookie -> duyệt lệnh -> chạy Tầng 4 -> quét mới -> tải Tầng 3 -> gửi list duyệt."""
-    health = cmd_healthcheck(
-        argparse.Namespace(alert_telegram=args.alert_cookie, screenshot=None),
-        settings,
-    )
+def cmd_run_slot(args: argparse.Namespace, settings: DouyinSettings, overrides: dict[str, Any]) -> dict[str, Any]:
+    """Chạy trọn 1 đợt trong lịch 3 video/ngày (morning / noon / afternoon / weekly)."""
     approved_res = cmd_run_approved(
         argparse.Namespace(limit=5, skip_poll=False, no_draft_tts=args.no_draft_tts),
         settings,
+        overrides,
     )
     crawl_res = cmd_crawl(
         argparse.Namespace(
-            kind=args.window,
+            slot=args.slot,
+            window=None,
             limit=None,
-            download_shortlist=True,
+            download_shortlist=False,
             send_review=not args.no_telegram,
         ),
         settings,
+        overrides,
     )
-    report_res = cmd_report(argparse.Namespace(window=args.window), settings)
+    report_res = None
+    if args.slot in ("morning", "afternoon", "weekly"):
+        win = "weekly" if args.slot == "weekly" else "daily"
+        report_res = cmd_report(argparse.Namespace(window=win), settings, overrides)
+
     return {
-        "health": health,
+        "slot": args.slot,
         "approved_processed": approved_res,
         "crawl": crawl_res,
         "report": report_res,
@@ -394,19 +512,35 @@ def cmd_run_cycle(args: argparse.Namespace, settings: DouyinSettings) -> dict[st
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m douyin.src.cli",
-        description="Pipeline săn trend Douyin -> Supabase -> Duyệt Telegram -> Pre-Dubbing cho Muse AI",
+        description="Pipeline săn trend Douyin (TikHub-first -> Supabase -> Telegram 1 chạm -> Pre-Dubbing cho Muse AI)",
+    )
+    parser.add_argument(
+        "--config-json",
+        default=None,
+        help="Chuỗi JSON ghi đè mọi thiết lập mặc định (vd '{\"top_n\":10,\"max_duration_sec\":null}')",
+    )
+    parser.add_argument(
+        "--config-file",
+        default=None,
+        help="Đường dẫn file JSON ghi đè thiết lập cho lượt chạy này",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_hc = sub.add_parser("healthcheck", help="Kiểm tra local Douyin API và độ tươi Cookie")
-    p_hc.add_argument("--alert-telegram", action="store_true")
-    p_hc.add_argument("--screenshot", default=None, help="Đường dẫn ảnh QR GUI gửi kèm cảnh báo")
+    sub.add_parser("healthcheck", help="Kiểm tra TIKHUB_API_KEY, số dư, ngân sách ngày & cấu hình")
+    sub.add_parser("budget", help="Xem số request TikHub đã dùng và còn lại hôm nay")
+    sub.add_parser("tags", help="Lấy danh sách mã ngành hàng (tags) của Douyin Billboard")
 
-    p_cr = sub.add_parser("crawl", help="Tầng 1 & 2: Quét hot/từ khóa/kênh, lưu snapshot và chấm điểm")
-    p_cr.add_argument("--kind", choices=["hourly", "daily", "weekly", "manual"], default="hourly")
-    p_cr.add_argument("--limit", type=int, default=None)
-    p_cr.add_argument("--download-shortlist", action="store_true", help="Tự tải MP4 không logo cho Top shortlist")
-    p_cr.add_argument("--send-review", action="store_true", help="Gửi list duyệt nhanh lên Telegram")
+    p_cr = sub.add_parser("crawl", help="Tầng 1 & 2: Kéo TikHub Billboard, lưu Supabase, chấm điểm & gửi duyệt")
+    p_cr.add_argument("--slot", choices=["morning", "noon", "afternoon", "weekly"], default=None)
+    p_cr.add_argument("--window", default=None, help="Khung giờ tùy chọn: 1h, 24h, 72h, 168h")
+    p_cr.add_argument("--limit", type=int, default=None, help="Ghi đè top_n video gửi duyệt")
+    p_cr.add_argument("--download-shortlist", action="store_true", help="Ép tải MP4 trước khi gửi duyệt")
+    p_cr.add_argument("--send-review", action="store_true", help="Gửi thẻ/video duyệt nhanh lên Telegram")
+
+    p_sl = sub.add_parser("run-slot", help="Chạy trọn 1 đợt trong lịch 3 video/ngày (morning/noon/afternoon/weekly)")
+    p_sl.add_argument("slot", choices=["morning", "noon", "afternoon", "weekly"])
+    p_sl.add_argument("--no-telegram", action="store_true")
+    p_sl.add_argument("--no-draft-tts", action="store_true")
 
     p_rp = sub.add_parser("report", help="Xuất báo cáo phân tích video/kênh/format theo khung giờ-ngày-tuần")
     p_rp.add_argument("--window", choices=["hourly", "daily", "weekly"], default="daily")
@@ -414,13 +548,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_dl = sub.add_parser("download", help="Tầng 3: Tải MP4 gốc không logo cho một mã DY-XXXXXX / aweme_id")
     p_dl.add_argument("target")
 
-    p_as = sub.add_parser("approval-send", help="Gửi danh sách video shortlisted lên Telegram để duyệt nhanh")
-    p_as.add_argument("--window", choices=["hourly", "daily", "weekly"], default="hourly")
-    p_as.add_argument("--limit", type=int, default=5)
+    p_as = sub.add_parser("approval-send", help="Gửi danh sách video shortlisted lên Telegram kèm nút bấm")
+    p_as.add_argument("--window", default="morning")
+    p_as.add_argument("--limit", type=int, default=None)
+    p_as.add_argument("--preview-mode", choices=["video", "card", "text"], default=None)
     p_as.add_argument("--download-first", action="store_true")
 
-    p_ap = sub.add_parser("approval-poll", help="Đọc lệnh /ok và /skip từ Telegram để cập nhật Supabase")
+    p_ap = sub.add_parser("approval-poll", help="Đọc nút bấm 1 chạm & lệnh /ok, /skip từ Telegram")
     p_ap.add_argument("--no-notify", action="store_true")
+    p_ap.add_argument("--watch", action="store_true", help="Lắng nghe liên tục (long-polling, phản hồi sau 1-2 giây)")
 
     p_pd = sub.add_parser("predub", help="Tầng 4: Tách BGM + bóc thoại + dịch nén câu SRT cho một video")
     p_pd.add_argument("target")
@@ -440,12 +576,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_mp.add_argument("target")
     p_mp.add_argument("tiktok_video_id")
 
-    p_cy = sub.add_parser("run-cycle", help="Chạy trọn chu kỳ tự động cho cron của Muse AI")
-    p_cy.add_argument("--window", choices=["hourly", "daily", "weekly"], default="hourly")
-    p_cy.add_argument("--alert-cookie", action="store_true")
-    p_cy.add_argument("--no-telegram", action="store_true")
-    p_cy.add_argument("--no-draft-tts", action="store_true")
-
     return parser
 
 
@@ -453,11 +583,16 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     settings = DouyinSettings()
+    overrides = _load_json_overrides(args)
+    settings.apply_json_overrides(overrides)
     settings.ensure_dirs()
 
     handlers = {
         "healthcheck": cmd_healthcheck,
+        "budget": cmd_budget,
+        "tags": cmd_tags,
         "crawl": cmd_crawl,
+        "run-slot": cmd_run_slot,
         "report": cmd_report,
         "download": cmd_download,
         "approval-send": cmd_approval_send,
@@ -466,10 +601,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         "run-approved": cmd_run_approved,
         "preview-send": cmd_preview_send,
         "mark-published": cmd_mark_published,
-        "run-cycle": cmd_run_cycle,
     }
     try:
-        output = handlers[args.command](args, settings)
+        output = handlers[args.command](args, settings, overrides)
         print(json.dumps(output, ensure_ascii=False, indent=2))
         return 0
     except Exception as exc:

@@ -1,7 +1,8 @@
-"""Quản lý cấu hình YAML và biến môi trường cho pipeline Douyin."""
+"""Quản lý cấu hình YAML, biến môi trường và JSON override cho pipeline Douyin (TikHub-first)."""
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
@@ -16,7 +17,7 @@ CONFIG_DIR = DOUYIN_DIR / "config"
 WORKSPACE_DIR = DOUYIN_DIR / "workspace"
 STATE_DIR = DOUYIN_DIR / "state"
 
-# Nạp .env ở thư mục gốc Su Studio trước, sau đó ghi đè bằng douyin/.env nếu có
+# Nạp .env gốc của Su Studio trước, sau đó ghi đè bằng douyin/.env nếu có
 if (REPO_ROOT / ".env").exists():
     load_dotenv(REPO_ROOT / ".env", override=False)
 if (DOUYIN_DIR / ".env").exists():
@@ -30,30 +31,45 @@ def _load_yaml(path: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def parse_window_hours(raw: Any) -> int:
+    """Chuẩn hóa nhãn khung thời gian ('1h', '24h', '72h', '168h', 'daily', 'weekly', 24...) sang số giờ TikHub."""
+    if isinstance(raw, (int, float)):
+        val = int(raw)
+        if val in (1, 24, 72, 168):
+            return val
+        if val <= 6:
+            return 1
+        if val <= 36:
+            return 24
+        if val <= 96:
+            return 72
+        return 168
+    s = str(raw or "24h").strip().lower()
+    mapping = {
+        "1": 1, "1h": 1, "hour": 1, "hourly": 1,
+        "24": 24, "24h": 24, "1d": 24, "day": 24, "daily": 24,
+        "72": 72, "72h": 72, "3d": 72,
+        "168": 168, "168h": 168, "7d": 168, "week": 168, "weekly": 168,
+    }
+    if s in mapping:
+        return mapping[s]
+    digits = "".join(ch for ch in s if ch.isdigit())
+    return parse_window_hours(int(digits)) if digits else 24
+
+
 @dataclass
 class DouyinSettings:
-    """Thiết lập runtime cho toàn bộ pipeline Douyin."""
+    """Thiết lập runtime cho toàn bộ pipeline Douyin (TikHub -> Supabase -> Telegram -> Pre-Dubbing)."""
 
     douyin_dir: Path = DOUYIN_DIR
     workspace_dir: Path = WORKSPACE_DIR
     state_dir: Path = STATE_DIR
 
-    # Tầng 1: Self-hosted Douyin_TikTok_Download_API (v4 cổng 8080 hoặc v5 cổng 8000 + X-API-Key)
-    douyin_api_base: str = field(
-        default_factory=lambda: os.getenv("DOUYIN_API_BASE", "http://127.0.0.1:8080").rstrip("/")
+    # Tầng 1: TikHub API (không cần nick Douyin, không cần Cookie, không cần Docker)
+    tikhub_api_base: str = field(
+        default_factory=lambda: os.getenv("TIKHUB_API_BASE", "https://api.tikhub.io").rstrip("/")
     )
-    douyin_api_key: str = field(default_factory=lambda: os.getenv("DOUYIN_API_KEY", "").strip())
-    douyin_cookie: str = field(default_factory=lambda: os.getenv("DOUYIN_COOKIE", "").strip())
-    douyin_cookie_file: Path = field(
-        default_factory=lambda: Path(
-            os.getenv("DOUYIN_COOKIE_FILE", str(STATE_DIR / "douyin_cookie.txt"))
-        )
-    )
-    douyin_storage_state: Path = field(
-        default_factory=lambda: Path(
-            os.getenv("DOUYIN_STORAGE_STATE", str(STATE_DIR / "douyin_state.json"))
-        )
-    )
+    tikhub_api_key: str = field(default_factory=lambda: os.getenv("TIKHUB_API_KEY", "").strip())
 
     # Tầng 2: Supabase (tái sử dụng đúng chuẩn auth của Su Studio Muse)
     store_backend: str = field(default_factory=lambda: os.getenv("DOUYIN_STORE", "auto").lower())
@@ -70,9 +86,12 @@ class DouyinSettings:
         )
     )
 
-    # Tầng duyệt nhanh & cảnh báo Telegram
+    # Tầng duyệt nhanh & preview Telegram (dùng chung bot Su Studio)
     telegram_bot_token: str = field(default_factory=lambda: os.getenv("TELEGRAM_BOT_TOKEN", "").strip())
     telegram_chat_id: str = field(default_factory=lambda: os.getenv("TELEGRAM_CHAT_ID", "").strip())
+
+    # Hook đánh thức Muse AI ngay khi Tầng 4 hoàn thành (tùy chọn)
+    muse_trigger_cmd: str = field(default_factory=lambda: os.getenv("MUSE_TRIGGER_CMD", "").strip())
 
     # Tầng 4: Pre-Dubbing 0đ (Groq Whisper free + Gemini free + Demucs/Edge-TTS)
     groq_api_key: str = field(default_factory=lambda: os.getenv("GROQ_API_KEY", "").strip())
@@ -88,12 +107,12 @@ class DouyinSettings:
         not in {"0", "false", "no", "off"}
     )
 
-    # Cấu hình YAML
-    keywords_cfg: dict[str, Any] = field(default_factory=lambda: _load_yaml(CONFIG_DIR / "keywords.yaml"))
+    # Cấu hình YAML mặc định (được deep-copy để JSON override không ảnh hưởng lẫn nhau)
+    keywords_cfg: dict[str, Any] = field(default_factory=lambda: copy.deepcopy(_load_yaml(CONFIG_DIR / "keywords.yaml")))
     channels_cfg: dict[str, Any] = field(
-        default_factory=lambda: _load_yaml(CONFIG_DIR / "seed_channels.yaml")
+        default_factory=lambda: copy.deepcopy(_load_yaml(CONFIG_DIR / "seed_channels.yaml"))
     )
-    scoring_cfg: dict[str, Any] = field(default_factory=lambda: _load_yaml(CONFIG_DIR / "scoring.yaml"))
+    scoring_cfg: dict[str, Any] = field(default_factory=lambda: copy.deepcopy(_load_yaml(CONFIG_DIR / "scoring.yaml")))
 
     def ensure_dirs(self) -> None:
         """Tạo sẵn các thư mục làm việc cục bộ trên VM."""
@@ -112,29 +131,66 @@ class DouyinSettings:
         has_auth = bool(self.muse_connector_key) or bool(self.muse_email and self.muse_password)
         return bool(self.supabase_url and self.supabase_publishable_key and has_auth)
 
-    def resolve_cookie(self) -> str:
-        """Đọc chuỗi Cookie Douyin theo thứ tự ưu tiên: env -> cookie file -> Playwright storage_state."""
-        if self.douyin_cookie:
-            return self.douyin_cookie
-        if self.douyin_cookie_file.exists():
-            raw = self.douyin_cookie_file.read_text(encoding="utf-8").strip()
-            if raw:
-                return raw
-        if self.douyin_storage_state.exists():
-            import json
+    @property
+    def daily_max_requests(self) -> int:
+        return int((self.scoring_cfg.get("budget") or {}).get("daily_max_requests", 25))
 
-            try:
-                state = json.loads(self.douyin_storage_state.read_text(encoding="utf-8"))
-                cookies = state.get("cookies") or []
-                pairs = [
-                    f"{c['name']}={c['value']}"
-                    for c in cookies
-                    if isinstance(c, dict)
-                    and "douyin.com" in str(c.get("domain", ""))
-                    and c.get("name")
-                ]
-                if pairs:
-                    return "; ".join(pairs)
-            except Exception:
-                pass
-        return ""
+    def apply_json_overrides(self, overrides: dict[str, Any]) -> None:
+        """Cho phép Muse AI ghi đè linh hoạt mọi tham số qua --config-json hoặc --config-file."""
+        if not isinstance(overrides, dict):
+            return
+
+        tk = self.keywords_cfg.setdefault("tikhub", {})
+        sc_weights = self.scoring_cfg.setdefault("weights", {})
+        sc_comp = self.scoring_cfg.setdefault("composite_weights", {})
+        sc_thresh = self.scoring_cfg.setdefault("thresholds", {})
+        sc_short = self.scoring_cfg.setdefault("shortlist", {})
+        sc_budget = self.scoring_cfg.setdefault("budget", {})
+
+        # Nhóm TikHub Billboard
+        if "page_size" in overrides and overrides["page_size"] is not None:
+            tk["page_size"] = max(1, min(50, int(overrides["page_size"])))
+        if "keyword" in overrides and overrides["keyword"] is not None:
+            tk["keyword"] = str(overrides["keyword"]).strip()
+        if "tags" in overrides and isinstance(overrides["tags"], list):
+            tk["tags"] = overrides["tags"]
+        if "niche" in overrides and overrides["niche"]:
+            self.keywords_cfg["default_niche"] = str(overrides["niche"]).strip()
+
+        # Nhóm trọng số thuật toán
+        if isinstance(overrides.get("weights"), dict):
+            for k, v in overrides["weights"].items():
+                if v is not None:
+                    sc_weights[k] = float(v)
+        if isinstance(overrides.get("composite_weights"), dict):
+            for k, v in overrides["composite_weights"].items():
+                if v is not None:
+                    sc_comp[k] = float(v)
+
+        # Nhóm bộ lọc (hỗ trợ tường minh null = không giới hạn cho max_duration_sec / max_video_age_hours)
+        for key in (
+            "min_digg_count",
+            "min_duration_sec",
+            "max_duration_sec",
+            "max_video_age_hours",
+            "low_fan_ratio_min",
+            "low_fan_ratio_highlight",
+            "deep_engage_highlight",
+            "breakout_multiplier",
+        ):
+            if key in overrides:
+                sc_thresh[key] = overrides[key]
+
+        # Nhóm shortlist & hiển thị Telegram
+        if "top_n" in overrides and overrides["top_n"] is not None:
+            sc_short["top_n"] = max(1, int(overrides["top_n"]))
+        if "preview_mode" in overrides and overrides["preview_mode"] in ("video", "card", "text"):
+            sc_short["preview_mode"] = overrides["preview_mode"]
+        if "translate_titles" in overrides and overrides["translate_titles"] is not None:
+            sc_short["translate_titles"] = bool(overrides["translate_titles"])
+        if "lazy_download_after_approval" in overrides and overrides["lazy_download_after_approval"] is not None:
+            sc_short["lazy_download_after_approval"] = bool(overrides["lazy_download_after_approval"])
+
+        # Nhóm ngân sách TikHub
+        if "daily_max_requests" in overrides and overrides["daily_max_requests"] is not None:
+            sc_budget["daily_max_requests"] = max(1, int(overrides["daily_max_requests"]))

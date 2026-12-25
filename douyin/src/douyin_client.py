@@ -1,8 +1,9 @@
-"""Tầng 1 & 3: Kết nối Douyin_TikTok_Download_API (self-host 0đ), kiểm tra Cookie và tải MP4 không logo."""
+"""Tầng 1 & 3: TikHub Douyin Billboard Client (không cần nick/Cookie/Docker) + Trần bảo vệ ngân sách + Tải MP4 sạch."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -10,15 +11,21 @@ from typing import Any, Optional
 
 import httpx
 
-from .config import DouyinSettings
+from .config import DouyinSettings, parse_window_hours
 
-DEFAULT_HEADERS = {
+VN_TZ = timezone(timedelta(hours=7))
+
+CDN_HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     ),
     "Referer": "https://www.douyin.com/",
 }
+
+
+class BudgetExceededError(RuntimeError):
+    """Ném ra khi đạt trần request TikHub trong ngày để chống đốt ví."""
 
 
 def _to_int(val: Any, default: int = 0) -> int:
@@ -51,7 +58,9 @@ def _extract_hashtags(title: str, raw_tags: Any = None) -> list[str]:
     if isinstance(raw_tags, list):
         for item in raw_tags:
             if isinstance(item, dict):
-                name = str(item.get("hashtag_name") or item.get("name") or "").strip()
+                name = str(
+                    item.get("hashtag_name") or item.get("name") or item.get("tag_name") or ""
+                ).strip()
             else:
                 name = str(item).strip()
             if name and name not in tags:
@@ -66,13 +75,16 @@ def _extract_hashtags(title: str, raw_tags: Any = None) -> list[str]:
 def normalize_aweme_item(
     raw: dict[str, Any],
     *,
-    niche: str = "general",
-    source_kind: str = "search",
+    niche: str = "all",
+    source_kind: str = "hot_board",
     source_query: str = "",
 ) -> Optional[dict[str, Any]]:
-    """Chuẩn hóa nhiều dạng payload JSON của Douyin_TikTok_Download_API về schema douyin_videos."""
+    """Chuẩn hóa mọi dạng payload từ TikHub (Billboard Low-Fan, Rising, App v3, Web) về schema douyin_videos."""
     item = raw.get("aweme_info") if isinstance(raw.get("aweme_info"), dict) else raw
-    aweme_id = str(item.get("aweme_id") or item.get("id") or "").strip()
+    if isinstance(item.get("aweme_detail"), dict):
+        item = item["aweme_detail"]
+
+    aweme_id = str(item.get("aweme_id") or item.get("item_id") or item.get("id") or "").strip()
     if not aweme_id.isdigit() or aweme_id.startswith("0"):
         return None
 
@@ -81,26 +93,33 @@ def normalize_aweme_item(
     video_obj = item.get("video") or {}
     music = item.get("music") or {}
 
-    title = str(item.get("desc") or item.get("title") or "").strip()
-    raw_duration = video_obj.get("duration") or item.get("duration")
+    title = str(
+        item.get("desc") or item.get("item_title") or item.get("title") or ""
+    ).strip()
+
+    raw_duration = video_obj.get("duration") or item.get("duration") or item.get("item_duration")
     duration_sec: Optional[int] = None
-    if raw_duration is not None:
+    if raw_duration is not None and raw_duration != "":
         dur_num = _to_int(raw_duration, 0)
         if dur_num > 1000:
             dur_num = max(1, round(dur_num / 1000))
         duration_sec = dur_num if dur_num > 0 else None
 
-    # Tìm URL phát/tải không watermark
+    # Tìm URL tải không watermark (ưu tiên bản play sạch)
     download_url: Optional[str] = None
-    for key in ("play_addr", "download_addr", "play_addr_h264"):
+    for key in ("play_addr", "play_addr_h264", "download_addr"):
         addr = video_obj.get(key)
         if isinstance(addr, dict):
             url_list = addr.get("url_list") or []
             if url_list:
                 download_url = str(url_list[0]).replace("playwm", "play")
                 break
-    if not download_url and isinstance(item.get("video_url"), str):
-        download_url = item["video_url"].strip()
+    if not download_url:
+        for direct_key in ("video_url", "play_url", "download_url"):
+            val = item.get(direct_key)
+            if isinstance(val, str) and val.startswith("http"):
+                download_url = val.strip().replace("playwm", "play")
+                break
 
     cover_url: Optional[str] = None
     for ckey in ("origin_cover", "cover", "dynamic_cover"):
@@ -108,279 +127,332 @@ def normalize_aweme_item(
         if isinstance(cobj, dict) and cobj.get("url_list"):
             cover_url = str(cobj["url_list"][0])
             break
+    if not cover_url:
+        for direct_cover in ("item_cover_url", "cover_url", "cover_img"):
+            val = item.get(direct_cover)
+            if isinstance(val, str) and val.startswith("http"):
+                cover_url = val.strip()
+                break
 
-    share_url = str(item.get("share_url") or "").strip()
+    share_url = str(item.get("share_url") or item.get("item_url") or "").strip()
     if not share_url.startswith("http"):
         share_url = f"https://www.douyin.com/video/{aweme_id}"
+
+    author_name = str(
+        author.get("nickname")
+        or author.get("unique_id")
+        or item.get("nick_name")
+        or item.get("author_name")
+        or ""
+    ).strip() or None
+
+    author_followers = _to_int(
+        author.get("follower_count")
+        or author.get("mplatform_followers_count")
+        or item.get("fans_cnt")
+        or item.get("follower_count")
+        or item.get("author_followers"),
+        0,
+    )
+
+    digg = _to_int(stats.get("digg_count") or item.get("digg_count") or item.get("like_cnt"), 0)
+    comment = _to_int(stats.get("comment_count") or item.get("comment_count") or item.get("comment_cnt"), 0)
+    collect = _to_int(
+        stats.get("collect_count")
+        or item.get("collect_count")
+        or item.get("collect_cnt")
+        or item.get("favorite_cnt"),
+        0,
+    )
+    share = _to_int(stats.get("share_count") or item.get("share_count") or item.get("share_cnt"), 0)
+    play = _to_int(stats.get("play_count") or item.get("play_count") or item.get("play_cnt"), 0)
 
     return {
         "aweme_id": aweme_id,
         "niche": niche,
         "source_kind": source_kind,
         "source_query": source_query or None,
-        "author_sec_uid": str(author.get("sec_uid") or "").strip() or None,
-        "author_name": str(author.get("nickname") or author.get("unique_id") or "").strip() or None,
-        "author_followers": _to_int(
-            author.get("follower_count") or author.get("mplatform_followers_count"), 0
-        ),
+        "author_sec_uid": str(author.get("sec_uid") or item.get("sec_uid") or "").strip() or None,
+        "author_name": author_name,
+        "author_followers": author_followers,
         "title": title,
-        "hashtags": _extract_hashtags(title, item.get("text_extra") or item.get("hashtags")),
-        "music_title": str(music.get("title") or "").strip() or None,
+        "hashtags": _extract_hashtags(title, item.get("text_extra") or item.get("hashtags") or item.get("tags")),
+        "music_title": str(music.get("title") or item.get("music_title") or "").strip() or None,
         "duration_seconds": duration_sec,
-        "published_at": _parse_publish_time(item.get("create_time") or item.get("published_at")),
+        "published_at": _parse_publish_time(
+            item.get("create_time") or item.get("publish_time") or item.get("published_at")
+        ),
         "share_url": share_url,
         "cover_url": cover_url,
         "download_url": download_url,
-        "latest_digg_count": _to_int(stats.get("digg_count") or item.get("digg_count"), 0),
-        "latest_comment_count": _to_int(stats.get("comment_count") or item.get("comment_count"), 0),
-        "latest_collect_count": _to_int(stats.get("collect_count") or item.get("collect_count"), 0),
-        "latest_share_count": _to_int(stats.get("share_count") or item.get("share_count"), 0),
-        "latest_play_count": _to_int(stats.get("play_count") or item.get("play_count"), 0),
+        "latest_digg_count": digg,
+        "latest_comment_count": comment,
+        "latest_collect_count": collect,
+        "latest_share_count": share,
+        "latest_play_count": play,
     }
 
 
-class DouyinClient:
-    """Client giao tiếp với Douyin_TikTok_Download_API tự host (và endpoint công khai dự phòng)."""
+class RequestBudgetGuard:
+    """Bộ đếm & khóa trần số request TikHub thành công theo từng ngày (giờ VN UTC+7)."""
+
+    def __init__(self, state_path: Path, daily_max: int) -> None:
+        self.state_path = state_path
+        self.daily_max = max(1, int(daily_max))
+
+    def _today_key(self) -> str:
+        return datetime.now(VN_TZ).strftime("%Y-%m-%d")
+
+    def _load(self) -> dict[str, Any]:
+        today = self._today_key()
+        if self.state_path.exists():
+            try:
+                data = json.loads(self.state_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and data.get("date") == today:
+                    return data
+            except Exception:
+                pass
+        return {"date": today, "used": 0, "history": []}
+
+    def _save(self, data: dict[str, Any]) -> None:
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        self.state_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def status(self) -> dict[str, Any]:
+        data = self._load()
+        used = int(data.get("used", 0))
+        return {
+            "date": data["date"],
+            "used": used,
+            "daily_max": self.daily_max,
+            "remaining": max(0, self.daily_max - used),
+        }
+
+    def ensure_available(self, cost: int = 1) -> None:
+        st = self.status()
+        if st["used"] + cost > self.daily_max:
+            raise BudgetExceededError(
+                f"Đã chạm trần ngân sách TikHub trong ngày {st['date']}: "
+                f"{st['used']}/{self.daily_max} request. "
+                "Tăng budget.daily_max_requests (hoặc truyền --config-json) nếu muốn gọi thêm."
+            )
+
+    def record(self, endpoint: str, *, cost: int = 1) -> dict[str, Any]:
+        data = self._load()
+        data["used"] = int(data.get("used", 0)) + cost
+        hist = list(data.get("history") or [])
+        hist.append({"at": datetime.now(VN_TZ).isoformat(), "endpoint": endpoint, "cost": cost})
+        data["history"] = hist[-100:]
+        self._save(data)
+        return self.status()
+
+
+class TikHubClient:
+    """Client TikHub Douyin Billboard + Video Downloader (tối ưu chi phí request)."""
 
     def __init__(self, settings: DouyinSettings) -> None:
         self.settings = settings
-        self.base_url = settings.douyin_api_base
-        self.api_key = settings.douyin_api_key
-        self.cookie = settings.resolve_cookie()
+        self.base_url = settings.tikhub_api_base
+        self.api_key = settings.tikhub_api_key
+        self.budget = RequestBudgetGuard(
+            settings.state_dir / "tikhub_budget.json",
+            daily_max=settings.daily_max_requests,
+        )
 
-    def _headers(self, *, include_api_key: bool = True) -> dict[str, str]:
-        headers = dict(DEFAULT_HEADERS)
-        if include_api_key and self.api_key:
-            headers["X-API-Key"] = self.api_key
-        if self.cookie:
-            headers["Cookie"] = self.cookie
-        return headers
+    def _auth_headers(self) -> dict[str, str]:
+        if not self.api_key:
+            raise ValueError(
+                "Thiếu TIKHUB_API_KEY trong .env / vault của Muse AI. "
+                "Lấy key tại https://tikhub.io rồi điền TIKHUB_API_KEY=..."
+            )
+        return {
+            "Authorization": f"Bearer {self.api_key}",
+            "Accept": "application/json",
+        }
+
+    def _request_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: Optional[dict[str, Any]] = None,
+        json_body: Optional[dict[str, Any]] = None,
+        billable: bool = True,
+    ) -> dict[str, Any]:
+        if billable:
+            self.budget.ensure_available(1)
+        url = f"{self.base_url}{path}"
+        with httpx.Client(timeout=35.0, follow_redirects=True) as client:
+            resp = client.request(
+                method,
+                url,
+                headers=self._auth_headers(),
+                params=params,
+                json=json_body,
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+        if billable:
+            self.budget.record(path, cost=1)
+        return payload if isinstance(payload, dict) else {"data": payload}
 
     def check_health(self) -> dict[str, Any]:
-        """Kiểm tra tình trạng local API và độ tươi của Cookie Douyin trước khi cào."""
-        result: dict[str, Any] = {
-            "api_reachable": False,
-            "cookie_present": bool(self.cookie),
-            "cookie_valid": False,
-            "hot_count": 0,
-            "detail": "",
+        """Kiểm tra TIKHUB_API_KEY, số dư ví (nếu endpoint hỗ trợ) và ngân sách request hôm nay (0đ)."""
+        out: dict[str, Any] = {
+            "provider": "tikhub",
+            "api_base": self.base_url,
+            "api_key_present": bool(self.api_key),
+            "budget": self.budget.status(),
+            "user_info": None,
+            "ok": False,
         }
+        if not self.api_key:
+            out["detail"] = "Chưa cấu hình TIKHUB_API_KEY."
+            return out
         try:
-            with httpx.Client(timeout=15.0) as client:
-                # 1. Thử chạm local self-hosted Douyin_TikTok_Download_API (cả v4 và v5)
-                for probe in ("/api/v1/health", "/docs", "/"):
-                    try:
-                        r = client.get(f"{self.base_url}{probe}", headers=self._headers())
-                        if r.status_code < 500:
-                            result["api_reachable"] = True
-                            break
-                    except httpx.HTTPError:
-                        continue
-
-                # 2. Thử kéo Hot Board
-                terms = self.fetch_hot_board("hot")
-                result["hot_count"] = len(terms)
-
-                # 3. Kiểm tra Cookie có còn dùng được cho truy vấn sâu không
-                if self.cookie:
-                    has_auth_key = any(
-                        k in self.cookie for k in ("sessionid", "sid_tt", "ttwid", "passport_csrf_token")
-                    )
-                    result["cookie_valid"] = has_auth_key and (
-                        result["api_reachable"] or result["hot_count"] > 0
-                    )
-                    if not has_auth_key:
-                        result["detail"] = "Cookie thiếu sessionid/ttwid — cần Muse AI mở GUI để đăng nhập lại."
-                else:
-                    result["detail"] = (
-                        "Chưa có DOUYIN_COOKIE hoặc state/douyin_state.json. "
-                        "Hot search công khai vẫn chạy được, nhưng search sâu/kênh cần đăng nhập GUI."
-                    )
-        except Exception as exc:
-            result["detail"] = f"Lỗi healthcheck: {exc}"
-        return result
-
-    def fetch_hot_board(self, board: str = "hot") -> list[dict[str, Any]]:
-        """Kéo bảng Hot Search Douyin (ưu tiên self-hosted API, dự phòng endpoint web công khai)."""
-        with httpx.Client(timeout=20.0, follow_redirects=True) as client:
-            # Nhánh 1: Self-hosted Evil0ctal/Douyin_TikTok_Download_API
-            for ep in (
-                f"{self.base_url}/api/v1/douyin/trending",
-                f"{self.base_url}/api/douyin/web/fetch_hot_search_list",
-            ):
-                try:
-                    resp = client.get(ep, params={"board": board}, headers=self._headers())
-                    if resp.status_code == 200:
-                        parsed = self._parse_hot_response(resp.json(), board)
-                        if parsed:
-                            return parsed
-                except Exception:
-                    continue
-
-            # Nhánh 2: Endpoint hotsearch công khai của Douyin (không gửi X-API-Key ra ngoài)
-            public_urls = [
-                "https://www.iesdouyin.com/web/api/v2/hotsearch/billboard/word/",
-                "https://www.douyin.com/aweme/v1/web/hot/search/list/?device_platform=webapp&aid=6383&channel=channel_pc_web&detail_list=1",
-            ]
-            for url in public_urls:
-                try:
-                    resp = client.get(url, headers=self._headers(include_api_key=False))
-                    if resp.status_code == 200:
-                        parsed = self._parse_hot_response(resp.json(), board)
-                        if parsed:
-                            return parsed
-                except Exception:
-                    continue
-        return []
-
-    def _parse_hot_response(self, payload: Any, board: str) -> list[dict[str, Any]]:
-        if not isinstance(payload, dict):
-            return []
-        data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
-        words = data.get("word_list") or data.get("trending_list") or data.get("items") or []
-        if not isinstance(words, list):
-            return []
-        out: list[dict[str, Any]] = []
-        for idx, item in enumerate(words):
-            if not isinstance(item, dict):
-                continue
-            word = str(item.get("word") or item.get("title") or "").strip()
-            if not word:
-                continue
-            out.append(
-                {
-                    "board": board,
-                    "rank_pos": _to_int(item.get("position") or item.get("rank"), idx + 1) or (idx + 1),
-                    "word": word,
-                    "hot_value": _to_int(item.get("hot_value") or item.get("score"), 0),
-                    "label": str(item.get("label") or item.get("word_type") or "").strip() or None,
-                    "sentence_id": str(item.get("sentence_id") or "").strip() or None,
-                }
+            info = self._request_json(
+                "GET",
+                "/api/v1/tikhub/user/get_user_info",
+                billable=False,
             )
+            data = info.get("data") if isinstance(info.get("data"), dict) else info
+            out["user_info"] = {
+                "email": data.get("email"),
+                "balance": data.get("balance"),
+                "free_credit": data.get("free_credit"),
+            }
+            out["ok"] = True
+            out["detail"] = "Kết nối TikHub OK — không cần nick Douyin hay Cookie."
+        except Exception as exc:
+            out["detail"] = f"Không kiểm tra được get_user_info: {exc}"
         return out
 
-    def search_videos(
-        self,
-        query: str,
-        *,
-        niche: str = "general",
-        publish_time: int = 7,
-        sort_type: int = 0,
-        limit: int = 20,
-    ) -> list[dict[str, Any]]:
-        """Tìm video theo từ khóa & khung thời gian (1 = 24h, 7 = 7 ngày) qua self-hosted API."""
-        endpoints = [
-            (
-                f"{self.base_url}/api/v1/douyin/search",
-                {"keyword": query, "count": limit, "sort_type": sort_type, "publish_time": publish_time},
-            ),
-            (
-                f"{self.base_url}/api/douyin/web/fetch_general_search_result",
-                {"keyword": query, "count": limit, "sort_type": sort_type, "publish_time": publish_time},
-            ),
-        ]
-        with httpx.Client(timeout=30.0, follow_redirects=True) as client:
-            for url, params in endpoints:
-                try:
-                    resp = client.get(url, params=params, headers=self._headers())
-                    if resp.status_code != 200:
-                        continue
-                    items = self._extract_video_list(resp.json())
-                    if items:
-                        normalized = [
-                            v
-                            for raw in items[:limit]
-                            if (
-                                v := normalize_aweme_item(
-                                    raw, niche=niche, source_kind="search", source_query=query
-                                )
-                            )
-                        ]
-                        if normalized:
-                            return normalized
-                except Exception:
-                    continue
-        return []
+    def fetch_content_tags(self) -> list[dict[str, Any]]:
+        """Lấy danh sách mã ngách (tags) của Douyin Billboard để cấu hình lọc theo ngành hàng."""
+        payload = self._request_json("GET", "/api/v1/douyin/billboard/fetch_content_tag")
+        return self._extract_items(payload)
 
-    def fetch_channel_videos(
+    def fetch_low_fan_billboard(
         self,
-        sec_user_id: str,
         *,
-        niche: str = "general",
-        limit: int = 15,
+        date_window: Any = 24,
+        page: int = 1,
+        page_size: int = 20,
+        keyword: str = "",
+        tags: Optional[list[Any]] = None,
+        niche: str = "all",
     ) -> list[dict[str, Any]]:
-        """Kéo danh sách video mới nhất của một kênh Douyin hạt giống."""
-        if not sec_user_id:
-            return []
-        endpoints = [
-            (
-                f"{self.base_url}/api/v1/douyin/user/posts",
-                {"sec_user_id": sec_user_id, "count": limit},
-            ),
-            (
-                f"{self.base_url}/api/douyin/web/fetch_user_post_videos",
-                {"sec_user_id": sec_user_id, "count": limit},
-            ),
-        ]
-        with httpx.Client(timeout=30.0, follow_redirects=True) as client:
-            for url, params in endpoints:
-                try:
-                    resp = client.get(url, params=params, headers=self._headers())
-                    if resp.status_code != 200:
-                        continue
-                    items = self._extract_video_list(resp.json())
-                    if items:
-                        normalized = [
-                            v
-                            for raw in items[:limit]
-                            if (
-                                v := normalize_aweme_item(
-                                    raw, niche=niche, source_kind="channel", source_query=sec_user_id
-                                )
-                            )
-                        ]
-                        if normalized:
-                            return normalized
-                except Exception:
-                    continue
-        return []
+        """Kéo Bảng Low-Fan Viral (低粉爆款榜) chuẩn thuật toán theo khung 1h / 24h / 72h / 168h."""
+        hours = parse_window_hours(date_window)
+        body: dict[str, Any] = {
+            "page": max(1, int(page)),
+            "page_size": max(1, min(50, int(page_size))),
+            "date_window": hours,
+            "keyword": keyword or "",
+            "tags": tags or [],
+        }
+        payload = self._request_json(
+            "POST",
+            "/api/v1/douyin/billboard/fetch_hot_total_low_fan_list",
+            json_body=body,
+        )
+        raw_items = self._extract_items(payload)
+        out: list[dict[str, Any]] = []
+        for raw in raw_items:
+            norm = normalize_aweme_item(
+                raw,
+                niche=niche,
+                source_kind="hot_board",
+                source_query=f"low_fan:{hours}h:{keyword or 'all'}",
+            )
+            if norm:
+                out.append(norm)
+        return out
 
-    def fetch_video_detail(self, aweme_id: str, share_url: str = "") -> Optional[dict[str, Any]]:
-        """Lấy lại chi tiết video mới nhất + link tải MP4 không logo."""
-        endpoints = [
-            (f"{self.base_url}/api/v1/douyin/video", {"aweme_id": aweme_id, "url": share_url}),
-            (f"{self.base_url}/api/hybrid/video_data", {"url": share_url or f"https://www.douyin.com/video/{aweme_id}", "minimal": "false"}),
-            (f"{self.base_url}/api/douyin/web/fetch_one_video", {"aweme_id": aweme_id}),
-        ]
-        with httpx.Client(timeout=25.0, follow_redirects=True) as client:
-            for url, params in endpoints:
-                try:
-                    resp = client.get(url, params=params, headers=self._headers())
-                    if resp.status_code != 200:
-                        continue
-                    body = resp.json()
-                    data = body.get("data") if isinstance(body, dict) else None
-                    cand = data.get("aweme_detail") if isinstance(data, dict) and data.get("aweme_detail") else data
-                    if isinstance(cand, dict):
-                        norm = normalize_aweme_item(cand, source_kind="manual")
-                        if norm:
-                            return norm
-                except Exception:
-                    continue
+    def fetch_rising_hot(
+        self,
+        *,
+        page: int = 1,
+        page_size: int = 20,
+        niche: str = "all",
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Kéo Bảng Rising Hot (上升热点榜) — trả về cả hot_terms và các video đính kèm (nếu có)."""
+        payload = self._request_json(
+            "GET",
+            "/api/v1/douyin/billboard/fetch_hot_rise_list",
+            params={"page": max(1, int(page)), "page_size": max(1, min(50, int(page_size)))},
+        )
+        raw_items = self._extract_items(payload)
+        hot_terms: list[dict[str, Any]] = []
+        videos: list[dict[str, Any]] = []
+
+        for idx, item in enumerate(raw_items):
+            word = str(item.get("word") or item.get("sentence") or item.get("title") or "").strip()
+            if word:
+                hot_terms.append(
+                    {
+                        "board": "rising",
+                        "rank_pos": _to_int(item.get("position") or item.get("rank"), idx + 1) or (idx + 1),
+                        "word": word,
+                        "hot_value": _to_int(item.get("hot_value") or item.get("score") or item.get("hot_score"), 0),
+                        "label": str(item.get("label") or item.get("word_type") or "").strip() or None,
+                        "sentence_id": str(item.get("sentence_id") or "").strip() or None,
+                    }
+                )
+            norm = normalize_aweme_item(
+                item, niche=niche, source_kind="hot_board", source_query="rising"
+            )
+            if norm:
+                videos.append(norm)
+            # Một số bản trả danh sách video con trong item['aweme_list'] hoặc item['video_list']
+            for sub_key in ("aweme_list", "video_list", "items"):
+                sub = item.get(sub_key)
+                if isinstance(sub, list):
+                    for child in sub:
+                        if isinstance(child, dict):
+                            cnorm = normalize_aweme_item(
+                                child,
+                                niche=niche,
+                                source_kind="hot_board",
+                                source_query=f"rising:{word[:30]}",
+                            )
+                            if cnorm:
+                                videos.append(cnorm)
+        return hot_terms, videos
+
+    def fetch_one_video(self, aweme_id: str) -> Optional[dict[str, Any]]:
+        """Lấy chi tiết & link tải MP4 không logo cho đúng 1 video (chỉ gọi khi link CDN chưa có/hết hạn)."""
+        for path in (
+            "/api/v1/douyin/app/v3/fetch_one_video",
+            "/api/v1/douyin/web/fetch_one_video",
+        ):
+            try:
+                payload = self._request_json("GET", path, params={"aweme_id": aweme_id})
+                data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+                norm = normalize_aweme_item(data, source_kind="manual", source_query=f"one:{aweme_id}")
+                if norm:
+                    return norm
+            except BudgetExceededError:
+                raise
+            except Exception:
+                continue
         return None
 
-    def _extract_video_list(self, payload: Any) -> list[dict[str, Any]]:
+    def _extract_items(self, payload: Any) -> list[dict[str, Any]]:
         if not isinstance(payload, dict):
             return []
         data = payload.get("data")
         if isinstance(data, list):
             return [x for x in data if isinstance(x, dict)]
         if isinstance(data, dict):
-            for key in ("aweme_list", "data", "items", "list", "videos"):
-                val = data.get(key)
-                if isinstance(val, list):
-                    return [x for x in val if isinstance(x, dict)]
-        for key in ("aweme_list", "items", "videos"):
+            # Lồng 2 lớp thường gặp ở Billboard: data.data.objs / data.objs / data.list / data.word_list
+            nested = data.get("data") if isinstance(data.get("data"), dict) else data
+            for container in (nested, data):
+                for key in ("objs", "list", "aweme_list", "word_list", "items", "trending_list", "data"):
+                    val = container.get(key)
+                    if isinstance(val, list):
+                        return [x for x in val if isinstance(x, dict)]
+        for key in ("objs", "list", "aweme_list", "word_list", "items"):
             val = payload.get(key)
             if isinstance(val, list):
                 return [x for x in val if isinstance(x, dict)]
@@ -394,35 +466,37 @@ class DouyinClient:
         dest_mp4: Path,
         download_url: Optional[str] = None,
     ) -> Path:
-        """Tầng 3: Tải MP4 không watermark qua link sạch -> self-hosted API -> yt-dlp fallback."""
+        """Tầng 3: Ưu tiên tải thẳng từ download_url có sẵn (0 req TikHub) -> gọi fetch_one_video (1 req) -> yt-dlp."""
         dest_mp4.parent.mkdir(parents=True, exist_ok=True)
 
-        candidate_urls: list[str] = []
+        def _try_stream(url: str) -> bool:
+            try:
+                with httpx.Client(timeout=120.0, follow_redirects=True) as client:
+                    with client.stream("GET", url, headers=CDN_HEADERS) as resp:
+                        if resp.status_code != 200:
+                            return False
+                        ct = resp.headers.get("content-type", "").lower()
+                        if "text/html" in ct:
+                            return False
+                        with dest_mp4.open("wb") as fh:
+                            for chunk in resp.iter_bytes(chunk_size=131072):
+                                fh.write(chunk)
+                return dest_mp4.exists() and dest_mp4.stat().st_size > 50_000
+            except Exception:
+                return False
+
+        # Bước 1: Thử link sẵn có từ Billboard (tốn 0 request TikHub!)
         if download_url and download_url.startswith("http"):
-            candidate_urls.append(download_url)
+            if _try_stream(download_url):
+                return dest_mp4
 
-        # Thử hỏi lại local API để lấy link tải mới nhất (link CDN Douyin hay hết hạn sau vài giờ)
-        fresh = self.fetch_video_detail(aweme_id, share_url)
-        if fresh and fresh.get("download_url"):
-            candidate_urls.insert(0, str(fresh["download_url"]))
+        # Bước 2: Gọi TikHub fetch_one_video (tốn 1 request) để lấy link không watermark mới nhất
+        if self.api_key:
+            fresh = self.fetch_one_video(aweme_id)
+            if fresh and fresh.get("download_url") and _try_stream(str(fresh["download_url"])):
+                return dest_mp4
 
-        with httpx.Client(timeout=120.0, follow_redirects=True) as client:
-            for url in candidate_urls:
-                try:
-                    with client.stream("GET", url, headers=self._headers(include_api_key=False)) as resp:
-                        if resp.status_code == 200:
-                            ct = resp.headers.get("content-type", "").lower()
-                            if "text/html" in ct:
-                                continue
-                            with dest_mp4.open("wb") as fh:
-                                for chunk in resp.iter_bytes(chunk_size=131072):
-                                    fh.write(chunk)
-                            if dest_mp4.exists() and dest_mp4.stat().st_size > 50_000:
-                                return dest_mp4
-                except Exception:
-                    continue
-
-        # Fallback cuối: yt-dlp (tự dùng cookie file nếu có)
+        # Bước 3: Fallback cuối bằng yt-dlp
         cmd = [
             "yt-dlp",
             "--no-playlist",
@@ -434,14 +508,14 @@ class DouyinClient:
             str(dest_mp4),
             share_url or f"https://www.douyin.com/video/{aweme_id}",
         ]
-        if self.cookie:
-            cmd.extend(["--add-header", f"Cookie:{self.cookie}"])
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
         if proc.returncode == 0 and dest_mp4.exists() and dest_mp4.stat().st_size > 50_000:
             return dest_mp4
 
         raise RuntimeError(
-            f"Không tải được video Douyin {aweme_id}. "
-            f"Hãy kiểm tra Docker Douyin_TikTok_Download_API hoặc cập nhật Cookie. "
-            f"Chi tiết yt-dlp: {(proc.stderr or '')[:240]}"
+            f"Không tải được video Douyin {aweme_id}. Kiểm tra TIKHUB_API_KEY hoặc ngân sách request hôm nay."
         )
+
+
+# Giữ alias tương thích ngược cho mọi import cũ
+DouyinClient = TikHubClient
