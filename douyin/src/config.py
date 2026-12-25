@@ -147,23 +147,34 @@ class DouyinSettings:
         sc_short = self.scoring_cfg.setdefault("shortlist", {})
         sc_budget = self.scoring_cfg.setdefault("budget", {})
 
-        # Nhóm preset series (ví dụ {"preset": "hoarder_clean"} hoặc {"preset": "street_food_stall"})
+        # Nhóm preset series (ví dụ {"preset": "extreme_clean"} hoặc {"preset": "street_food_stall"})
         preset_name = str(overrides.get("preset") or "").strip()
         if preset_name:
             preset_cfg = (self.keywords_cfg.get("presets") or {}).get(preset_name)
             if isinstance(preset_cfg, dict):
                 if isinstance(preset_cfg.get("tags"), list):
                     tk["tags"] = copy.deepcopy(preset_cfg["tags"])
-                if "keyword" in preset_cfg:
-                    tk["keyword"] = str(preset_cfg["keyword"] or "").strip()
+                if isinstance(preset_cfg.get("search_keywords"), list):
+                    tk["search_keywords"] = list(preset_cfg["search_keywords"])
+                for pkey in ("keyword", "filter_duration", "sort_type", "publish_time"):
+                    if pkey in preset_cfg:
+                        tk[pkey] = str(preset_cfg[pkey] or "").strip()
                 if preset_cfg.get("niche"):
                     self.keywords_cfg["default_niche"] = str(preset_cfg["niche"]).strip()
 
-        # Nhóm TikHub Billboard
+        # Nhóm TikHub Search & Billboard
         if "page_size" in overrides and overrides["page_size"] is not None:
             tk["page_size"] = max(1, min(50, int(overrides["page_size"])))
         if "keyword" in overrides and overrides["keyword"] is not None:
             tk["keyword"] = str(overrides["keyword"]).strip()
+        if "search_keywords" in overrides and isinstance(overrides["search_keywords"], list):
+            tk["search_keywords"] = [str(k).strip() for k in overrides["search_keywords"] if str(k).strip()]
+        if "filter_duration" in overrides and overrides["filter_duration"] is not None:
+            tk["filter_duration"] = str(overrides["filter_duration"]).strip()
+        if "sort_type" in overrides and overrides["sort_type"] is not None:
+            tk["sort_type"] = str(overrides["sort_type"]).strip()
+        if "publish_time" in overrides and overrides["publish_time"] is not None:
+            tk["publish_time"] = str(overrides["publish_time"]).strip()
         if "tags" in overrides and isinstance(overrides["tags"], list):
             tk["tags"] = overrides["tags"]
         if "preferred_tag_names" in overrides and isinstance(overrides["preferred_tag_names"], list):

@@ -32,10 +32,10 @@ bash douyin/scripts/setup_vm.sh
 
 | Đợt | Giờ chạy (VN) | Lệnh chạy | Nguồn TikHub | Mục đích |
 |---|---|---|---|---|
-| **Đợt sáng** | `08:00` | `run-slot morning` | `video_list` `24h` (`1004` Tăng Follow + `1003` Xem Hết Cao) | Chọn 1 video cho khung **12:00 trưa** |
-| **Đợt trưa** | `13:00` | `run-slot noon` | `video_list` `1h` (`1004`) + `Rising Hot` | Chọn 1 video cho khung **18:00 chiều** |
-| **Đợt chiều** | `17:00` | `run-slot afternoon` | `video_list` `72h` (`1004` + `1003`) | Chọn 1 video cho khung **21:00 tối** |
-| **Báo cáo tuần** | `CN 21:00` | `run-slot weekly` | `video_list` `168h` (`1004`) | Tổng kết dạng content / hashtag thắng tuần |
+| **Đợt sáng** | `08:00` | `run-slot morning` | `search` (`1-5p`, 7 ngày, nhiều tim nhất): **`深度保洁`** (dọn nhà kinh khủng) + **`爆改`** (cải tạo) | Chọn 1 video cho khung **12:00 trưa** |
+| **Đợt trưa** | `13:00` | `run-slot noon` | `search` (`1-5p`, 7 ngày): **`摆摊`** (tự mở quán ăn) + **`送外卖`** (shipper chạy vòng vòng) | Chọn 1 video cho khung **18:00 chiều** |
+| **Đợt chiều** | `17:00` | `run-slot afternoon` | `search` (`1-5p`, 7 ngày): **`开箱测评`** (unbox test đồ) + **`盲盒`** (hộp mù) | Chọn 1 video cho khung **21:00 tối** |
+| **Báo cáo tuần** | `CN 21:00` | `run-slot weekly` | `search` (**`5-10000` >5 phút**, 7 ngày): **`深度保洁`** + **`摆摊`** (cắt tập bằng `split`) | Tổng kết tuần & series dài |
 | **Poll nút duyệt** | `Mỗi 10 phút` *(08:00–23:00)* | `run-approved` | **0 req TikHub** khi rảnh | Nhận bấm nút `✅ Duyệt làm` / `⏭️ Bỏ qua` hoặc lệnh `/ok` → chạy Tầng 4 |
 
 *(Nếu VM không hỗ trợ crontab hệ thống, Muse AI tự chạy đúng các lệnh trên bằng scheduler nội bộ của Muse).*
@@ -71,7 +71,10 @@ Khi Muse muốn tùy biến cho riêng 1 lượt chạy (ví dụ kéo **Top 10*
 |---|---|---|
 | `slot` | Preset đợt chạy: `"morning"`, `"noon"`, `"afternoon"`, `"weekly"` | — |
 | `windows` / `date_window` | Khung giờ TikHub: `"1h"`, `"24h"`, `"72h"`, `"168h"` (hỗ trợ mảng) | Theo `slot` hoặc `["24h"]` |
-| `billboards` | Chọn bảng: `["low_fan", "rising"]` | `["low_fan", "rising"]` |
+| `billboards` | Nguồn kéo: `["search"]` *(mặc định)*, `["video_list"]`, `["low_fan"]`, `["rising"]` | `["search"]` |
+| `search_keywords` / `keyword` | Mảng từ khóa tiếng Trung (vd `["深度保洁","摆摊"]`) | Theo `slot` / `preset` |
+| `filter_duration` | Lọc thời lượng gốc từ Douyin: `"0"`, `"0-1"`, `"1-5"` *(1–5p)*, `"5-10000"` *(>5p)* | `"1-5"` |
+| `sort_type` / `publish_time` | Sắp xếp (`"0"` tổng hợp, `"1"` nhiều tim, `"2"` mới) · Thời gian (`"1"`, `"7"`, `"180"`, `"0"`) | `"1"` / `"7"` |
 | `page_size` | Số video lấy mỗi request TikHub (`1..50`) | `20` |
 | `top_n` | Số video lọc gửi duyệt lên Telegram | `5` |
 | `tags` | Mảng mã ngành hàng Douyin (tra bằng `cli.py tags`) | `[]` (toàn sàn) |

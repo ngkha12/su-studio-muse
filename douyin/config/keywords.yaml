@@ -1,24 +1,23 @@
-# Cấu hình nguồn săn trend TikHub — GHIM ĐÍCH DANH MÃ SUB-TAG THUẦN GIẢI TRÍ & SERIES (dễ gắn Affiliate)
-# Đã loại bỏ hoàn toàn tag lớn rộng (như 生活/日常/财经/法律) để KHÔNG BAO GIỜ lọt bảo hiểm hay chính sách.
-#
-# Các sub-tag chính chủ đã khóa từ douyin_tags_cache.json:
-#   - 615 (科技):    61501 科技产品 (Unbox công nghệ), 61507 数码产品 (Đồ chơi số), 61508 科技DIY
-#   - 619 (生活家居): 61902 家居家政 (Dọn nhà kinh khủng khiếp!), 61904 硬装 (Cải tạo), 61905 软装 (Decor biến hình), 61906 生活技巧
-#   - 631 (时尚):    63101 美妆 (Makeup), 63109 美容护理 (Skincare), 63110 穿搭 (Phối đồ), 63105 时尚带货
-#   - 628 (美食):    62801 美食探店 (Khám phá quán), 62803 美食测评 (Review đồ ăn), 62804 美食教程 (Nấu món), 62805 吃播
-#   - 614 (三农):    61403 乡村美食 (Mỗi ngày 1 món lên thị trấn/chợ quê bán!), 61405 农村手艺
-#   - 636 (生活记录): 63603 职业生活 (Shipper chạy vòng vòng / nghề nghiệp!), 63602 国内城市生活 (Khám phá khu vực)
-#   - 629 (旅行):    62910 旅行见闻 (Khám phá vùng đất), 62908 户外生活 (Dã ngoại/Camping)
-#   - 634 (休闲娱乐): 63401 探店攻略/评测
+# Cấu hình săn SERIES GIẢI TRÍ DÀI (1–5 phút & >5 phút) bằng TikHub Douyin Video Search API
+# Endpoint chính: /api/v1/douyin/search/fetch_video_search_v1 (lọc thời lượng ngay từ server Douyin!)
+#   - filter_duration: "0" (tất cả) | "0-1" (<1p) | "1-5" (1-5 phút) | "5-10000" (>5 phút)
+#   - sort_type:       "0" (thuật toán tổng hợp) | "1" (nhiều tim nhất) | "2" (mới nhất)
+#   - publish_time:    "1" (24h) | "7" (7 ngày) | "180" (6 tháng) | "0" (không giới hạn)
 
 default_niche: "entertainment_series"
 
 tikhub:
   page_size: 50
   keyword: ""
-  # Lưu ý quan trọng: Douyin Billboard chỉ nhận gọn <= 3 nhóm ngành/request (nhồi 8 nhóm dễ trả 0 video).
-  # Pool mặc định gồm 3 trục giải trí mạnh nhất (dọn nhà/cải tạo + ẩm thực/quán ăn + unbox công nghệ).
-  # Toàn bộ 7 dòng gu của bạn được chia xoay vòng qua 3 đợt sáng/trưa/chiều (hoặc gọi đích danh bằng preset).
+  # Cấu hình mặc định cho chế độ `search` (nếu Muse không truyền JSON override)
+  search_keywords:
+    - "深度保洁"    # Dọn căn nhà kinh khủng khiếp
+    - "摆摊"        # Tự mở sạp / mỗi ngày 1 món lên thị trấn bán
+  filter_duration: "1-5"  # Ép lấy video dài 1–5 phút -> 0 clip rác 5-15s!
+  sort_type: "1"          # Sắp xếp nhiều tim nhất
+  publish_time: "7"       # Trong 7 ngày gần nhất
+
+  # Giữ sẵn bộ tags Billboard dự phòng (<= 3 nhóm ngành/request) khi Muse muốn chạy mode `video_list`
   tags:
     - value: 619
       children: [{value: 61902}, {value: 61904}, {value: 61905}]
@@ -27,108 +26,74 @@ tikhub:
     - value: 615
       children: [{value: 61501}, {value: 61507}, {value: 61508}]
 
-# Bộ preset chuyên biệt cho từng dòng series — Muse chỉ cần truyền: --config-json '{"preset":"hoarder_clean"}'
+# Bộ preset cho từng dòng series giải trí (gọi nhanh: --preset extreme_clean hoặc --config-json '{"preset":"street_food_stall"}')
 presets:
-  # 1. Dọn những căn nhà kinh khủng khiếp & Cải tạo lột xác phòng
-  hoarder_clean:
-    niche: "home_clean_makeover"
-    keyword: ""
-    tags:
-      - value: 619
-        children: [{value: 61902}, {value: 61904}, {value: 61905}, {value: 61906}]
-
-  # 2. Dọn nhà kinh khủng (bắn đích danh từ khóa dọn vệ sinh cực bẩn)
   extreme_clean:
     niche: "extreme_cleaning"
-    keyword: "深度保洁"
-    tags:
-      - value: 619
-        children: [{value: 61902}]
-
-  # 3. Tự mở quán ăn / Mỗi ngày 1 món lên thị trấn bán / Khám phá đồ ăn
+    search_keywords: ["深度保洁", "极限清理"]
+    filter_duration: "1-5"
+    sort_type: "1"
+    publish_time: "7"
+  hoarder_makeover:
+    niche: "home_makeover"
+    search_keywords: ["爆改出租屋", "旧房改造"]
+    filter_duration: "1-5"
+    sort_type: "1"
+    publish_time: "7"
   street_food_stall:
     niche: "food_stall_vlog"
-    keyword: "摆摊"
-    tags:
-      - value: 628
-        children: [{value: 62801}, {value: 62803}, {value: 62804}]
-      - value: 614
-        children: [{value: 61403}]
-
-  # 4. Vlog ẩm thực & khám phá quán (không ép từ khóa 摆摊)
-  food_vlog:
-    niche: "food_vlog"
-    keyword: ""
-    tags:
-      - value: 628
-        children: [{value: 62801}, {value: 62803}, {value: 62804}, {value: 62805}]
-      - value: 614
-        children: [{value: 61403}]
-
-  # 5. Khám phá khu vực / Shipper chạy vòng vòng / Nhật ký nghề nghiệp
+    search_keywords: ["摆摊", "赶集卖"]
+    filter_duration: "1-5"
+    sort_type: "1"
+    publish_time: "7"
   shipper_explore:
     niche: "city_shipper_explore"
-    keyword: ""
-    tags:
-      - value: 636
-        children: [{value: 63603}, {value: 63602}]
-      - value: 629
-        children: [{value: 62910}, {value: 62908}]
-      - value: 634
-        children: [{value: 63401}]
-
-  # 6. Unbox / Test đồ công nghệ & DIY
+    search_keywords: ["送外卖", "外卖骑手日常"]
+    filter_duration: "1-5"
+    sort_type: "1"
+    publish_time: "7"
   tech_unbox:
     niche: "tech_unbox"
-    keyword: ""
-    tags:
-      - value: 615
-        children: [{value: 61501}, {value: 61507}, {value: 61508}]
+    search_keywords: ["开箱测评", "黑科技好物"]
+    filter_duration: "1-5"
+    sort_type: "1"
+    publish_time: "7"
+  blind_box:
+    niche: "blind_box_unbox"
+    search_keywords: ["拆盲盒", "盲盒开箱"]
+    filter_duration: "1-5"
+    sort_type: "1"
+    publish_time: "7"
+  long_series_5m:
+    niche: "long_series"
+    search_keywords: ["深度保洁", "摆摊"]
+    filter_duration: "5-10000"
+    sort_type: "1"
+    publish_time: "7"
 
-  # 7. Làm đẹp / Biến hình / Phối đồ
-  beauty_style:
-    niche: "beauty_style"
-    keyword: ""
-    tags:
-      - value: 631
-        children: [{value: 63101}, {value: 63109}, {value: 63110}, {value: 63105}]
-
-# Lịch 3 đợt/ngày (chia rõ từng nhóm để mỗi đợt ra đúng màu content, không loãng)
+# Lịch xoay vòng 3 đợt/ngày (6 request/ngày, đúng mục tiêu 3 video/ngày — 100% series giải trí dài 1–5p & >5p)
 slots:
-  morning:               # 08:00 VN -> Dọn nhà / Cải tạo + Unbox công nghệ + Làm đẹp (24h, 2 req)
-    windows: ["24h"]
-    billboards: ["video_list"]
-    sub_types: [1004, 1003]
-    tags:
-      - value: 619
-        children: [{value: 61902}, {value: 61904}, {value: 61905}, {value: 61906}]
-      - value: 615
-        children: [{value: 61501}, {value: 61507}, {value: 61508}]
-      - value: 631
-        children: [{value: 63101}, {value: 63109}, {value: 63110}, {value: 63105}]
-  noon:                  # 13:00 VN -> Quán ăn / Chợ quê / Shipper nghề nghiệp (3 nhóm ngành, 24h, 2 req)
-    windows: ["24h"]
-    billboards: ["video_list"]
-    sub_types: [1004, 1003]
-    tags:
-      - value: 628
-        children: [{value: 62801}, {value: 62803}, {value: 62804}]
-      - value: 614
-        children: [{value: 61403}, {value: 61405}]
-      - value: 636
-        children: [{value: 63603}, {value: 63602}]
-  afternoon:             # 17:00 VN -> Khám phá khu vực / Dã ngoại / Dọn nhà & Cải tạo (3 nhóm ngành, 72h, 2 req)
-    windows: ["72h"]
-    billboards: ["video_list"]
-    sub_types: [1004, 1003]
-    tags:
-      - value: 629
-        children: [{value: 62910}, {value: 62908}]
-      - value: 634
-        children: [{value: 63401}]
-      - value: 619
-        children: [{value: 61902}, {value: 61904}, {value: 61905}]
-  weekly:                # Chủ nhật 21:00 VN -> Tổng kết tuần 168h (1 req)
-    windows: ["168h"]
-    billboards: ["video_list"]
-    sub_types: [1004]
+  morning:               # 08:00 VN (2 req) -> Dọn nhà kinh khủng + Cải tạo lột xác
+    billboards: ["search"]
+    search_keywords: ["深度保洁", "爆改"]
+    filter_duration: "1-5"
+    sort_type: "1"
+    publish_time: "7"
+  noon:                  # 13:00 VN (2 req) -> Tự mở quán ăn bán dạo + Shipper chạy vòng vòng
+    billboards: ["search"]
+    search_keywords: ["摆摊", "送外卖"]
+    filter_duration: "1-5"
+    sort_type: "1"
+    publish_time: "7"
+  afternoon:             # 17:00 VN (2 req) -> Unbox test đồ công nghệ/Aff + Hộp mù
+    billboards: ["search"]
+    search_keywords: ["开箱测评", "盲盒"]
+    filter_duration: "1-5"
+    sort_type: "1"
+    publish_time: "7"
+  weekly:                # Chủ nhật 21:00 VN (2 req) -> Kéo series SIÊU DÀI (>5 phút) để cắt tập bằng `split`
+    billboards: ["search"]
+    search_keywords: ["深度保洁", "摆摊"]
+    filter_duration: "5-10000"
+    sort_type: "1"
+    publish_time: "7"

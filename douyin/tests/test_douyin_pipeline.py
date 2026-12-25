@@ -389,11 +389,30 @@ class DouyinPipelineTest(unittest.TestCase):
         }
         self.assertFalse(score_video(v_empty_title, [], self.settings.scoring_cfg, now=now)["eligible"])
 
-        # 4. Preset dòng series áp đúng ID sub-tag thật của TikHub
-        self.settings.apply_json_overrides({"preset": "hoarder_clean"})
-        self.assertEqual(self.settings.keywords_cfg["tikhub"]["tags"][0]["value"], 619)
-        self.settings.apply_json_overrides({"preset": "street_food_stall"})
-        self.assertEqual(self.settings.keywords_cfg["tikhub"]["keyword"], "摆摊")
+        # 4. Preset dòng series áp đúng search_keywords & filter_duration
+        self.settings.apply_json_overrides({"preset": "extreme_clean"})
+        self.assertEqual(self.settings.keywords_cfg["tikhub"]["search_keywords"], ["深度保洁", "极限清理"])
+        self.assertEqual(self.settings.keywords_cfg["tikhub"]["filter_duration"], "1-5")
+        self.settings.apply_json_overrides({"preset": "long_series_5m"})
+        self.assertEqual(self.settings.keywords_cfg["tikhub"]["filter_duration"], "5-10000")
+
+        # 5. Unwrap dạng business_data -> data.aweme_info của Douyin Search v1/v2
+        nested_search_item = {
+            "data": {
+                "aweme_info": {
+                    "aweme_id": "7450000000000000999",
+                    "desc": "摆摊第12天！今天去镇上卖卤味 #摆摊",
+                    "author": {"nickname": "StallVlog", "follower_count": 8000},
+                    "statistics": {"digg_count": 32000, "comment_count": 1200, "collect_count": 4500, "share_count": 2100},
+                    "video": {"duration": 185000, "play_addr": {"url_list": ["https://v26.douyinvod.com/play/x.mp4"]}},
+                }
+            }
+        }
+        norm_s = normalize_aweme_item(nested_search_item, source_kind="search")
+        assert norm_s is not None
+        self.assertEqual(norm_s["aweme_id"], "7450000000000000999")
+        self.assertEqual(norm_s["duration_seconds"], 185)
+        self.assertEqual(norm_s["latest_share_count"], 2100)
 
     def test_auto_split_at_sentence_boundaries_and_srt_shift(self) -> None:
         from douyin.src.predub import plan_auto_split_ranges, slice_segments_for_window

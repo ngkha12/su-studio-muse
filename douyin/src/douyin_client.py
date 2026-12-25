@@ -91,8 +91,12 @@ def normalize_aweme_item(
     source_kind: str = "hot_board",
     source_query: str = "",
 ) -> Optional[dict[str, Any]]:
-    """Chuẩn hóa mọi dạng payload từ TikHub (Billboard video_list / low_fan / rising / app v3 / web) về schema douyin_videos."""
-    item = raw.get("aweme_info") if isinstance(raw.get("aweme_info"), dict) else raw
+    """Chuẩn hóa mọi dạng payload từ TikHub (Search v1/v2, Billboard video_list / low_fan / rising / app v3 / web) về schema douyin_videos."""
+    item = raw
+    if isinstance(item.get("data"), dict) and ("aweme_info" in item["data"] or "aweme_id" in item["data"]):
+        item = item["data"]
+    if isinstance(item.get("aweme_info"), dict):
+        item = item["aweme_info"]
     if isinstance(item.get("aweme_detail"), dict):
         item = item["aweme_detail"]
 
@@ -453,6 +457,71 @@ class TikHubClient:
         except Exception:
             return []
 
+    def search_videos(
+        self,
+        keyword: str,
+        *,
+        sort_type: str = "1",
+        publish_time: str = "7",
+        filter_duration: str = "1-5",
+        cursor: int = 0,
+        niche: str = "entertainment_series",
+    ) -> list[dict[str, Any]]:
+        """Search video toàn Douyin với bộ lọc thời lượng gốc (filter_duration: '1-5' = 1-5p, '5-10000' = >5p)."""
+        kw = str(keyword or "").strip()
+        if not kw:
+            return []
+        body = {
+            "keyword": kw,
+            "cursor": int(cursor),
+            "sort_type": str(sort_type),
+            "publish_time": str(publish_time),
+            "filter_duration": str(filter_duration),
+            "content_type": "1",
+            "search_id": "",
+            "backtrace": "",
+        }
+        endpoints = (
+            "/api/v1/douyin/search/fetch_video_search_v1",
+            "/api/v1/douyin/search/fetch_video_search_v2",
+        )
+        for path in endpoints:
+            try:
+                payload = self._request_json("POST", path, json_body=body)
+                raw_items = self._extract_items(payload)
+                if raw_items:
+                    out: list[dict[str, Any]] = []
+                    for raw in raw_items:
+                        norm = normalize_aweme_item(
+                            raw,
+                            niche=niche,
+                            source_kind="search",
+                            source_query=f"search:{kw}:{filter_duration}:{publish_time}d",
+                        )
+                        if norm:
+                            out.append(norm)
+                    if out:
+                        return out
+                inner = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+                self.last_api_diagnostics.append(
+                    {
+                        "endpoint": path,
+                        "keyword": kw,
+                        "filter_duration": filter_duration,
+                        "publish_time": publish_time,
+                        "sort_type": sort_type,
+                        "top_code": payload.get("code"),
+                        "top_msg": payload.get("message") or payload.get("msg"),
+                        "inner_keys": list(inner.keys())[:10] if isinstance(inner, dict) else [],
+                    }
+                )
+            except BudgetExceededError:
+                raise
+            except Exception as exc:
+                self.last_api_diagnostics.append({"endpoint": path, "keyword": kw, "error": str(exc)[:200]})
+                continue
+        return []
+
     def fetch_hot_video_billboard(
         self,
         *,
@@ -658,7 +727,7 @@ class TikHubClient:
         if isinstance(data, dict):
             nested = data.get("data") if isinstance(data.get("data"), dict) else data
             for container in (nested, data):
-                for key in ("objs", "list", "aweme_list", "word_list", "items", "trending_list", "tags", "data"):
+                for key in ("objs", "list", "aweme_list", "business_data", "word_list", "items", "trending_list", "tags", "data"):
                     val = container.get(key)
                     if isinstance(val, list):
                         return [x for x in val if isinstance(x, dict)]

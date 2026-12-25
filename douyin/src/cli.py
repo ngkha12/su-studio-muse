@@ -144,8 +144,9 @@ def cmd_tags(args: argparse.Namespace, settings: DouyinSettings, _overrides: dic
 
 def _resolve_crawl_plan(
     args: argparse.Namespace, settings: DouyinSettings, overrides: dict[str, Any]
-) -> tuple[list[int], list[str], list[int], Optional[list[Any]], str]:
+) -> dict[str, Any]:
     slots = settings.keywords_cfg.get("slots") or {}
+    tk_cfg = settings.keywords_cfg.get("tikhub") or {}
     slot_name = str(overrides.get("slot") or getattr(args, "slot", "") or "").strip().lower()
     slot_cfg = slots.get(slot_name) if slot_name in slots else {}
 
@@ -160,7 +161,7 @@ def _resolve_crawl_plan(
         raw_windows = [raw_windows]
     windows = [parse_window_hours(w) for w in raw_windows]
 
-    raw_boards = overrides.get("billboards") or slot_cfg.get("billboards") or ["video_list"]
+    raw_boards = overrides.get("billboards") or slot_cfg.get("billboards") or ["search"]
     if not isinstance(raw_boards, list):
         raw_boards = [raw_boards]
     billboards = [str(b).strip().lower() for b in raw_boards if str(b).strip()]
@@ -174,15 +175,59 @@ def _resolve_crawl_plan(
         raw_subs = [raw_subs]
     sub_types = [int(s) for s in raw_subs]
 
-    # Nếu không có preset hay tags truyền tay qua JSON thì ưu tiên dùng bộ tags riêng của slot (morning/noon)
+    # Giải quyết danh sách search_keywords + bộ lọc duration/sort/publish_time cho chế độ `search`
+    has_explicit_preset = bool(overrides.get("preset") or getattr(args, "preset", None))
+    if "search_keywords" in overrides and isinstance(overrides["search_keywords"], list):
+        search_keywords = [str(k).strip() for k in overrides["search_keywords"] if str(k).strip()]
+    elif overrides.get("keyword"):
+        search_keywords = [str(overrides["keyword"]).strip()]
+    elif has_explicit_preset and tk_cfg.get("search_keywords"):
+        search_keywords = [str(k).strip() for k in tk_cfg["search_keywords"] if str(k).strip()]
+    elif slot_cfg.get("search_keywords"):
+        search_keywords = [str(k).strip() for k in slot_cfg["search_keywords"] if str(k).strip()]
+    else:
+        search_keywords = [str(k).strip() for k in (tk_cfg.get("search_keywords") or []) if str(k).strip()]
+
+    filter_duration = str(
+        overrides.get("filter_duration")
+        or (tk_cfg.get("filter_duration") if has_explicit_preset else None)
+        or slot_cfg.get("filter_duration")
+        or tk_cfg.get("filter_duration")
+        or "1-5"
+    )
+    sort_type = str(
+        overrides.get("sort_type")
+        or (tk_cfg.get("sort_type") if has_explicit_preset else None)
+        or slot_cfg.get("sort_type")
+        or tk_cfg.get("sort_type")
+        or "1"
+    )
+    publish_time = str(
+        overrides.get("publish_time")
+        or (tk_cfg.get("publish_time") if has_explicit_preset else None)
+        or slot_cfg.get("publish_time")
+        or tk_cfg.get("publish_time")
+        or "7"
+    )
+
     slot_tags: Optional[list[Any]] = None
-    if not overrides.get("preset") and not getattr(args, "preset", None) and "tags" not in overrides:
+    if not has_explicit_preset and "tags" not in overrides:
         if isinstance(slot_cfg.get("tags"), list) and slot_cfg["tags"]:
             slot_tags = slot_cfg["tags"]
 
     preset_label = str(overrides.get("preset") or getattr(args, "preset", "") or "").strip()
-    run_label = preset_label or slot_name or (f"{windows[0]}h" if windows else "manual")
-    return windows, billboards, sub_types, slot_tags, run_label
+    run_label = preset_label or slot_name or (f"search:{search_keywords[0]}" if "search" in billboards and search_keywords else f"{windows[0]}h")
+    return {
+        "windows": windows,
+        "billboards": billboards,
+        "sub_types": sub_types,
+        "search_keywords": search_keywords,
+        "filter_duration": filter_duration,
+        "sort_type": sort_type,
+        "publish_time": publish_time,
+        "slot_tags": slot_tags,
+        "run_label": run_label,
+    }
 
 
 def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dict[str, Any]) -> dict[str, Any]:
@@ -194,7 +239,17 @@ def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dic
     tk_cfg = settings.keywords_cfg.get("tikhub") or {}
     short_cfg = settings.scoring_cfg.get("shortlist") or {}
 
-    windows, billboards, sub_types, slot_tags, run_label = _resolve_crawl_plan(args, settings, overrides)
+    plan = _resolve_crawl_plan(args, settings, overrides)
+    windows = plan["windows"]
+    billboards = plan["billboards"]
+    sub_types = plan["sub_types"]
+    search_keywords = plan["search_keywords"]
+    filter_duration = plan["filter_duration"]
+    sort_type = plan["sort_type"]
+    publish_time = plan["publish_time"]
+    slot_tags = plan["slot_tags"]
+    run_label = plan["run_label"]
+
     page_size = int(tk_cfg.get("page_size", 50))
     keyword = str(tk_cfg.get("keyword") or "")
     niche = str(settings.keywords_cfg.get("default_niche") or "entertainment_series")
@@ -205,6 +260,18 @@ def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dic
     resolved_tags: list[Any] = []
 
     try:
+        if "search" in billboards:
+            for kw in search_keywords:
+                vids = client.search_videos(
+                    kw,
+                    sort_type=sort_type,
+                    publish_time=publish_time,
+                    filter_duration=filter_duration,
+                    niche=niche,
+                )
+                for v in vids:
+                    seen_map[str(v["aweme_id"])] = v
+
         if "video_list" in billboards or "low_fan" in billboards:
             explicit = slot_tags if slot_tags is not None else (tk_cfg.get("tags") or [])
             resolved_tags = client.resolve_billboard_tags(
@@ -350,8 +417,10 @@ def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dic
     return {
         "store": store.backend_name,
         "slot": run_label,
-        "windows_hours": windows,
         "billboards": billboards,
+        "search_keywords": search_keywords if "search" in billboards else [],
+        "filter_duration": filter_duration if "search" in billboards else None,
+        "windows_hours": windows,
         "sub_types": sub_types,
         "resolved_tags_count": len(resolved_tags),
         "hot_terms_saved": hot_saved,
