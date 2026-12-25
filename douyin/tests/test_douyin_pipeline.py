@@ -453,48 +453,102 @@ class DouyinPipelineTest(unittest.TestCase):
 
     def test_ocr_safe_cover_box_and_zone_clustering_and_13_channels(self) -> None:
         from douyin.src.ocr_mask import (
+            DEFAULT_TEXTBOX_STYLE,
             cluster_burned_text_zones,
             compute_per_cue_boxes,
-            compute_safe_cover_box,
+            compute_tight_cover_box,
+            filter_ui_noise_boxes,
+            merge_textbox_style,
         )
 
-        # 1. Kiểm chứng khung che PHẢI bao trọn 100% vùng chữ cháy và area_box >= area_text
-        raw_boxes = [
-            {"x1": 180.0, "y1": 1420.0, "x2": 900.0, "y2": 1495.0},
-            {"x1": 140.0, "y1": 1480.0, "x2": 940.0, "y2": 1560.0},
-        ]
-        safe = compute_safe_cover_box(raw_boxes, frame_w=1080, frame_h=1920)
-        assert safe is not None
-        self.assertLessEqual(safe["x"], 140)
-        self.assertLessEqual(safe["y"], 1420)
-        self.assertGreaterEqual(safe["x2"], 940)
-        self.assertGreaterEqual(safe["y2"], 1560)
-        self.assertGreaterEqual(safe["box_area_px"], safe["raw_text_bbox"]["area_px"])
-        self.assertGreaterEqual(safe["coverage_ratio"], 1.0)
+        # 1. Mặc định style: bo tròn nền trắng chữ đen, sát vách chữ
+        self.assertEqual(DEFAULT_TEXTBOX_STYLE["bg_color"], "#FFFFFF")
+        self.assertEqual(DEFAULT_TEXTBOX_STYLE["text_color"], "#111827")
+        self.assertGreater(DEFAULT_TEXTBOX_STYLE["border_radius_px"], 0)
+        custom = merge_textbox_style({"bg_color": "#000000", "text_color": "#FACC15", "pad_x": 4})
+        self.assertEqual(custom["bg_color"], "#000000")
+        self.assertEqual(custom["pad_x"], 4)
 
-        # 2. Lọc nhiễu biển hiệu lướt qua 1 frame, giữ đúng dải chữ phụ đề lặp lại >= 2 frame
+        # 2. Khung che ôm SÁT VÁCH khung đỏ OCR (không phình rộng ra toàn màn hình), vẫn cam kết area >= raw_text
+        raw_boxes = [
+            {"x1": 280.0, "y1": 1440.0, "x2": 780.0, "y2": 1500.0},
+        ]
+        tight = compute_tight_cover_box(raw_boxes, frame_w=1080, frame_h=1920, pad_x=8, pad_y=6)
+        assert tight is not None
+        self.assertEqual(tight["x"], 272)
+        self.assertEqual(tight["x2"], 788)
+        self.assertEqual(tight["y"], 1434)
+        self.assertEqual(tight["y2"], 1506)
+        self.assertGreaterEqual(tight["box_area_px"], tight["raw_text_bbox"]["area_px"])
+
+        # 3. Loại sạch chữ giao diện điện thoại nhỏ (< 2.2% chiều cao ~42px) & thanh đáy > 90%
+        mixed = [
+            {"x1": 240, "y1": 1450, "x2": 840, "y2": 1515, "text": "今天去摆摊"},  # 65px -> GIỮ
+            {"x1": 60, "y1": 1760, "x2": 220, "y2": 1785, "text": "评论区"},      # 25px + đáy 92% -> LOẠI
+            {"x1": 920, "y1": 1200, "x2": 1040, "y2": 1250, "text": "1.2w"},      # mép phải icon -> LOẠI
+        ]
+        cleaned = filter_ui_noise_boxes(mixed, frame_w=1080, frame_h=1920)
+        self.assertEqual(len(cleaned), 1)
+        self.assertEqual(cleaned[0]["text"], "今天去摆摊")
+
+        # 4. Tách đúng dải phụ đề chính (không gộp lan tỏa 2 dải cách xa nhau thành nửa màn hình!)
         detections = [
-            {"ts": 1.0, "boxes": [{"x1": 200, "y1": 1450, "x2": 880, "y2": 1520}, {"x1": 50, "y1": 120, "x2": 300, "y2": 170}]},
-            {"ts": 2.0, "boxes": [{"x1": 180, "y1": 1445, "x2": 900, "y2": 1525}]},
-            {"ts": 3.0, "boxes": [{"x1": 210, "y1": 1455, "x2": 860, "y2": 1518}]},
+            {"ts": 1.0, "boxes": [
+                {"x1": 220, "y1": 1450, "x2": 860, "y2": 1515},
+                {"x1": 300, "y1": 1060, "x2": 700, "y2": 1110},  # Chữ lạc ở giữa màn hình chỉ 1 frame
+            ]},
+            {"ts": 2.0, "boxes": [{"x1": 210, "y1": 1448, "x2": 870, "y2": 1518}]},
+            {"ts": 3.0, "boxes": [{"x1": 230, "y1": 1452, "x2": 850, "y2": 1514}]},
         ]
         zones = cluster_burned_text_zones(detections, frame_w=1080, frame_h=1920, min_frame_hits=2)
-        self.assertIsNotNone(zones["subtitle_zone_box"])
-        self.assertIsNone(zones["header_zone_box"])  # Biển hiệu chỉ xuất hiện 1/3 frame bị loại!
+        sub = zones["subtitle_zone_box"]
+        assert sub is not None
+        self.assertLess(sub["h"], 120)  # Gọn sát 1 dòng phụ đề (~80px), KHÔNG phình nửa màn hình!
+        self.assertIsNone(zones["header_zone_box"])
 
         cues = compute_per_cue_boxes(
-            detections,
+            zones["filtered_detections"],
             [
                 {"id": 1, "start": 0.5, "end": 2.2, "text_vi": "Câu có chữ cháy"},
-                {"id": 2, "start": 10.0, "end": 12.0, "text_vi": "Đoạn trống không chữ cháy"},
+                {"id": 2, "start": 10.0, "end": 12.0, "text_vi": "Đoạn trống"},
             ],
             frame_w=1080,
             frame_h=1920,
+            reference_band=sub,
         )
         self.assertIsNotNone(cues[0]["cover_box"])
         self.assertIsNone(cues[1]["cover_box"])
 
-        # 3. Đủ 13 kênh tủ active trong seed_channels.yaml
+        # 5. Kiểm tra vẽ ảnh preview 1-1 bám sát khung đỏ (không khung xanh) + bắt được cả chữ giữa khung (cy ~ 0.45)
+        from PIL import Image
+        from douyin.src.ocr_mask import _draw_preview_image
+
+        mid_zones = cluster_burned_text_zones(
+            [
+                {"ts": 1.0, "boxes": [{"x1": 200, "y1": 830, "x2": 880, "y2": 895}]},
+                {"ts": 2.0, "boxes": [{"x1": 210, "y1": 832, "x2": 870, "y2": 896}]},
+            ],
+            frame_w=1080,
+            frame_h=1920,
+            min_frame_hits=2,
+        )
+        self.assertIsNotNone(mid_zones["subtitle_zone_box"])
+
+        sample_img = Path(self._tmp.name) / "sample_frame.jpg"
+        preview_out = Path(self._tmp.name) / "preview_out.jpg"
+        Image.new("RGB", (1080, 1920), (30, 30, 30)).save(sample_img)
+        _, red_covers = _draw_preview_image(
+            sample_img,
+            [{"x1": 240, "y1": 1450, "x2": 840, "y2": 1515, "text": "今天去摆摊"}],
+            DEFAULT_TEXTBOX_STYLE,
+            preview_out,
+        )
+        self.assertTrue(preview_out.exists())
+        self.assertEqual(len(red_covers), 1)
+        self.assertEqual(red_covers[0]["x"], 232)
+        self.assertEqual(red_covers[0]["x2"], 848)
+
+        # 5. Đủ 13 kênh tủ active trong seed_channels.yaml
         active_channels = [c for c in (self.settings.channels_cfg.get("channels") or []) if c.get("active")]
         self.assertEqual(len(active_channels), 13)
 

@@ -712,8 +712,8 @@ def cmd_resolve_channels(args: argparse.Namespace, settings: DouyinSettings, _ov
     }
 
 
-def cmd_ocr_mask(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
-    """Chạy OCR nhận diện vùng chữ cháy (hardsub) -> xuất ocr_mask.json + ocr_mask_preview.jpg + (tùy chọn) render video đã che."""
+def cmd_ocr_mask(args: argparse.Namespace, settings: DouyinSettings, overrides: dict[str, Any]) -> dict[str, Any]:
+    """Chạy OCR siết lọc UI -> xuất ocr_mask.json + ocr_mask_preview.jpg (hộp trắng bo tròn sát khung đỏ) + tùy chọn render."""
     target_path = Path(args.target)
     if target_path.is_file():
         video_path = target_path
@@ -743,26 +743,39 @@ def cmd_ocr_mask(args: argparse.Namespace, settings: DouyinSettings, _overrides:
         except Exception:
             pass
 
+    style_ov = overrides.get("textbox_style") if isinstance(overrides.get("textbox_style"), dict) else overrides
     res = detect_burned_text_mask(
         video_path=video_path,
         out_dir=out_dir,
         segments=segments,
         sample_fps=float(args.fps),
+        style_overrides=style_ov,
     )
     masked_mp4: Optional[str] = None
-    sub_box = (res.get("data") or {}).get("subtitle_zone_box")
-    if args.render_masked and sub_box:
+    data = res.get("data") or {}
+    sub_box = data.get("subtitle_zone_box")
+    render_box = sub_box or data.get("header_zone_box") or ((data.get("red_box_covers") or [None])[0])
+    if args.render_masked and render_box:
         dst = out_dir / f"source_masked_{args.render_masked}.mp4"
-        render_masked_video(src_mp4=video_path, dst_mp4=dst, box=sub_box, style=args.render_masked)
+        render_masked_video(
+            src_mp4=video_path,
+            dst_mp4=dst,
+            box=render_box,
+            style=args.render_masked,
+            textbox_style=data.get("textbox_style"),
+            cues=data.get("per_cue_boxes") or None,
+        )
         masked_mp4 = str(dst)
 
     return {
         "mask_path": res["mask_path"],
         "preview_path": res["preview_path"],
         "masked_mp4": masked_mp4,
-        "status": (res.get("data") or {}).get("status"),
+        "status": data.get("status"),
+        "textbox_style": data.get("textbox_style"),
+        "red_box_covers": data.get("red_box_covers") or [],
         "subtitle_zone_box": sub_box,
-        "header_zone_box": (res.get("data") or {}).get("header_zone_box"),
+        "header_zone_box": data.get("header_zone_box"),
     }
 
 
@@ -922,10 +935,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_rc.add_argument("--slot", choices=["morning", "noon", "afternoon", "all"], default="all")
     p_rc.add_argument("--refresh", action="store_true")
 
-    p_ocr = sub.add_parser("ocr-mask", help="OCR nhận diện vùng chữ cháy -> xuất ocr_mask.json + ảnh preview + (tùy chọn) video đã che")
+    p_ocr = sub.add_parser("ocr-mask", help="OCR nhận diện vùng chữ cháy -> hộp bo tròn nền trắng chữ đen ôm sát khung đỏ")
     p_ocr.add_argument("target", help="Mã DY-XXXXXX, thư mục bundle hoặc file .mp4")
     p_ocr.add_argument("--fps", type=float, default=1.0, help="Tần suất lấy mẫu frame/giây (mặc định 1.0)")
-    p_ocr.add_argument("--render-masked", choices=["solid", "frosted"], default=None, help="Tùy chọn xuất sẵn video đã che phủ vùng chữ cháy")
+    p_ocr.add_argument("--render-masked", choices=["rounded", "solid", "frosted"], default=None, help="Xuất sẵn video đã đè hộp che (mặc định nên dùng rounded)")
 
     return parser
 

@@ -97,7 +97,16 @@ Khi Muse muốn tùy biến cho riêng 1 lượt chạy (ví dụ kéo **Top 10*
 1. Chủ kênh bấm nút **`✅ Duyệt làm`** dưới video trên Telegram (hoặc gõ `/ok DY-XXXXXX`, `/ok all` — kể cả mã tự chọn từ bảng `douyin_viral_board` trên Supabase).
 2. `run-approved` cập nhật `status = 'approved'` → tải MP4 (nếu chưa có) → chạy Tầng 4 (kèm **OCR nhận diện vùng chữ cháy**) đóng gói vào `douyin/workspace/ready_for_dub/<DY-CODE>/` gồm:
    - `source.mp4` (bản gốc đầy đủ), `bgm.wav`, `script_vi.srt`, `script_zh.srt`, `dub_draft.mp3`, `meta.json`.
-   - `ocr_mask.json` & `ocr_mask_preview.jpg`: chứa tọa độ `subtitle_zone_box` và `header_zone_box` (đảm bảo **diện tích textbox `>=` vùng chữ cháy**) + `per_cue_boxes` khớp từng câu SRT để Muse chèn đúng hộp che theo template (có thể chạy riêng `ocr-mask <DY-CODE> --render-masked frosted` hoặc `solid`).
+   - `ocr_mask.json` & `ocr_mask_preview.jpg`: siết lọc chữ UI điện thoại nhỏ, lấy **đúng khung đỏ OCR** của dải chữ cháy chính và đè **hộp bo tròn nền trắng (`#FFFFFF`), chữ đen (`#111827`), `pad_x: 8px, pad_y: 6px`** ôm sát vách chữ (`area_textbox >= area_chữ_cháy`). Biên tập viên / Muse AI chỉnh thoải mái màu nền, màu chữ, bo góc, padding, cỡ chữ qua `--config-json`:
+     ```sh
+     # Mặc định (bo tròn nền trắng chữ đen ôm sát khung đỏ):
+     .venv/bin/python -m douyin.src.cli ocr-mask DY-AB12CD --render-masked rounded
+
+     # Ví dụ biên tập đổi sang nền đen chữ vàng bo góc 24px:
+     .venv/bin/python -m douyin.src.cli \
+       --config-json '{"bg_color":"#111827","text_color":"#FACC15","border_radius_px":24,"pad_x":10,"pad_y":8}' \
+       ocr-mask DY-AB12CD --render-masked rounded
+     ```
 3. Trạng thái trên Supabase đổi thành `predub_ready` (và nếu có `MUSE_TRIGGER_CMD` trong `.env` sẽ gọi hook đánh thức Muse ngay lập tức).
 4. **Muse AI làm Tầng 5:**
    - Đọc `meta.json` + `script_vi.srt`, tinh chỉnh câu chữ tự nhiên, giữ hook 3 giây đầu thật gắt.
