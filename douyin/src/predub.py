@@ -351,3 +351,282 @@ def prepare_predub_bundle(
         "meta_path": str(meta_path),
         "meta": meta,
     }
+
+
+def _probe_duration(media_path: Path) -> float:
+    """Đọc tổng thời lượng (giây) của file MP4/WAV bằng ffprobe."""
+    proc = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(media_path),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    try:
+        return max(0.0, float((proc.stdout or "0").strip()))
+    except ValueError:
+        return 0.0
+
+
+def plan_auto_split_ranges(
+    segments: list[dict[str, Any]],
+    total_duration: float,
+    *,
+    target_sec: float = 60.0,
+    min_part_sec: float = 20.0,
+) -> list[dict[str, Any]]:
+    """Tự động chia video dài thành các phần ~target_sec giây đúng tại ranh giới câu thoại SRT (không cắt ngang câu)."""
+    target = max(15.0, float(target_sec))
+    min_part = max(5.0, min(float(min_part_sec), target * 0.6))
+    total = max(0.0, float(total_duration))
+
+    if not segments:
+        if total <= 0:
+            return []
+        ranges: list[dict[str, Any]] = []
+        cursor = 0.0
+        idx = 1
+        while cursor < total:
+            end = min(total, cursor + target)
+            # Nếu đoạn cuối còn dư ngắn hơn min_part thì gộp luôn vào phần hiện tại
+            if 0 < (total - end) < min_part:
+                end = total
+            ranges.append({"label": f"P{idx}", "start": round(cursor, 3), "end": round(end, 3)})
+            cursor = end
+            idx += 1
+        return ranges
+
+    ordered = sorted(segments, key=lambda s: float(s.get("start", 0.0)))
+    last_end = max(total, float(ordered[-1].get("end", 0.0)))
+    ranges = []
+    part_start = 0.0
+    part_end = 0.0
+    idx = 1
+
+    for seg in ordered:
+        s_start = float(seg.get("start", 0.0))
+        s_end = max(s_start, float(seg.get("end", s_start)))
+        # Cho biên mềm +10% quanh target để không cắt vụn đoạn gần chạm ngưỡng (vd 62s vẫn giữ trọn 1 phần)
+        if part_end > part_start and (s_end - part_start) > (target * 1.10) and (part_end - part_start) >= min_part:
+            ranges.append({"label": f"P{idx}", "start": round(part_start, 3), "end": round(part_end, 3)})
+            idx += 1
+            part_start = part_end
+        part_end = max(part_end, s_end)
+
+    final_end = max(part_end, last_end)
+    if final_end > part_start:
+        # Nếu phần cuối ngắn hơn min_part và đã có phần trước đó -> gộp vào phần trước để không bị đuôi cụt
+        if ranges and (final_end - part_start) < min_part:
+            ranges[-1]["end"] = round(final_end, 3)
+        else:
+            ranges.append({"label": f"P{idx}", "start": round(part_start, 3), "end": round(final_end, 3)})
+    return ranges
+
+
+def slice_segments_for_window(
+    segments: list[dict[str, Any]],
+    start_sec: float,
+    end_sec: float,
+) -> list[dict[str, Any]]:
+    """Lọc và dời timestamp các câu thoại nằm trong [start_sec, end_sec] về mốc bắt đầu 00:00:00,000."""
+    sliced: list[dict[str, Any]] = []
+    part_len = max(0.1, end_sec - start_sec)
+    new_id = 1
+    for seg in segments:
+        s = float(seg.get("start", 0.0))
+        e = float(seg.get("end", s))
+        # Chỉ lấy câu có ít nhất 0.15s giao với khoảng cắt
+        ov_start = max(s, start_sec)
+        ov_end = min(e, end_sec)
+        if (ov_end - ov_start) < 0.15:
+            continue
+        rel_start = max(0.0, round(ov_start - start_sec, 3))
+        rel_end = min(part_len, max(rel_start + 0.25, round(ov_end - start_sec, 3)))
+        sliced.append(
+            {
+                **seg,
+                "id": new_id,
+                "start": rel_start,
+                "end": rel_end,
+            }
+        )
+        new_id += 1
+    return sliced
+
+
+def _cut_video_segment(src_mp4: Path, dst_mp4: Path, start_sec: float, end_sec: float) -> None:
+    """Cắt video chuẩn xác từng khung hình (re-encode nhẹ để không lệch tiếng ở ranh giới keyframe)."""
+    dur = max(0.2, end_sec - start_sec)
+    subprocess.run(
+        [
+            "ffmpeg", "-y",
+            "-ss", f"{start_sec:.3f}",
+            "-i", str(src_mp4),
+            "-t", f"{dur:.3f}",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+            str(dst_mp4),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=240,
+    )
+
+
+def _cut_audio_segment(src_wav: Path, dst_wav: Path, start_sec: float, end_sec: float) -> None:
+    dur = max(0.2, end_sec - start_sec)
+    subprocess.run(
+        [
+            "ffmpeg", "-y",
+            "-ss", f"{start_sec:.3f}",
+            "-i", str(src_wav),
+            "-t", f"{dur:.3f}",
+            "-acodec", "pcm_s16le",
+            str(dst_wav),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=120,
+    )
+
+
+def split_predub_bundle(
+    *,
+    bundle_dir: Path,
+    settings: DouyinSettings,
+    parts: Optional[list[dict[str, Any]]] = None,
+    auto_split: bool = False,
+    target_part_sec: float = 60.0,
+    min_part_sec: float = 20.0,
+    generate_draft_tts: bool = True,
+) -> dict[str, Any]:
+    """Cắt một gói ready_for_dub (hoặc inbox source.mp4) thành nhiều phần độc lập để Muse AI dựng series."""
+    meta_path = bundle_dir / "meta.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+    src_mp4 = bundle_dir / "source.mp4"
+    if not src_mp4.exists():
+        raise FileNotFoundError(f"Không tìm thấy source.mp4 trong {bundle_dir}")
+
+    total_duration = _probe_duration(src_mp4) or float(meta.get("duration_seconds") or 0.0)
+    segments = list(meta.get("segments") or [])
+
+    if parts:
+        plan = []
+        for idx, p in enumerate(parts, start=1):
+            start = max(0.0, float(p.get("start", 0.0)))
+            raw_end = p.get("end")
+            end = float(raw_end) if raw_end is not None else total_duration
+            if end <= start:
+                raise ValueError(f"Khoảng cắt không hợp lệ ở phần {idx}: start={start}, end={end}")
+            plan.append(
+                {
+                    "label": str(p.get("label") or f"P{idx}"),
+                    "start": round(start, 3),
+                    "end": round(min(end, total_duration) if total_duration > 0 else end, 3),
+                    "title_vi": str(p.get("title_vi") or "").strip(),
+                }
+            )
+    elif auto_split:
+        plan = plan_auto_split_ranges(
+            segments,
+            total_duration,
+            target_sec=target_part_sec,
+            min_part_sec=min_part_sec,
+        )
+    else:
+        raise ValueError("Cần truyền danh sách `parts` trong JSON hoặc bật `--auto` để chia tự động.")
+
+    if not plan:
+        raise ValueError("Không tạo được khoảng cắt nào (kiểm tra thời lượng video gốc).")
+
+    bgm_src = bundle_dir / "bgm.wav"
+    vocals_src = bundle_dir / "vocals.wav"
+    parts_root = bundle_dir / "parts"
+    parts_root.mkdir(parents=True, exist_ok=True)
+
+    outputs: list[dict[str, Any]] = []
+    total_parts = len(plan)
+    for idx, spec in enumerate(plan, start=1):
+        label = spec["label"]
+        start_s = float(spec["start"])
+        end_s = float(spec["end"])
+        part_dir = parts_root / f"part_{idx:02d}_{label}"
+        part_dir.mkdir(parents=True, exist_ok=True)
+
+        part_mp4 = part_dir / "source.mp4"
+        _cut_video_segment(src_mp4, part_mp4, start_s, end_s)
+
+        part_bgm: Optional[Path] = None
+        if bgm_src.exists():
+            part_bgm = part_dir / "bgm.wav"
+            _cut_audio_segment(bgm_src, part_bgm, start_s, end_s)
+
+        part_vocals: Optional[Path] = None
+        if vocals_src.exists():
+            part_vocals = part_dir / "vocals.wav"
+            _cut_audio_segment(vocals_src, part_vocals, start_s, end_s)
+
+        part_segs = slice_segments_for_window(segments, start_s, end_s)
+        srt_zh = write_srt(part_segs, part_dir / "script_zh.srt", text_key="text_zh")
+        srt_vi = write_srt(part_segs, part_dir / "script_vi.srt", text_key="text_vi")
+
+        draft_mp3: Optional[Path] = None
+        if generate_draft_tts and part_segs:
+            draft_mp3 = synthesize_draft_voice(
+                part_segs, part_dir / "dub_draft.mp3", settings.edge_tts_voice
+            )
+
+        part_meta = {
+            "parent_short_code": meta.get("short_code") or bundle_dir.name,
+            "aweme_id": meta.get("aweme_id"),
+            "part_index": idx,
+            "total_parts": total_parts,
+            "part_label": label,
+            "title_vi": spec.get("title_vi") or f"Phần {idx}/{total_parts} · {meta.get('summary_vi') or ''}".strip(" ·"),
+            "start_sec": start_s,
+            "end_sec": end_s,
+            "duration_seconds": round(end_s - start_s, 3),
+            "bgm_separated": bool(meta.get("bgm_separated")),
+            "files": {
+                "source_mp4": str(part_mp4),
+                "bgm_wav": str(part_bgm) if part_bgm else None,
+                "vocals_wav": str(part_vocals) if part_vocals else None,
+                "script_zh_srt": str(srt_zh),
+                "script_vi_srt": str(srt_vi),
+                "dub_draft_mp3": str(draft_mp3) if draft_mp3 else None,
+            },
+            "segments": part_segs,
+        }
+        part_meta_path = part_dir / "meta.json"
+        part_meta_path.write_text(json.dumps(part_meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        outputs.append(
+            {
+                "part_index": idx,
+                "label": label,
+                "start": start_s,
+                "end": end_s,
+                "duration_seconds": round(end_s - start_s, 3),
+                "part_dir": str(part_dir),
+                "meta_path": str(part_meta_path),
+            }
+        )
+
+    # Ghi danh sách parts ngược vào meta.json gốc để Muse tra nhanh
+    if meta_path.exists():
+        meta["parts"] = outputs
+        meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    return {
+        "bundle_dir": str(bundle_dir),
+        "total_duration": round(total_duration, 3),
+        "total_parts": total_parts,
+        "parts": outputs,
+    }

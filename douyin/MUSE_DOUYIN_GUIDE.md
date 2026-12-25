@@ -92,7 +92,17 @@ Khi Muse muốn tùy biến cho riêng 1 lượt chạy (ví dụ kéo **Top 10*
 3. Trạng thái trên Supabase đổi thành `predub_ready` (và nếu có `MUSE_TRIGGER_CMD` trong `.env` sẽ gọi hook đánh thức Muse ngay lập tức).
 4. **Muse AI làm Tầng 5:**
    - Đọc `meta.json` + `script_vi.srt`, tinh chỉnh câu chữ tự nhiên, giữ hook 3 giây đầu thật gắt.
-   - Hoàn thiện dubbing tiếng Việt + mix `bgm.wav` (hoặc nhạc từ `assets/bgm/` nếu `bgm_separated: false`) → xuất ra `douyin/workspace/done/<DY-CODE>_final.mp4`.
+   - **Nếu video dài và nên chia thành series (Phần 1, Phần 2, Phần 3…):** dùng mode **`split`** để tự cắt đồng bộ `source.mp4` + `bgm.wav` + `script_vi.srt` (đã tự dời mốc về `00:00:00,000` cho từng phần!) vào `ready_for_dub/<DY-CODE>/parts/`:
+     ```sh
+     # Cách A — Muse tự chỉ định mốc giây cắt biên tập chính xác theo ý đồ nội dung:
+     .venv/bin/python -m douyin.src.cli \
+       --config-json '{"parts":[{"label":"P1","start":0,"end":58.5,"title_vi":"Phần 1: Mở hộp"},{"label":"P2","start":58.5,"end":124,"title_vi":"Phần 2: Kết quả"}]}' \
+       split DY-AB12CD
+
+     # Cách B — Cắt tự động theo ranh giới câu thoại SRT (~60s/phần, không cắt ngang câu nói):
+     .venv/bin/python -m douyin.src.cli split DY-AB12CD --auto --target-sec 60
+     ```
+   - Hoàn thiện dubbing tiếng Việt + mix `bgm.wav` (hoặc nhạc từ `assets/bgm/` nếu `bgm_separated: false`) → xuất ra `douyin/workspace/done/<DY-CODE>_final.mp4` (hoặc `<DY-CODE>_P1_final.mp4`, `<DY-CODE>_P2_final.mp4`).
    - Đẩy video thành phẩm lên Telegram cho chủ kênh preview:
      ```sh
      .venv/bin/python -m douyin.src.cli preview-send DY-AB12CD douyin/workspace/done/DY-AB12CD_final.mp4 --note "Sẵn sàng đăng khung 12:00"

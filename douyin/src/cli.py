@@ -18,7 +18,7 @@ from .analyzer import (
 )
 from .config import DouyinSettings, parse_window_hours
 from .douyin_client import BudgetExceededError, TikHubClient
-from .predub import prepare_predub_bundle
+from .predub import prepare_predub_bundle, split_predub_bundle
 from .supabase_store import BaseDouyinStore, build_store
 from .telegram_approval import (
     poll_approval_commands,
@@ -461,6 +461,42 @@ def cmd_predub(args: argparse.Namespace, settings: DouyinSettings, _overrides: d
     )
 
 
+def cmd_split(args: argparse.Namespace, settings: DouyinSettings, overrides: dict[str, Any]) -> dict[str, Any]:
+    """Cắt một gói video (ready_for_dub/<DY-CODE> hoặc đường dẫn thư mục) thành nhiều phần độc lập cho Muse AI."""
+    target_path = Path(args.target)
+    if target_path.is_dir() and (target_path / "source.mp4").exists():
+        bundle_dir = target_path
+    else:
+        store = build_store(settings)
+        rec = _resolve_video(store, args.target)
+        short_code = str(rec.get("short_code") or rec["aweme_id"])
+        ready_dir = settings.workspace_dir / "ready_for_dub" / short_code
+        if (ready_dir / "source.mp4").exists():
+            bundle_dir = ready_dir
+        elif rec.get("local_dir") and (Path(str(rec["local_dir"])) / "source.mp4").exists():
+            bundle_dir = Path(str(rec["local_dir"]))
+        else:
+            raise FileNotFoundError(
+                f"Chưa có source.mp4 cho {short_code}. Hãy chạy `predub {short_code}` hoặc `download {short_code}` trước."
+            )
+
+    parts = overrides.get("parts") if isinstance(overrides.get("parts"), list) else None
+    auto_split = bool(args.auto or overrides.get("auto_split", False))
+    target_sec = float(overrides.get("target_part_sec") or args.target_sec)
+    min_part_sec = float(overrides.get("min_part_sec") or args.min_sec)
+    no_draft = bool(args.no_draft_tts or overrides.get("no_draft_tts", False))
+
+    return split_predub_bundle(
+        bundle_dir=bundle_dir,
+        settings=settings,
+        parts=parts,
+        auto_split=auto_split,
+        target_part_sec=target_sec,
+        min_part_sec=min_part_sec,
+        generate_draft_tts=not no_draft,
+    )
+
+
 def cmd_run_approved(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
     store = build_store(settings)
     client = TikHubClient(settings)
@@ -621,6 +657,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_pd.add_argument("target")
     p_pd.add_argument("--no-draft-tts", action="store_true")
 
+    p_sp = sub.add_parser(
+        "split",
+        help="Cắt video dài thành nhiều phần độc lập (source.mp4 + bgm.wav + SRT dời về 00:00) theo JSON `parts` hoặc `--auto`",
+    )
+    p_sp.add_argument("target", help="Mã DY-XXXXXX, aweme_id hoặc đường dẫn thư mục chứa source.mp4")
+    p_sp.add_argument("--auto", action="store_true", help="Tự động chia theo ranh giới câu trong SRT")
+    p_sp.add_argument("--target-sec", type=float, default=60.0, help="Độ dài mục tiêu mỗi phần khi --auto (mặc định 60s)")
+    p_sp.add_argument("--min-sec", type=float, default=20.0, help="Độ dài tối thiểu mỗi phần để tránh đuôi cụt (mặc định 20s)")
+    p_sp.add_argument("--no-draft-tts", action="store_true")
+
     p_ra = sub.add_parser("run-approved", help="Poll duyệt Telegram và chạy Tầng 4 cho mọi video approved")
     p_ra.add_argument("--limit", type=int, default=5)
     p_ra.add_argument("--skip-poll", action="store_true")
@@ -657,6 +703,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "approval-send": cmd_approval_send,
         "approval-poll": cmd_approval_poll,
         "predub": cmd_predub,
+        "split": cmd_split,
         "run-approved": cmd_run_approved,
         "preview-send": cmd_preview_send,
         "mark-published": cmd_mark_published,

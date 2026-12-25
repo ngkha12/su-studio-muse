@@ -315,6 +315,29 @@ class DouyinPipelineTest(unittest.TestCase):
         self.assertIn(404, matched_ids)
         self.assertNotIn(202, matched_ids)  # Không dính nhảy nhót!
 
+    def test_auto_split_at_sentence_boundaries_and_srt_shift(self) -> None:
+        from douyin.src.predub import plan_auto_split_ranges, slice_segments_for_window
+
+        segs = [
+            {"id": 1, "start": 0.0, "end": 22.0, "text_zh": "一", "text_vi": "Mở đầu phần 1."},
+            {"id": 2, "start": 22.0, "end": 54.0, "text_zh": "二", "text_vi": "Nội dung chính phần 1."},
+            {"id": 3, "start": 54.0, "end": 88.0, "text_zh": "三", "text_vi": "Sang phần 2 rõ ràng."},
+            {"id": 4, "start": 88.0, "end": 116.0, "text_zh": "四", "text_vi": "Kết phần 2."},
+        ]
+        plan = plan_auto_split_ranges(segs, total_duration=116.0, target_sec=60.0, min_part_sec=20.0)
+        self.assertEqual(len(plan), 2)
+        self.assertEqual(plan[0]["start"], 0.0)
+        self.assertEqual(plan[0]["end"], 54.0)   # Cắt đúng ranh giới hết câu 2!
+        self.assertEqual(plan[1]["start"], 54.0)
+        self.assertEqual(plan[1]["end"], 116.0)
+
+        p2_segs = slice_segments_for_window(segs, 54.0, 116.0)
+        self.assertEqual(len(p2_segs), 2)
+        self.assertEqual(p2_segs[0]["id"], 1)
+        self.assertEqual(p2_segs[0]["start"], 0.0)   # Đã dời mốc về 00:00:00!
+        self.assertEqual(p2_segs[0]["end"], 34.0)
+        self.assertEqual(p2_segs[0]["text_vi"], "Sang phần 2 rõ ràng.")
+
 
 if __name__ == "__main__":
     unittest.main()
