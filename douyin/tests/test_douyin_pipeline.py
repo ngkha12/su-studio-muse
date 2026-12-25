@@ -548,6 +548,70 @@ class DouyinPipelineTest(unittest.TestCase):
         self.assertEqual(red_covers[0]["x"], 232)
         self.assertEqual(red_covers[0]["x2"], 848)
 
+    def test_ocr_overlap_resolution_spatial_temporal_and_wrapping(self) -> None:
+        from PIL import Image
+        from douyin.src.ocr_mask import (
+            DEFAULT_TEXTBOX_STYLE,
+            _draw_rounded_textbox_on_image,
+            resolve_box_overlaps,
+            resolve_temporal_overlaps,
+        )
+
+        # 1. OCR nhận trùng/lồng nhau + tách 2 mảnh trên cùng 1 dòng -> gộp sạch thành 1 hộp duy nhất
+        same_line_and_dup = [
+            {"x1": 200, "y1": 1440, "x2": 500, "y2": 1500, "text": "今天"},
+            {"x1": 210, "y1": 1444, "x2": 490, "y2": 1496, "text": "今天"},  # trùng lồng bên trong
+            {"x1": 520, "y1": 1442, "x2": 820, "y2": 1502, "text": "去摆摊"},  # mảnh phải cùng dòng
+        ]
+        r1 = resolve_box_overlaps(same_line_and_dup, frame_w=1080, frame_h=1920, pad_x=8, pad_y=6, min_gap_px=4)
+        self.assertEqual(len(r1), 1)
+        self.assertEqual(r1[0]["merged_count"], 3)
+        self.assertEqual(r1[0]["x"], 192)
+        self.assertEqual(r1[0]["x2"], 828)
+
+        # 2. Hai dòng xếp gần nhau (raw gap = 8px, nếu cộng pad_y=6 sẽ chồng 4px) -> gọt lề giữ khe hở >= 4px, KHÔNG đè nhau!
+        stacked_close = [
+            {"x1": 220, "y1": 1400, "x2": 860, "y2": 1455, "text": "Dòng trên"},
+            {"x1": 240, "y1": 1463, "x2": 840, "y2": 1518, "text": "Dòng dưới"},
+        ]
+        r2 = resolve_box_overlaps(stacked_close, frame_w=1080, frame_h=1920, pad_x=8, pad_y=6, min_gap_px=4)
+        self.assertEqual(len(r2), 2)
+        self.assertLessEqual(r2[0]["y2"] + 4, r2[1]["y"])  # Khe hở thực tế >= 4px, 0px chồng lấn!
+        self.assertGreaterEqual(r2[0]["y2"], 1455)         # Vẫn che kín 100% chữ gốc dòng trên
+        self.assertLessEqual(r2[1]["y"], 1463)             # Vẫn che kín 100% chữ gốc dòng dưới
+
+        # 3. Hai dòng dính sát (raw gap = 1px < min_gap_px) -> tự gộp thành 1 hộp đa dòng sạch sẽ
+        ultra_tight = [
+            {"x1": 220, "y1": 1400, "x2": 860, "y2": 1455, "text": "Line 1"},
+            {"x1": 220, "y1": 1456, "x2": 860, "y2": 1511, "text": "Line 2"},
+        ]
+        r3 = resolve_box_overlaps(ultra_tight, frame_w=1080, frame_h=1920, pad_x=8, pad_y=6, min_gap_px=4)
+        self.assertEqual(len(r3), 1)
+        self.assertEqual(r3[0]["line_count"], 2)
+        self.assertGreaterEqual(r3[0]["box_area_px"], r3[0]["raw_text_bbox"]["area_px"])
+
+        # 4. Chống chồng lấn thời gian giữa 2 câu SRT chạm/đè mốc giây
+        cues = [
+            {"id": 1, "start": 0.0, "end": 2.5, "text_vi": "Câu 1"},
+            {"id": 2, "start": 2.3, "end": 5.0, "text_vi": "Câu 2 đè mốc"},
+            {"id": 3, "start": 5.0, "end": 7.0, "text_vi": "Câu 3 chạm mốc"},
+        ]
+        clean_cues = resolve_temporal_overlaps(cues, min_gap_sec=0.02)
+        self.assertEqual(len(clean_cues), 3)
+        self.assertLess(clean_cues[0]["end"], clean_cues[1]["start"])
+        self.assertLess(clean_cues[1]["end"], clean_cues[2]["start"])
+
+        # 5. Chữ dài nhiều dòng nằm trọn trong hộp bo tròn, không tràn pixel ra ngoài hộp
+        canvas = Image.new("RGBA", (1080, 1920), (0, 0, 0, 255))
+        rendered = _draw_rounded_textbox_on_image(
+            canvas,
+            r3[0],
+            "Câu tiếng Việt rất dài cần tự xuống dòng gọn gàng bên trong hộp bo tròn không bị tràn mép",
+            DEFAULT_TEXTBOX_STYLE,
+        )
+        # Pixel ngay bên ngoài hộp (cách 5px phía trên) phải vẫn là nền đen nguyên vẹn (0 tràn chữ)
+        self.assertEqual(rendered.getpixel((r3[0]["x"] + 50, r3[0]["y"] - 5))[:3], (0, 0, 0))
+
         # 5. Đủ 13 kênh tủ active trong seed_channels.yaml
         active_channels = [c for c in (self.settings.channels_cfg.get("channels") or []) if c.get("active")]
         self.assertEqual(len(active_channels), 13)

@@ -24,6 +24,9 @@ DEFAULT_TEXTBOX_STYLE: dict[str, Any] = {
     "border_width": 0,
     "pad_x": 8,                  # Lề ngang sát vách khung đỏ OCR (px)
     "pad_y": 6,                  # Lề dọc sát vách khung đỏ OCR (px)
+    "min_gap_px": 4,             # Khoảng hở tối thiểu giữa 2 textbox riêng biệt để không bao giờ chồng đè
+    "max_merge_height_pct": 0.22,  # Trần chiều cao tối đa khi gộp các dòng chồng sát (22% khung hình)
+    "min_cue_gap_sec": 0.02,     # Khoảng nghỉ tối thiểu (giây) giữa 2 câu SRT liên tiếp tránh chồng chữ theo thời gian
     "font_family": "BeVietnamPro-ExtraBold",
     "font_size": None,           # None = tự tính vừa khít chiều cao khung đỏ
     "min_line_height_pct": 0.022,  # Chặn chữ UI nhỏ (< 2.2% chiều cao khung hình, ~42px trên 1920p)
@@ -216,6 +219,282 @@ def compute_tight_cover_box(
     }
 
 
+def _boxes_overlap_or_too_close(a: dict[str, int], b: dict[str, int], min_gap: int) -> bool:
+    return (
+        a["x"] < b["x2"] + min_gap
+        and b["x"] < a["x2"] + min_gap
+        and a["y"] < b["y2"] + min_gap
+        and b["y"] < a["y2"] + min_gap
+    )
+
+
+def _rebuild_cover_metrics(
+    item: dict[str, Any],
+    *,
+    frame_w: int,
+    frame_h: int,
+) -> dict[str, Any]:
+    """Cập nhật lại toàn bộ chỉ số w/h/pct/coverage sau khi cắt gọt lề tránh chồng lấn."""
+    x1 = max(0, min(frame_w - 1, int(item["x"])))
+    y1 = max(0, min(frame_h - 1, int(item["y"])))
+    x2 = max(x1 + 1, min(frame_w, int(item["x2"])))
+    y2 = max(y1 + 1, min(frame_h, int(item["y2"])))
+    bw = max(1, x2 - x1)
+    bh = max(1, y2 - y1)
+    raw = item["raw_text_bbox"]
+    raw_area = max(1.0, float(raw["area_px"]))
+    box_area = bw * bh
+    line_count = max(1, int(item.get("line_count", 1)))
+    per_line_h = float(raw["h"]) / line_count
+    rec_font = max(18, min(72, int(round(per_line_h * 0.62))))
+    return {
+        **item,
+        "x": x1,
+        "y": y1,
+        "x2": x2,
+        "y2": y2,
+        "w": bw,
+        "h": bh,
+        "x_pct": round(x1 / max(frame_w, 1), 4),
+        "y_pct": round(y1 / max(frame_h, 1), 4),
+        "w_pct": round(bw / max(frame_w, 1), 4),
+        "h_pct": round(bh / max(frame_h, 1), 4),
+        "box_area_px": int(box_area),
+        "coverage_ratio": round(box_area / raw_area, 3),
+        "recommended_font_size": rec_font,
+    }
+
+
+def resolve_box_overlaps(
+    raw_boxes: list[dict[str, Any]],
+    *,
+    frame_w: int,
+    frame_h: int,
+    pad_x: int = 8,
+    pad_y: int = 6,
+    min_gap_px: int = 4,
+    max_merge_height_pct: float = 0.22,
+) -> list[dict[str, Any]]:
+    """Thuật toán xử lý chống chồng lấn textbox/chữ (3 bước):
+    1) Gộp các khung OCR trùng/lồng nhau, bị cắt đôi trên cùng 1 dòng, hoặc xếp sát nhau < min_gap_px.
+    2) Dựng khung bo sát vách (pad_x, pad_y) và gọt cân xứng phần lề chạm nhau để giữ đúng khoảng hở min_gap_px
+       mà KHÔNG BAO GIỜ hở pixel chữ cháy gốc (luôn giữ area_textbox >= area_chữ_cháy).
+    3) Kiểm chứng 0 cặp textbox nào giao nhau trên cùng frame.
+    """
+    if not raw_boxes:
+        return []
+
+    max_merge_h = frame_h * float(max_merge_height_pct)
+    gap = max(0, int(min_gap_px))
+
+    # Bước 1: Chuẩn hóa & gộp vòng lặp các box gốc bị trùng / cùng dòng / dính sát nhau
+    groups: list[dict[str, Any]] = []
+    for b in raw_boxes:
+        x1, y1, x2, y2 = float(b["x1"]), float(b["y1"]), float(b["x2"]), float(b["y2"])
+        if x2 <= x1 or y2 <= y1:
+            continue
+        txt = str(b.get("text") or "").strip()
+        groups.append(
+            {
+                "x1": x1,
+                "y1": y1,
+                "x2": x2,
+                "y2": y2,
+                "texts": [txt] if txt else [],
+                "merged_count": 1,
+                "line_count": 1,
+            }
+        )
+
+    def _merge_two(a: dict[str, Any], b: dict[str, Any], same_line: bool) -> dict[str, Any]:
+        if same_line:
+            ordered = [a, b] if a["x1"] <= b["x1"] else [b, a]
+            texts = ordered[0]["texts"] + ordered[1]["texts"]
+            lines = max(a["line_count"], b["line_count"])
+        else:
+            ordered = [a, b] if a["y1"] <= b["y1"] else [b, a]
+            texts = ordered[0]["texts"] + ordered[1]["texts"]
+            # Chỉ tăng số dòng nếu 2 box không chồng gần như toàn bộ cùng 1 dòng
+            y_ov = min(a["y2"], b["y2"]) - max(a["y1"], b["y1"])
+            min_h = max(1.0, min(a["y2"] - a["y1"], b["y2"] - b["y1"]))
+            lines = (
+                max(a["line_count"], b["line_count"])
+                if (y_ov / min_h) >= 0.55
+                else a["line_count"] + b["line_count"]
+            )
+        return {
+            "x1": min(a["x1"], b["x1"]),
+            "y1": min(a["y1"], b["y1"]),
+            "x2": max(a["x2"], b["x2"]),
+            "y2": max(a["y2"], b["y2"]),
+            "texts": texts,
+            "merged_count": a["merged_count"] + b["merged_count"],
+            "line_count": lines,
+        }
+
+    changed = True
+    while changed and len(groups) > 1:
+        changed = False
+        groups.sort(key=lambda g: (g["y1"], g["x1"]))
+        i = 0
+        while i < len(groups) and not changed:
+            j = i + 1
+            while j < len(groups):
+                a, b = groups[i], groups[j]
+                aw, ah = max(1.0, a["x2"] - a["x1"]), max(1.0, a["y2"] - a["y1"])
+                bw, bh = max(1.0, b["x2"] - b["x1"]), max(1.0, b["y2"] - b["y1"])
+                x_ov = min(a["x2"], b["x2"]) - max(a["x1"], b["x1"])
+                y_ov = min(a["y2"], b["y2"]) - max(a["y1"], b["y1"])
+                inter = max(0.0, x_ov) * max(0.0, y_ov)
+                iom = inter / max(1.0, min(aw * ah, bw * bh))
+
+                merged_h = max(a["y2"], b["y2"]) - min(a["y1"], b["y1"])
+                same_line_y = (y_ov / max(1.0, min(ah, bh))) >= 0.55
+                h_gap = max(b["x1"] - a["x2"], a["x1"] - b["x2"])
+                v_gap = max(b["y1"] - a["y2"], a["y1"] - b["y2"])
+
+                should_merge = False
+                is_same_line = False
+                # 1a. OCR detect trùng / lồng nhau hoặc 2 khung gốc giao trực tiếp
+                if iom >= 0.40 or (x_ov > 0 and y_ov > 0):
+                    should_merge = True
+                    is_same_line = same_line_y
+                # 1b. Cùng 1 dòng bị tách 2 mảnh gần nhau
+                elif same_line_y and h_gap <= max(ah, bh) * 1.15:
+                    should_merge = True
+                    is_same_line = True
+                # 1c. Hai dòng xếp chồng quá sát (raw gap < min_gap_px) không thể chèn khe hở nếu không hở chữ
+                elif x_ov > 0 and 0 <= v_gap < gap and merged_h <= max_merge_h:
+                    should_merge = True
+                    is_same_line = False
+
+                if should_merge:
+                    groups[i] = _merge_two(a, b, same_line=is_same_line)
+                    groups.pop(j)
+                    changed = True
+                    break
+                j += 1
+            i += 1
+
+    # Bước 2: Dựng cover box sát vách (pad_x, pad_y) cho từng cụm độc lập
+    covers: list[dict[str, Any]] = []
+    for g in groups:
+        c = compute_tight_cover_box(
+            [{"x1": g["x1"], "y1": g["y1"], "x2": g["x2"], "y2": g["y2"]}],
+            frame_w=frame_w,
+            frame_h=frame_h,
+            pad_x=pad_x,
+            pad_y=pad_y,
+        )
+        if not c:
+            continue
+        c["source_text"] = " ".join(g["texts"]).strip()
+        c["merged_count"] = g["merged_count"]
+        c["line_count"] = g["line_count"]
+        c["overlap_resolved"] = g["merged_count"] > 1
+        covers.append(_rebuild_cover_metrics(c, frame_w=frame_w, frame_h=frame_h))
+
+    # Bước 3: Gọt cân xứng phần lề (padding) ở cạnh chạm nhau giữa các hộp riêng biệt (giữ chặt raw_text_bbox)
+    for _ in range(12):
+        any_fix = False
+        n = len(covers)
+        for i in range(n):
+            for j in range(i + 1, n):
+                a, b = covers[i], covers[j]
+                if not _boxes_overlap_or_too_close(a, b, gap):
+                    continue
+
+                ra, rb = a["raw_text_bbox"], b["raw_text_bbox"]
+                ra_x1, ra_y1, ra_x2, ra_y2 = ra["x"], ra["y"], ra["x"] + ra["w"], ra["y"] + ra["h"]
+                rb_x1, rb_y1, rb_x2, rb_y2 = rb["x"], rb["y"], rb["x"] + rb["w"], rb["y"] + rb["h"]
+
+                # Tách dọc nếu 2 khung gốc nằm trên-dưới nhau
+                if ra_y2 <= rb_y1 or rb_y2 <= ra_y1:
+                    top, bot = (a, b) if ra_y2 <= rb_y1 else (b, a)
+                    rtop, rbot = top["raw_text_bbox"], bot["raw_text_bbox"]
+                    rtop_y2 = rtop["y"] + rtop["h"]
+                    rbot_y1 = rbot["y"]
+                    raw_gap_y = rbot_y1 - rtop_y2
+                    eff_gap = min(gap, max(0, raw_gap_y))
+                    mid_y = (rtop_y2 + rbot_y1) / 2.0
+                    new_top_y2 = max(rtop_y2, int(math.floor(mid_y - eff_gap / 2.0)))
+                    new_bot_y1 = min(rbot_y1, int(math.ceil(mid_y + eff_gap / 2.0)))
+                    if new_top_y2 > new_bot_y1:
+                        split_y = max(rtop_y2, min(rbot_y1, int(round(mid_y))))
+                        new_top_y2 = split_y
+                        new_bot_y1 = split_y
+                    if top["y2"] > new_top_y2 or bot["y"] < new_bot_y1:
+                        top["y2"] = min(top["y2"], new_top_y2)
+                        bot["y"] = max(bot["y"], new_bot_y1)
+                        top["overlap_resolved"] = True
+                        bot["overlap_resolved"] = True
+                        any_fix = True
+                # Tách ngang nếu 2 khung gốc nằm trái-phải nhau
+                elif ra_x2 <= rb_x1 or rb_x2 <= ra_x1:
+                    left, right = (a, b) if ra_x2 <= rb_x1 else (b, a)
+                    rl, rr = left["raw_text_bbox"], right["raw_text_bbox"]
+                    rl_x2 = rl["x"] + rl["w"]
+                    rr_x1 = rr["x"]
+                    raw_gap_x = rr_x1 - rl_x2
+                    eff_gap = min(gap, max(0, raw_gap_x))
+                    mid_x = (rl_x2 + rr_x1) / 2.0
+                    new_l_x2 = max(rl_x2, int(math.floor(mid_x - eff_gap / 2.0)))
+                    new_r_x1 = min(rr_x1, int(math.ceil(mid_x + eff_gap / 2.0)))
+                    if new_l_x2 > new_r_x1:
+                        split_x = max(rl_x2, min(rr_x1, int(round(mid_x))))
+                        new_l_x2 = split_x
+                        new_r_x1 = split_x
+                    if left["x2"] > new_l_x2 or right["x"] < new_r_x1:
+                        left["x2"] = min(left["x2"], new_l_x2)
+                        right["x"] = max(right["x"], new_r_x1)
+                        left["overlap_resolved"] = True
+                        right["overlap_resolved"] = True
+                        any_fix = True
+        if not any_fix:
+            break
+
+    covers = [_rebuild_cover_metrics(c, frame_w=frame_w, frame_h=frame_h) for c in covers]
+    covers.sort(key=lambda c: (c["y"], c["x"]))
+    return covers
+
+
+def resolve_temporal_overlaps(
+    cues: list[dict[str, Any]],
+    *,
+    min_gap_sec: float = 0.02,
+) -> list[dict[str, Any]]:
+    """Chống chồng lấn thời gian giữa các câu phụ đề liên tiếp (tránh 2 textbox đè lên nhau ở ranh giới giây)."""
+    if not cues:
+        return []
+    ordered = sorted((dict(c) for c in cues), key=lambda c: (float(c.get("start", 0.0)), float(c.get("end", 0.0))))
+    gap = max(0.0, float(min_gap_sec))
+    resolved: list[dict[str, Any]] = []
+    for cue in ordered:
+        start_s = float(cue.get("start", 0.0))
+        end_s = float(cue.get("end", start_s))
+        if end_s <= start_s:
+            continue
+        if resolved:
+            prev = resolved[-1]
+            prev_end = float(prev["end"])
+            if prev_end > start_s - gap:
+                # Ưu tiên cắt gọn đuôi câu trước để giữ đúng nhịp vào thoại của câu sau
+                trimmed_prev_end = round(start_s - gap, 3)
+                if trimmed_prev_end >= float(prev["start"]) + 0.04:
+                    prev["end"] = trimmed_prev_end
+                    prev["temporal_trimmed"] = True
+                else:
+                    # Nếu câu trước quá ngắn hoặc trùng mốc mở đầu -> đẩy mốc đầu câu sau ra sau prev
+                    start_s = round(prev_end + gap, 3)
+                    cue["temporal_shifted"] = True
+        if end_s <= start_s + 0.02:
+            continue
+        cue["start"] = round(start_s, 3)
+        cue["end"] = round(end_s, 3)
+        resolved.append(cue)
+    return resolved
+
+
 def _pick_dominant_band(
     tagged_boxes: list[tuple[int, dict[str, Any]]],
     *,
@@ -302,6 +581,24 @@ def cluster_burned_text_zones(
     subtitle_box = compute_tight_cover_box(sub_main, frame_w=frame_w, frame_h=frame_h, pad_x=pad_x, pad_y=pad_y)
     header_box = compute_tight_cover_box(hdr_main, frame_w=frame_w, frame_h=frame_h, pad_x=pad_x, pad_y=pad_y)
 
+    # Nếu hiếm khi header_zone_box và subtitle_zone_box đứng sát nhau -> gọt lề giữa để không bao giờ chồng lên nhau
+    min_gap_px = int(st.get("min_gap_px", 4))
+    if isinstance(header_box, dict) and isinstance(subtitle_box, dict):
+        if _boxes_overlap_or_too_close(header_box, subtitle_box, min_gap_px):
+            rh = header_box["raw_text_bbox"]
+            rs = subtitle_box["raw_text_bbox"]
+            rh_y2 = rh["y"] + rh["h"]
+            rs_y1 = rs["y"]
+            if rh_y2 <= rs_y1:
+                eff_gap = min(min_gap_px, max(0, rs_y1 - rh_y2))
+                mid_y = (rh_y2 + rs_y1) / 2.0
+                header_box["y2"] = min(header_box["y2"], max(rh_y2, int(math.floor(mid_y - eff_gap / 2.0))))
+                subtitle_box["y"] = max(subtitle_box["y"], min(rs_y1, int(math.ceil(mid_y + eff_gap / 2.0))))
+                header_box["overlap_resolved"] = True
+                subtitle_box["overlap_resolved"] = True
+                header_box = _rebuild_cover_metrics(header_box, frame_w=frame_w, frame_h=frame_h)
+                subtitle_box = _rebuild_cover_metrics(subtitle_box, frame_w=frame_w, frame_h=frame_h)
+
     sub_frame_count = len({fi for fi, b in sub_tagged if b in sub_main}) if sub_main else 0
     hdr_frame_count = len({fi for fi, b in hdr_tagged if b in hdr_main}) if hdr_main else 0
 
@@ -350,11 +647,20 @@ def compute_per_cue_boxes(
                     cy = (float(b["y1"]) + float(b["y2"])) / 2.0
                     if ref_y1 <= cy <= ref_y2:
                         matched_boxes.append(b)
-        box = (
-            compute_tight_cover_box(matched_boxes, frame_w=frame_w, frame_h=frame_h, pad_x=pad_x, pad_y=pad_y)
+        resolved_cue_boxes = (
+            resolve_box_overlaps(
+                matched_boxes,
+                frame_w=frame_w,
+                frame_h=frame_h,
+                pad_x=pad_x,
+                pad_y=pad_y,
+                min_gap_px=int(st.get("min_gap_px", 4)),
+                max_merge_height_pct=float(st.get("max_merge_height_pct", 0.22)),
+            )
             if matched_boxes
-            else None
+            else []
         )
+        box = resolved_cue_boxes[0] if resolved_cue_boxes else None
         cues.append(
             {
                 "id": seg.get("id"),
@@ -362,9 +668,10 @@ def compute_per_cue_boxes(
                 "end": end_s,
                 "text_vi": seg.get("text_vi") or seg.get("text_zh") or "",
                 "cover_box": box,
+                "cover_boxes": resolved_cue_boxes,
             }
         )
-    return cues
+    return resolve_temporal_overlaps(cues, min_gap_sec=float(st.get("min_cue_gap_sec", 0.02)))
 
 
 def _load_font(font_family: str, size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -389,48 +696,90 @@ def _parse_rgba(hex_color: str, opacity: float = 1.0) -> tuple[int, int, int, in
     return (rgb[0], rgb[1], rgb[2], alpha)
 
 
+def _wrap_text_lines(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    max_width: float,
+) -> list[str]:
+    """Tự ngắt dòng thông minh để chữ tiếng Việt nằm gọn trong textbox, không tràn mép hay chồng lên hộp kế bên."""
+    words = text.split()
+    if not words:
+        return []
+    lines: list[str] = []
+    cur = words[0]
+    for w in words[1:]:
+        cand = f"{cur} {w}"
+        tb = draw.textbbox((0, 0), cand, font=font)
+        if (tb[2] - tb[0]) <= max_width:
+            cur = cand
+        else:
+            lines.append(cur)
+            cur = w
+    lines.append(cur)
+    return lines
+
+
 def _draw_rounded_textbox_on_image(
     base_rgba: Image.Image,
     box: dict[str, Any],
     text: str,
     style: dict[str, Any],
 ) -> Image.Image:
-    """Vẽ hộp bo tròn nền trắng chữ đen (hoặc màu biên tập chỉnh) đè SÁT VÁCH đúng tọa độ khung đỏ."""
-    overlay = Image.new("RGBA", base_rgba.size, (0, 0, 0, 0))
-    draw = ImageDraw.Draw(overlay)
-
+    """Vẽ hộp bo tròn nền trắng chữ đen (hoặc màu biên tập chỉnh) đè SÁT VÁCH & tự xuống dòng chống tràn/chồng chữ."""
     x1, y1, x2, y2 = int(box["x"]), int(box["y"]), int(box["x2"]), int(box["y2"])
     bw, bh = max(1, x2 - x1), max(1, y2 - y1)
-    radius = min(int(style.get("border_radius_px", 18)), bh // 2, bw // 2)
+    radius = min(int(style.get("border_radius_px", 16)), bh // 2, bw // 2)
 
     fill_rgba = _parse_rgba(str(style.get("bg_color") or "#FFFFFF"), float(style.get("bg_opacity", 1.0)))
     border_col = style.get("border_color")
     border_w = int(style.get("border_width") or 0)
     outline_rgba = _parse_rgba(str(border_col), 1.0) if border_col and border_w > 0 else None
 
-    draw.rounded_rectangle([x1, y1, x2, y2], radius=radius, fill=fill_rgba, outline=outline_rgba, width=border_w)
+    # Vẽ trên canvas riêng đúng kích thước hộp (bw x bh) để chữ TUYỆT ĐỐI không thể tràn ra ngoài đè lên hộp kế bên
+    box_canvas = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(box_canvas)
+
+    draw.rounded_rectangle([0, 0, bw - 1, bh - 1], radius=radius, fill=fill_rgba, outline=outline_rgba, width=border_w)
 
     clean_text = " ".join(str(text or "").split())
     if clean_text:
-        font_size = int(style.get("font_size") or box.get("recommended_font_size") or max(24, int(bh * 0.52)))
+        font_size = int(style.get("font_size") or box.get("recommended_font_size") or max(22, int(bh * 0.52)))
         font_family = str(style.get("font_family") or "BeVietnamPro-ExtraBold")
-        # Tự thu nhẹ cỡ chữ nếu câu tiếng Việt hơi dài hơn chiều rộng hộp
-        max_text_w = max(20, bw - 16)
-        font = _load_font(font_family, font_size)
-        while font_size > 16:
-            tb = draw.textbbox((0, 0), clean_text, font=font)
-            if (tb[2] - tb[0]) <= max_text_w and (tb[3] - tb[1]) <= max(14, bh - 8):
+        inner_w = max(16, bw - 16)
+        inner_h = max(12, bh - 8)
+
+        chosen_font = _load_font(font_family, font_size)
+        chosen_lines = [clean_text]
+        chosen_spacing = max(3, int(font_size * 0.22))
+
+        while font_size >= 12:
+            font = _load_font(font_family, font_size)
+            lines = _wrap_text_lines(draw, clean_text, font, inner_w)
+            spacing = max(3, int(font_size * 0.22))
+            line_bboxes = [draw.textbbox((0, 0), ln, font=font) for ln in lines]
+            max_lw = max((tb[2] - tb[0]) for tb in line_bboxes)
+            total_lh = sum((tb[3] - tb[1]) for tb in line_bboxes) + spacing * max(0, len(lines) - 1)
+            chosen_font, chosen_lines, chosen_spacing = font, lines, spacing
+            if max_lw <= inner_w and total_lh <= inner_h:
                 break
             font_size -= 2
-            font = _load_font(font_family, font_size)
 
-        tb = draw.textbbox((0, 0), clean_text, font=font)
-        tw, th = tb[2] - tb[0], tb[3] - tb[1]
-        tx = x1 + (bw - tw) / 2.0 - tb[0]
-        ty = y1 + (bh - th) / 2.0 - tb[1]
+        line_bboxes = [draw.textbbox((0, 0), ln, font=chosen_font) for ln in chosen_lines]
+        line_heights = [tb[3] - tb[1] for tb in line_bboxes]
+        total_h = sum(line_heights) + chosen_spacing * max(0, len(chosen_lines) - 1)
+        cur_y = (bh - total_h) / 2.0
         txt_rgba = _parse_rgba(str(style.get("text_color") or "#111827"), 1.0)
-        draw.text((tx, ty), clean_text, font=font, fill=txt_rgba)
 
+        for ln, tb, lh in zip(chosen_lines, line_bboxes, line_heights):
+            lw = tb[2] - tb[0]
+            tx = (bw - lw) / 2.0 - tb[0]
+            ty = cur_y - tb[1]
+            draw.text((tx, ty), ln, font=chosen_font, fill=txt_rgba)
+            cur_y += lh + chosen_spacing
+
+    overlay = Image.new("RGBA", base_rgba.size, (0, 0, 0, 0))
+    overlay.paste(box_canvas, (x1, y1), box_canvas)
     return Image.alpha_composite(base_rgba, overlay)
 
 
@@ -440,23 +789,28 @@ def _draw_preview_image(
     style: dict[str, Any],
     out_jpg: Path,
 ) -> tuple[Path, list[dict[str, Any]]]:
-    """Ảnh duyệt trực quan: vẽ hộp trắng bo tròn chữ đen đè SÁT VÁCH 1-1 lên TỪNG khung đỏ OCR (KHÔNG có khung xanh)."""
+    """Ảnh duyệt trực quan: chống chồng lấn toàn bộ khung đỏ trước khi vẽ hộp trắng bo tròn chữ đen (KHÔNG khung xanh)."""
     base = Image.open(sample_frame).convert("RGBA")
     frame_w, frame_h = base.size
     pad_x = int(style.get("pad_x", 8))
     pad_y = int(style.get("pad_y", 6))
+    min_gap_px = int(style.get("min_gap_px", 4))
+    max_merge_h_pct = float(style.get("max_merge_height_pct", 0.22))
 
-    red_covers: list[dict[str, Any]] = []
-    for idx, b in enumerate(filtered_boxes):
-        tight = compute_tight_cover_box([b], frame_w=frame_w, frame_h=frame_h, pad_x=pad_x, pad_y=pad_y)
-        if not tight:
-            continue
-        tight["source_text"] = str(b.get("text") or "")
-        red_covers.append(tight)
+    red_covers = resolve_box_overlaps(
+        filtered_boxes,
+        frame_w=frame_w,
+        frame_h=frame_h,
+        pad_x=pad_x,
+        pad_y=pad_y,
+        min_gap_px=min_gap_px,
+        max_merge_height_pct=max_merge_h_pct,
+    )
+    for idx, tight in enumerate(red_covers):
         sample_txt = "Phụ đề tiếng Việt" if idx == 0 else "Chữ tiếng Việt"
         base = _draw_rounded_textbox_on_image(base, tight, sample_txt, style)
 
-    # Viền mảnh màu đỏ đúng tọa độ khung đỏ OCR gốc để kiểm chứng hộp bo tròn ôm sát 100%
+    # Viền mảnh màu đỏ đúng tọa độ khung đỏ OCR gốc để kiểm chứng hộp bo tròn ôm sát 100% & không chồng nhau
     draw = ImageDraw.Draw(base)
     for b in filtered_boxes:
         draw.rectangle([b["x1"], b["y1"], b["x2"], b["y2"]], outline=(239, 68, 68, 220), width=2)
@@ -591,9 +945,12 @@ def render_masked_video(
     tmp_dir.mkdir(parents=True, exist_ok=True)
 
     try:
-        # Chế độ mặc định 'rounded': vẽ PNG bo tròn sắc nét bằng Pillow (hỗ trợ cả per-cue từng câu SRT lẫn 1 hộp tĩnh)
+        # Chế độ mặc định 'rounded': vẽ PNG bo tròn sắc nét bằng Pillow (đã chống chồng thời gian + không gian)
         if style == "rounded":
-            active_cues = [c for c in (cues or []) if isinstance(c.get("cover_box"), dict)]
+            active_cues = resolve_temporal_overlaps(
+                [c for c in (cues or []) if isinstance(c.get("cover_box"), dict)],
+                min_gap_sec=float(st.get("min_cue_gap_sec", 0.02)),
+            )
             if active_cues:
                 inputs = ["-i", str(src_mp4)]
                 filter_parts: list[str] = []
@@ -601,16 +958,20 @@ def render_masked_video(
                 for idx, cue in enumerate(active_cues, start=1):
                     png_path = tmp_dir / f"cue_{idx:03d}.png"
                     canvas = Image.new("RGBA", (frame_w, frame_h), (0, 0, 0, 0))
-                    drawn = _draw_rounded_textbox_on_image(
-                        canvas, cue["cover_box"], str(cue.get("text_vi") or ""), st
-                    )
+                    cue_boxes = cue.get("cover_boxes") or [cue["cover_box"]]
+                    # Vẽ tất cả các hộp không chồng nhau trong cue; chỉ ghi thoại tiếng Việt vào hộp chính (đầu tiên)
+                    drawn = canvas
+                    for b_idx, cbox in enumerate(cue_boxes):
+                        txt = str(cue.get("text_vi") or "") if b_idx == 0 else ""
+                        drawn = _draw_rounded_textbox_on_image(drawn, cbox, txt, st)
                     drawn.save(png_path)
                     inputs.extend(["-i", str(png_path)])
                     out_label = f"[v{idx}]"
                     t0 = float(cue["start"])
                     t1 = float(cue["end"])
+                    # Dùng khoảng nửa mở [t0, t1) để tuyệt đối không đè 2 câu lên nhau ở frame chuyển tiếp!
                     filter_parts.append(
-                        f"{prev_stream}[{idx}:v]overlay=0:0:enable='between(t,{t0:.3f},{t1:.3f})'{out_label}"
+                        f"{prev_stream}[{idx}:v]overlay=0:0:enable='gte(t,{t0:.3f})*lt(t,{t1:.3f})'{out_label}"
                     )
                     prev_stream = out_label
 
