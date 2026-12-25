@@ -166,8 +166,13 @@ def score_video(
     min_dur = int(thresholds.get("min_duration_sec") or 0)
     max_dur_raw = thresholds.get("max_duration_sec")  # None = không giới hạn trần thời lượng!
     require_duration = bool(thresholds.get("require_duration", True))
+    require_title = bool(thresholds.get("require_title", True))
     lfr_min = float(thresholds.get("low_fan_ratio_min") or 0.0)
     exclude_kws = [str(k).strip().lower() for k in (thresholds.get("exclude_title_keywords") or []) if str(k).strip()]
+
+    title_ok = True
+    if require_title and not (str(video.get("title") or "").strip() or str(video.get("summary_vi") or "").strip()):
+        title_ok = False
 
     age_ok = True
     if max_age_raw is not None and published_at is not None:
@@ -194,7 +199,7 @@ def score_video(
     ).lower()
     blocked_kw = any(kw in haystack for kw in exclude_kws)
 
-    eligible = (not blocked_kw) and digg >= min_digg and low_fan_ratio >= lfr_min and age_ok and dur_ok
+    eligible = title_ok and (not blocked_kw) and digg >= min_digg and low_fan_ratio >= lfr_min and age_ok and dur_ok
 
     return {
         "weighted_engagement": current_e,
@@ -278,7 +283,9 @@ def recompute_scores_and_shortlist(
     now = datetime.now(timezone.utc)
     since_7d = (now - timedelta(days=8)).isoformat()
     short_cfg = settings.scoring_cfg.get("shortlist") or {}
-    only_batch = bool(short_cfg.get("only_current_batch", True)) and bool(batch_aweme_ids)
+    only_batch = bool(short_cfg.get("only_current_batch", True)) and (batch_aweme_ids is not None)
+    if only_batch and not batch_aweme_ids:
+        return []
 
     candidates = store.list_videos(
         statuses=["discovered", "shortlisted", "awaiting_review"],

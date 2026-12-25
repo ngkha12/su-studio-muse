@@ -16,24 +16,16 @@ default_niche: "entertainment_series"
 tikhub:
   page_size: 50
   keyword: ""
-  # Bộ tags tổng hợp chuẩn xác 100% theo ID thật của TikHub
+  # Lưu ý quan trọng: Douyin Billboard chỉ nhận gọn <= 3 nhóm ngành/request (nhồi 8 nhóm dễ trả 0 video).
+  # Pool mặc định gồm 3 trục giải trí mạnh nhất (dọn nhà/cải tạo + ẩm thực/quán ăn + unbox công nghệ).
+  # Toàn bộ 7 dòng gu của bạn được chia xoay vòng qua 3 đợt sáng/trưa/chiều (hoặc gọi đích danh bằng preset).
   tags:
+    - value: 619
+      children: [{value: 61902}, {value: 61904}, {value: 61905}]
+    - value: 628
+      children: [{value: 62801}, {value: 62803}, {value: 62804}]
     - value: 615
       children: [{value: 61501}, {value: 61507}, {value: 61508}]
-    - value: 619
-      children: [{value: 61902}, {value: 61904}, {value: 61905}, {value: 61906}]
-    - value: 631
-      children: [{value: 63101}, {value: 63109}, {value: 63110}, {value: 63105}]
-    - value: 628
-      children: [{value: 62801}, {value: 62803}, {value: 62804}, {value: 62805}]
-    - value: 614
-      children: [{value: 61403}, {value: 61405}]
-    - value: 636
-      children: [{value: 63603}, {value: 63602}]
-    - value: 629
-      children: [{value: 62910}, {value: 62908}]
-    - value: 634
-      children: [{value: 63401}]
 
 # Bộ preset chuyên biệt cho từng dòng series — Muse chỉ cần truyền: --config-json '{"preset":"hoarder_clean"}'
 presets:
@@ -114,25 +106,28 @@ slots:
         children: [{value: 61501}, {value: 61507}, {value: 61508}]
       - value: 631
         children: [{value: 63101}, {value: 63109}, {value: 63110}, {value: 63105}]
-  noon:                  # 13:00 VN -> Quán ăn / Chợ quê / Khám phá khu vực / Shipper (24h, 2 req)
+  noon:                  # 13:00 VN -> Quán ăn / Chợ quê / Shipper nghề nghiệp (3 nhóm ngành, 24h, 2 req)
     windows: ["24h"]
     billboards: ["video_list"]
     sub_types: [1004, 1003]
     tags:
       - value: 628
-        children: [{value: 62801}, {value: 62803}, {value: 62804}, {value: 62805}]
+        children: [{value: 62801}, {value: 62803}, {value: 62804}]
       - value: 614
         children: [{value: 61403}, {value: 61405}]
       - value: 636
         children: [{value: 63603}, {value: 63602}]
+  afternoon:             # 17:00 VN -> Khám phá khu vực / Dã ngoại / Dọn nhà & Cải tạo (3 nhóm ngành, 72h, 2 req)
+    windows: ["72h"]
+    billboards: ["video_list"]
+    sub_types: [1004, 1003]
+    tags:
       - value: 629
         children: [{value: 62910}, {value: 62908}]
       - value: 634
         children: [{value: 63401}]
-  afternoon:             # 17:00 VN -> Tổng hợp tất cả các gu giải trí khung 72h (2 req)
-    windows: ["72h"]
-    billboards: ["video_list"]
-    sub_types: [1004, 1003]
+      - value: 619
+        children: [{value: 61902}, {value: 61904}, {value: 61905}]
   weekly:                # Chủ nhật 21:00 VN -> Tổng kết tuần 168h (1 req)
     windows: ["168h"]
     billboards: ["video_list"]

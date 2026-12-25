@@ -21,6 +21,7 @@ thresholds:
   min_duration_sec: 30          # Sàn 30s loại clip làm trò ngắn 9-25s
   max_duration_sec: null        # KHÔNG giới hạn trần thời lượng (dùng `split` nếu clip dài)
   require_duration: true        # Chặn video thiếu duration trong dữ liệu (tránh lọt clip không rõ độ dài)
+  require_title: true           # Chặn thẻ trống tiêu đề
   low_fan_ratio_min: 0.0
   low_fan_ratio_highlight: 0.5
   deep_engage_highlight: 0.12

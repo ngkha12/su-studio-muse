@@ -266,6 +266,7 @@ class DouyinPipelineTest(unittest.TestCase):
         # Hai video mới (chưa có velocity, share/comment=0) với LFR khác nhau KHÔNG ĐƯỢC hòa điểm 200!
         v_low = {
             "aweme_id": "7450000000000000101",
+            "title": "Dọn nhà siêu bẩn tập 1",
             "author_followers": 1000,
             "duration_seconds": 45,
             "published_at": (now - timedelta(hours=10)).isoformat(),
@@ -276,6 +277,7 @@ class DouyinPipelineTest(unittest.TestCase):
         }
         v_high = {
             "aweme_id": "7450000000000000102",
+            "title": "Cải tạo phòng trọ 10m2 cực đỉnh",
             "author_followers": 1000,
             "duration_seconds": 75,
             "published_at": (now - timedelta(hours=10)).isoformat(),
@@ -366,6 +368,26 @@ class DouyinPipelineTest(unittest.TestCase):
             batch_aweme_ids={new_id},
         )
         self.assertEqual([p["aweme_id"] for p in picked], [new_id])
+
+        # 3b. Khi mẻ mới trả 0 video (set rỗng), TUYỆT ĐỐI không được lôi video cũ lên!
+        picked_empty = recompute_scores_and_shortlist(
+            self.store,
+            self.settings,
+            shortlist_limit=3,
+            batch_aweme_ids=set(),
+        )
+        self.assertEqual(picked_empty, [])
+
+        # 3c. Video trống tiêu đề phải bị chặn
+        v_empty_title = {
+            "aweme_id": "7450000000000000205",
+            "author_followers": 1000,
+            "title": "   ",
+            "duration_seconds": 60,
+            "published_at": (now - timedelta(hours=4)).isoformat(),
+            "latest_digg_count": 50000,
+        }
+        self.assertFalse(score_video(v_empty_title, [], self.settings.scoring_cfg, now=now)["eligible"])
 
         # 4. Preset dòng series áp đúng ID sub-tag thật của TikHub
         self.settings.apply_json_overrides({"preset": "hoarder_clean"})

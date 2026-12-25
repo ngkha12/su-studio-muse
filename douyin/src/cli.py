@@ -295,7 +295,7 @@ def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dic
         store,
         settings,
         shortlist_limit=top_n,
-        batch_aweme_ids=set(seen_map.keys()) if seen_map else None,
+        batch_aweme_ids=set(seen_map.keys()),
     )
 
     preview_mode = str(short_cfg.get("preview_mode", "video"))
@@ -359,6 +359,7 @@ def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dic
         "shortlisted": [str(v.get("short_code")) for v in shortlisted],
         "downloaded": downloaded_codes,
         "telegram_review": tg_result,
+        "api_diagnostics": client.last_api_diagnostics,
         "budget": client.budget.status(),
         "budget_hit": budget_hit,
     }
@@ -568,6 +569,20 @@ def cmd_preview_send(args: argparse.Namespace, settings: DouyinSettings, _overri
     }
 
 
+def cmd_clear_stale(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
+    """Đánh dấu rejected toàn bộ video tồn đọng ở discovered/shortlisted/awaiting_review (0 req TikHub) để làm sạch hàng đợi."""
+    store = build_store(settings)
+    statuses = ["discovered", "shortlisted"]
+    if args.include_awaiting:
+        statuses.append("awaiting_review")
+    rows = store.list_videos(statuses=statuses, limit=300)
+    cleared = 0
+    for row in rows:
+        store.update_video_fields(str(row["aweme_id"]), {"status": "rejected"})
+        cleared += 1
+    return {"store": store.backend_name, "cleared_count": cleared, "statuses": statuses}
+
+
 def cmd_mark_published(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
     store = build_store(settings)
     rec = _resolve_video(store, args.target)
@@ -700,6 +715,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_mp.add_argument("target")
     p_mp.add_argument("tiktok_video_id")
 
+    p_cs = sub.add_parser("clear-stale", help="Dọn sạch video rác đợt cũ đang tồn ở discovered/shortlisted (0 req TikHub)")
+    p_cs.add_argument("--include-awaiting", action="store_true", help="Dọn cả video awaiting_review chưa duyệt")
+
     return parser
 
 
@@ -726,6 +744,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "run-approved": cmd_run_approved,
         "preview-send": cmd_preview_send,
         "mark-published": cmd_mark_published,
+        "clear-stale": cmd_clear_stale,
     }
     try:
         output = handlers[args.command](args, settings, overrides)

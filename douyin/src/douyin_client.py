@@ -347,6 +347,7 @@ class TikHubClient:
         self.base_url = settings.tikhub_api_base
         self.api_key = settings.tikhub_api_key
         self.tags_cache_path = settings.state_dir / "douyin_tags_cache.json"
+        self.last_api_diagnostics: list[dict[str, Any]] = []
         self.budget = RequestBudgetGuard(
             settings.state_dir / "tikhub_budget.json",
             daily_max=settings.daily_max_requests,
@@ -479,6 +480,21 @@ class TikHubClient:
             json_body=body,
         )
         raw_items = self._extract_items(payload)
+        if not raw_items:
+            inner = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+            self.last_api_diagnostics.append(
+                {
+                    "endpoint": "fetch_hot_total_video_list",
+                    "sub_type": int(sub_type),
+                    "date_window": hours,
+                    "tags_count": len(body["tags"]),
+                    "top_code": payload.get("code"),
+                    "top_msg": payload.get("message") or payload.get("msg"),
+                    "inner_keys": list(inner.keys())[:10] if isinstance(inner, dict) else [],
+                    "inner_code": inner.get("code") or inner.get("status_code") if isinstance(inner, dict) else None,
+                    "inner_msg": inner.get("msg") or inner.get("status_msg") if isinstance(inner, dict) else None,
+                }
+            )
         out: list[dict[str, Any]] = []
         for raw in raw_items:
             norm = normalize_aweme_item(
