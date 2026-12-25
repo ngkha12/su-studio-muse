@@ -14,8 +14,8 @@ Mục tiêu: **Chủ kênh không cần tạo nick Douyin, không cần quét QR
 
 | Tầng | Chức năng | Công cụ | Đích lưu |
 |---|---|---|---|
-| **Tầng 1** | Kéo bảng **Low-Fan Viral** (`1h / 24h / 72h / 168h`) & **Rising Hot** toàn sàn | `TikHubClient` (`https://api.tikhub.io`) + trần ngân sách ngày | Memory / API |
-| **Tầng 2** | Lưu lịch sử snapshot, chấm điểm thuật toán (`Velocity + LFR + DER + 🚀 Bùng nổ lại`), dịch tiêu đề nhanh bằng Gemini free | `douyin/src/analyzer.py` | **Supabase** (`douyin_videos`, `douyin_snapshots`, `douyin_hot_terms`, `douyin_crawl_runs`) |
+| **Tầng 1** | Kéo bảng **Tăng Follow (`1004`)**, **Xem Hết Cao (`1003`)** & **Rising Hot** lọc đúng **3 ngách Aff (1·3·5)** | `TikHubClient` (`https://api.tikhub.io`) + cache tags + trần ngân sách ngày | Memory / API |
+| **Tầng 2** | Lưu raw gốc + **dịch 100% tiêu đề tiếng Việt (`summary_vi`)**, chấm điểm thuần toán học (KHÔNG dùng AI lọc) | `douyin/src/analyzer.py` | **Supabase** (`douyin_videos`, `douyin_snapshots`, `douyin_hot_terms`, `douyin_crawl_runs`) |
 | **Tầng 3** | Tải MP4 không logo & đẩy thẳng **video preview + nút bấm 1 chạm** lên Telegram | `douyin_client.py` + `telegram_approval.py` | `douyin/workspace/inbox/` + Telegram |
 | **Tầng 4** | Pre-Dubbing 0đ: tách BGM (`Demucs`), bóc thoại (`Groq Whisper`), dịch nén câu (`Gemini`), xuất `script_vi.srt` + `dub_draft.mp3` | `douyin/src/predub.py` | `douyin/workspace/ready_for_dub/<DY-CODE>/` |
 | **Tầng 5** | **Muse AI biên tập dubbing round cuối** và gửi video thành phẩm lên Telegram preview | Muse AI + `cli.py preview-send` | `douyin/workspace/done/` + Telegram |
@@ -32,11 +32,13 @@ bash douyin/scripts/setup_vm.sh
 
 | Đợt | Giờ chạy (VN) | Lệnh chạy | Nguồn TikHub | Mục đích |
 |---|---|---|---|---|
-| **Đợt sáng** | `08:00` | `run-slot morning` | `Low-Fan (24h)` + `Rising Hot` | Chọn 1 video cho khung **12:00 trưa** |
-| **Đợt trưa** | `13:00` | `run-slot noon` | `Low-Fan (1h)` + `Rising Hot` | Chọn 1 video cho khung **18:00 chiều** |
-| **Đợt chiều** | `17:00` | `run-slot afternoon` | `Low-Fan (1h)` + `Low-Fan (72h)` | Chọn 1 video cho khung **21:00 tối** |
-| **Báo cáo tuần** | `CN 21:00` | `run-slot weekly` | `Low-Fan (168h)` | Tổng kết dạng content / hashtag thắng tuần |
+| **Đợt sáng** | `08:00` | `run-slot morning` | `video_list` `24h` (`1004` Tăng Follow + `1003` Xem Hết Cao) | Chọn 1 video cho khung **12:00 trưa** |
+| **Đợt trưa** | `13:00` | `run-slot noon` | `video_list` `1h` (`1004`) + `Rising Hot` | Chọn 1 video cho khung **18:00 chiều** |
+| **Đợt chiều** | `17:00` | `run-slot afternoon` | `video_list` `72h` (`1004` + `1003`) | Chọn 1 video cho khung **21:00 tối** |
+| **Báo cáo tuần** | `CN 21:00` | `run-slot weekly` | `video_list` `168h` (`1004`) | Tổng kết dạng content / hashtag thắng tuần |
 | **Poll nút duyệt** | `Mỗi 10 phút` *(08:00–23:00)* | `run-approved` | **0 req TikHub** khi rảnh | Nhận bấm nút `✅ Duyệt làm` / `⏭️ Bỏ qua` hoặc lệnh `/ok` → chạy Tầng 4 |
+
+*(Nếu VM không hỗ trợ crontab hệ thống, Muse AI tự chạy đúng các lệnh trên bằng scheduler nội bộ của Muse).*
 
 *(Nếu muốn phản hồi bấm nút gần như tức thì 1–2 giây, Muse có thể chạy song song `python -m douyin.src.cli approval-poll --watch`).*
 
@@ -44,11 +46,12 @@ bash douyin/scripts/setup_vm.sh
 
 ## 3. Tham số mặc định & Ghi đè bằng JSON cho Muse AI
 
-Nếu Muse **không truyền JSON**, pipeline tự dùng bộ mặc định hợp lý trong `douyin/config/`:
-- `page_size: 20`, `top_n: 5`, `preview_mode: "video"`, `translate_titles: true`
-- `min_digg_count: 500`, `min_duration_sec: 10`, **`max_duration_sec: null` (không giới hạn trần thời lượng)**, `max_video_age_hours: 168`
-- `breakout_multiplier: 2.5` (video chưa duyệt phất lên ≥ 2.5× tự nổi lại kèm nhãn `🚀 Bùng nổ lại`)
-- `daily_max_requests: 25` (chạm trần tự dừng bảo vệ ví TikHub)
+Nếu Muse **không truyền JSON**, pipeline tự dùng bộ mặc định chuẩn cho nội dung có chiều sâu & bán Affiliate trong `douyin/config/`:
+- **3 ngách tự map mã ngành hàng:** `1. Đời sống/Gia dụng/Đồ bếp` · `3. Công nghệ/Số/Setup` · `5. Làm đẹp/Chăm sóc cá nhân/Thời trang`
+- `page_size: 50`, `sub_types: [1004, 1003]`, `top_n: 5`, `preview_mode: "video"`
+- `min_digg_count: 500`, **`min_duration_sec: 30`**, **`max_duration_sec: null` (không giới hạn trần thời lượng)**
+- `translate_titles: true` + `translate_all_crawled: true`: **CHỈ dịch tiêu đề sang tiếng Việt vào `summary_vi` trên Supabase**, tuyệt đối không dùng Gemini chấm điểm hay lọc video!
+- `breakout_multiplier: 2.5` · `daily_max_requests: 25`
 
 Khi Muse muốn tùy biến cho riêng 1 lượt chạy (ví dụ kéo **Top 10**, lọc theo từ khóa hoặc đổi sang chế độ card), truyền `--config-json` hoặc `--config-file`:
 

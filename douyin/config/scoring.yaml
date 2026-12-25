@@ -1,25 +1,26 @@
-# Bộ trọng số chuẩn thuật toán Douyin & giới hạn an toàn ngân sách TikHub
+# Bộ trọng số chấm điểm thuần toán học (KHÔNG dùng AI/Gemini để lọc hay chấm điểm!)
 # Mọi trường đều có thể override theo từng lượt bằng JSON của Muse AI (--config-json).
 
 weights:
-  share: 5.0      # Chia sẻ là tín hiệu lan truyền mạnh nhất trên Douyin
-  comment: 3.0    # Bình luận phản ánh độ giữ chân & tranh luận
-  collect: 2.0    # Lưu/yêu thích phản ánh giá trị xem lại
+  share: 5.0      # Chia sẻ là tín hiệu lan truyền mạnh nhất
+  comment: 3.0    # Bình luận phản ánh độ giữ chân & nhu cầu hỏi mua
+  collect: 2.0    # Lưu lại phản ánh giá trị xem lại / tham khảo sản phẩm
   digg: 1.0       # Thả tim là tín hiệu nền
 
-# Trọng số điểm Viral tổng hợp
+# Trọng số điểm Viral tổng hợp (thang log mượt, không bị kẹp trần hòa điểm)
 composite_weights:
-  velocity_1h: 0.45       # Gia tốc tăng trưởng 1 giờ
+  velocity_1h: 0.35       # Gia tốc tăng trưởng 1 giờ
   velocity_24h: 0.25      # Gia tốc 24 giờ
-  low_fan_bonus: 0.20     # Thưởng kênh nhỏ nổ view (Low-Fan Viral)
+  low_fan_bonus: 0.20     # Thưởng log cho kênh nhỏ nổ view (không kẹp trần 200)
   deep_engage_bonus: 0.10 # Thưởng tỷ lệ Share+Comment+Collect / Like
+  base_scale_bonus: 0.10  # Tín hiệu nền giúp phân tầng rõ ngay ở lượt quét đầu tiên
 
-# Bộ lọc ứng viên gửi duyệt Telegram
+# Bộ lọc thuần quy tắc cứng (deterministic, KHÔNG có AI lọc)
 thresholds:
   min_digg_count: 500           # Bỏ qua clip tương tác quá thấp
-  max_video_age_hours: 168      # Mặc định lọc clip trong 7 ngày (đặt null để không giới hạn)
-  min_duration_sec: 10          # Bỏ qua clip quá ngắn (< 10s), đặt 0 để lấy tất cả
-  max_duration_sec: null        # KHÔNG giới hạn trần thời lượng (null = không chặn clip dài)
+  max_video_age_hours: 168      # Mặc định lọc trong 7 ngày (đặt null để không giới hạn)
+  min_duration_sec: 30          # Sàn 30 giây để loại clip làm trò 9-25s (có đủ nội dung dubbing)
+  max_duration_sec: null        # KHÔNG giới hạn trần thời lượng (null = giữ cả clip 3p, 5p, 10p)
   low_fan_ratio_min: 0.0        # Ngưỡng lọc cứng LFR (0.0 = không chặn)
   low_fan_ratio_highlight: 0.5  # LFR >= 0.5 gắn nhãn 🔥 Kênh nhỏ nổ view
   deep_engage_highlight: 0.12   # DER >= 12% gắn nhãn 💎 Share/Lưu cao
@@ -29,9 +30,10 @@ thresholds:
 shortlist:
   top_n: 5                      # Mặc định gửi Top 5 video mỗi đợt (Muse có thể truyền top_n: 10 qua JSON)
   preview_mode: "video"         # "video" (phát thẳng MP4 trong Telegram + nút bấm) | "card" (ảnh bìa + nút) | "text"
-  translate_titles: true        # Tự dịch tiêu đề sang tiếng Việt bằng Gemini free trước khi gửi Telegram
-  lazy_download_after_approval: false  # false khi preview_mode="video" để đẩy MP4 preview; true nếu chỉ dùng card
+  translate_titles: true        # CHỈ dịch nghĩa tiêu đề sang tiếng Việt vào summary_vi (KHÔNG lọc hay chấm điểm)
+  translate_all_crawled: true   # Dịch luôn toàn bộ mẻ kéo về vào Supabase để lên Dashboard đọc tiếng Việt 100%
+  lazy_download_after_approval: false
 
-# Bảo vệ ví TikHub (chống lỗi vòng lặp đốt tiền)
+# Bảo vệ ví TikHub
 budget:
-  daily_max_requests: 25        # Trần request TikHub mỗi ngày (3 đợt quét + preview dư dùng, chạm trần tự dừng)
+  daily_max_requests: 25

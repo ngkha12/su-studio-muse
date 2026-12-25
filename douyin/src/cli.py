@@ -128,13 +128,23 @@ def cmd_budget(_args: argparse.Namespace, settings: DouyinSettings, _overrides: 
     return client.budget.status()
 
 
-def cmd_tags(_args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
+def cmd_tags(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
     client = TikHubClient(settings)
-    tags = client.fetch_content_tags()
-    return {"count": len(tags), "tags": tags, "budget": client.budget.status()}
+    tags = client.fetch_content_tags(refresh=bool(getattr(args, "refresh", False)))
+    tk_cfg = settings.keywords_cfg.get("tikhub") or {}
+    preferred = tk_cfg.get("preferred_tag_names") or []
+    matched = client.resolve_billboard_tags(preferred_names=preferred)
+    return {
+        "total_catalog_tags": len(tags),
+        "matched_for_niches": matched,
+        "budget": client.budget.status(),
+        "tags": tags,
+    }
 
 
-def _resolve_crawl_plan(args: argparse.Namespace, settings: DouyinSettings, overrides: dict[str, Any]) -> tuple[list[int], list[str], str]:
+def _resolve_crawl_plan(
+    args: argparse.Namespace, settings: DouyinSettings, overrides: dict[str, Any]
+) -> tuple[list[int], list[str], list[int], str]:
     slots = settings.keywords_cfg.get("slots") or {}
     slot_name = str(overrides.get("slot") or getattr(args, "slot", "") or "").strip().lower()
     slot_cfg = slots.get(slot_name) if slot_name in slots else {}
@@ -150,13 +160,22 @@ def _resolve_crawl_plan(args: argparse.Namespace, settings: DouyinSettings, over
         raw_windows = [raw_windows]
     windows = [parse_window_hours(w) for w in raw_windows]
 
-    raw_boards = overrides.get("billboards") or slot_cfg.get("billboards") or ["low_fan", "rising"]
+    raw_boards = overrides.get("billboards") or slot_cfg.get("billboards") or ["video_list"]
     if not isinstance(raw_boards, list):
         raw_boards = [raw_boards]
     billboards = [str(b).strip().lower() for b in raw_boards if str(b).strip()]
 
+    raw_subs = overrides.get("sub_types")
+    if raw_subs is None and "sub_type" in overrides:
+        raw_subs = [overrides["sub_type"]]
+    if raw_subs is None:
+        raw_subs = slot_cfg.get("sub_types") or [1004, 1003]
+    if not isinstance(raw_subs, list):
+        raw_subs = [raw_subs]
+    sub_types = [int(s) for s in raw_subs]
+
     run_label = slot_name or (f"{windows[0]}h" if windows else "manual")
-    return windows, billboards, run_label
+    return windows, billboards, sub_types, run_label
 
 
 def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dict[str, Any]) -> dict[str, Any]:
@@ -166,17 +185,39 @@ def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dic
     tk_cfg = settings.keywords_cfg.get("tikhub") or {}
     short_cfg = settings.scoring_cfg.get("shortlist") or {}
 
-    windows, billboards, run_label = _resolve_crawl_plan(args, settings, overrides)
-    page_size = int(tk_cfg.get("page_size", 20))
+    windows, billboards, sub_types, run_label = _resolve_crawl_plan(args, settings, overrides)
+    page_size = int(tk_cfg.get("page_size", 50))
     keyword = str(tk_cfg.get("keyword") or "")
-    tags = tk_cfg.get("tags") or []
-    niche = str(settings.keywords_cfg.get("default_niche") or "all")
+    niche = str(settings.keywords_cfg.get("default_niche") or "aff_3_niches")
 
     seen_map: dict[str, dict[str, Any]] = {}
     hot_saved = 0
     budget_hit = False
+    resolved_tags: list[Any] = []
 
     try:
+        # Tự động ánh xạ 3 ngách (1·3·5) sang mã tags TikHub (cache vĩnh viễn sau lần đầu)
+        if "video_list" in billboards or "low_fan" in billboards:
+            resolved_tags = client.resolve_billboard_tags(
+                explicit_tags=tk_cfg.get("tags") or [],
+                preferred_names=tk_cfg.get("preferred_tag_names") or [],
+            )
+
+        if "video_list" in billboards:
+            for hours in windows:
+                for st in sub_types:
+                    vids = client.fetch_hot_video_billboard(
+                        date_window=hours,
+                        sub_type=st,
+                        page=1,
+                        page_size=page_size,
+                        keyword=keyword,
+                        tags=resolved_tags,
+                        niche=niche,
+                    )
+                    for v in vids:
+                        seen_map[str(v["aweme_id"])] = v
+
         if "low_fan" in billboards:
             for hours in windows:
                 vids = client.fetch_low_fan_billboard(
@@ -184,7 +225,7 @@ def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dic
                     page=1,
                     page_size=page_size,
                     keyword=keyword,
-                    tags=tags,
+                    tags=resolved_tags,
                     niche=niche,
                 )
                 for v in vids:
@@ -193,6 +234,21 @@ def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dic
         if "rising" in billboards:
             terms, vids = client.fetch_rising_hot(page=1, page_size=page_size, niche=niche)
             hot_saved += store.insert_hot_terms(terms)
+            for v in vids:
+                seen_map[str(v["aweme_id"])] = v
+
+        # Kéo tập mới từ các kênh series hạt giống đang bật active: true trong seed_channels.yaml
+        for ch in settings.channels_cfg.get("channels") or []:
+            if not ch.get("active"):
+                continue
+            sec_uid = str(ch.get("sec_user_id") or "").strip()
+            if not sec_uid:
+                continue
+            vids = client.fetch_user_posts(
+                sec_uid,
+                count=int(ch.get("max_videos", 15)),
+                niche=str(ch.get("niche") or niche),
+            )
             for v in vids:
                 seen_map[str(v["aweme_id"])] = v
     except BudgetExceededError:
@@ -282,6 +338,8 @@ def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dic
         "slot": run_label,
         "windows_hours": windows,
         "billboards": billboards,
+        "sub_types": sub_types,
+        "resolved_tags_count": len(resolved_tags),
         "hot_terms_saved": hot_saved,
         "videos_crawled": len(seen_map),
         "shortlisted": [str(v.get("short_code")) for v in shortlisted],
@@ -528,7 +586,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("healthcheck", help="Kiểm tra TIKHUB_API_KEY, số dư, ngân sách ngày & cấu hình")
     sub.add_parser("budget", help="Xem số request TikHub đã dùng và còn lại hôm nay")
-    sub.add_parser("tags", help="Lấy danh sách mã ngành hàng (tags) của Douyin Billboard")
+    p_tg = sub.add_parser("tags", help="Lấy & cache danh sách mã ngành hàng (tags) của Douyin Billboard")
+    p_tg.add_argument("--refresh", action="store_true", help="Bỏ qua cache, gọi lại TikHub lấy bảng tags mới")
 
     p_cr = sub.add_parser("crawl", help="Tầng 1 & 2: Kéo TikHub Billboard, lưu Supabase, chấm điểm & gửi duyệt")
     p_cr.add_argument("--slot", choices=["morning", "noon", "afternoon", "weekly"], default=None)

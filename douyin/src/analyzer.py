@@ -1,4 +1,4 @@
-"""Tầng 2: Bộ chấm điểm chuẩn thuật toán Douyin (1h / 24h / 7d), lọc không giới hạn trần thời lượng, dịch tiêu đề nhanh & phát hiện Bùng nổ lại."""
+"""Tầng 2: Bộ chấm điểm thuần toán học (KHÔNG dùng AI lọc), mở trần điểm log, dịch tiêu đề tiếng Việt vào Supabase."""
 
 from __future__ import annotations
 
@@ -101,7 +101,7 @@ def score_video(
     *,
     now: Optional[datetime] = None,
 ) -> dict[str, Any]:
-    """Tính toàn bộ chỉ số thuật toán cho một video Douyin (hỗ trợ max_duration_sec=None không giới hạn trần)."""
+    """Chấm điểm thuần toán học (thang log không kẹp trần 200; không giới hạn trần thời lượng)."""
     now = now or datetime.now(timezone.utc)
     weights = scoring_cfg.get("weights") or {}
     comp = scoring_cfg.get("composite_weights") or {}
@@ -111,6 +111,7 @@ def score_video(
     comment = int(video.get("latest_comment_count") or 0)
     collect = int(video.get("latest_collect_count") or 0)
     share = int(video.get("latest_share_count") or 0)
+    play = int(video.get("latest_play_count") or 0)
     followers = int(video.get("author_followers") or 0)
     published_at = _parse_dt(video.get("published_at"))
 
@@ -127,16 +128,25 @@ def score_video(
         multiplier=float(thresholds.get("breakout_multiplier", 2.5)),
     )
 
+    # Thang log mượt KHÔNG BAO GIỜ kẹp trần hòa điểm 200 như bản cũ
     s_v1h = math.log1p(max(0.0, v_1h)) * 100.0
     s_v24h = math.log1p(max(0.0, v_24h)) * 100.0
-    s_lfr = min(low_fan_ratio, 10.0) * 100.0
-    s_der = min(deep_engage_ratio, 2.0) * 250.0
+    s_lfr = math.log1p(max(0.0, low_fan_ratio)) * 160.0
+    s_der = math.log1p(max(0.0, deep_engage_ratio) * 10.0) * 140.0
+    # Tín hiệu nền giúp tách hạng rõ ngay ở lượt quét đầu tiên (khi velocity chưa có 2 snapshot)
+    s_base = math.log1p(max(0.0, current_e) + max(0.0, play) * 0.05) * 65.0
+
+    # Cộng điểm nhẹ cho clip có thời lượng đầy đủ (>= 30s) để ưu tiên video có nội dung dubbing tốt
+    dur = video.get("duration_seconds")
+    dur_bonus = min(20.0, math.log1p(max(0, int(dur) - 25)) * 5.0) if dur and int(dur) >= 30 else 0.0
 
     viral_score = round(
-        s_v1h * float(comp.get("velocity_1h", 0.45))
+        s_v1h * float(comp.get("velocity_1h", 0.35))
         + s_v24h * float(comp.get("velocity_24h", 0.25))
         + s_lfr * float(comp.get("low_fan_bonus", 0.20))
         + s_der * float(comp.get("deep_engage_bonus", 0.10))
+        + s_base * float(comp.get("base_scale_bonus", 0.10))
+        + dur_bonus
         + (75.0 if breakout else 0.0),
         2,
     )
@@ -162,7 +172,6 @@ def score_video(
         age_hours = (now - published_at).total_seconds() / 3600.0
         age_ok = age_hours <= float(max_age_raw)
 
-    dur = video.get("duration_seconds")
     dur_ok = True
     if dur is not None:
         dur_int = int(dur)
@@ -191,49 +200,57 @@ def translate_titles_batch(
     videos: list[dict[str, Any]],
     settings: DouyinSettings,
 ) -> dict[str, str]:
-    """Dịch nhanh tiêu đề Trung -> Việt cho Top N video bằng 1 lượt gọi Gemini free trước khi gửi Telegram."""
+    """CHỈ dịch nghĩa tiêu đề Trung -> Việt vào summary_vi trên Supabase (TUYỆT ĐỐI KHÔNG lọc hay chấm điểm)."""
     if not videos or not settings.gemini_api_key:
         return {}
     need = [
-        {"aweme_id": str(v["aweme_id"]), "title": str(v.get("title") or "").strip()[:180]}
+        {"aweme_id": str(v["aweme_id"]), "title": str(v.get("title") or "").strip()[:200]}
         for v in videos
         if not v.get("summary_vi") and str(v.get("title") or "").strip()
     ]
     if not need:
         return {}
-    prompt = (
-        "Dịch nhanh các tiêu đề video Douyin sau sang tiếng Việt ngắn gọn, dễ hiểu, giữ đúng ý chính/hook (tối đa 16 từ mỗi câu).\n"
-        "Trả về DUY NHẤT một JSON object dạng {\"<aweme_id>\": \"<tiêu đề tiếng Việt>\"}.\n"
-        f"Danh sách:\n{json.dumps(need, ensure_ascii=False)}"
-    )
+
+    translated_all: dict[str, str] = {}
     url = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
         f"{settings.gemini_model}:generateContent"
     )
-    try:
-        with httpx.Client(timeout=35.0) as client:
-            resp = client.post(
-                url,
-                params={"key": settings.gemini_api_key},
-                json={
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
-                },
-            )
-            resp.raise_for_status()
-            body = resp.json()
-        raw_text = (
-            body.get("candidates", [{}])[0]
-            .get("content", {})
-            .get("parts", [{}])[0]
-            .get("text", "{}")
+    # Chia batch 30 câu/lần để bản dịch đầy đủ, không bị cắt JSON
+    for start in range(0, len(need), 30):
+        chunk = need[start : start + 30]
+        prompt = (
+            "Dịch chính xác các tiêu đề video Douyin sau từ tiếng Trung sang tiếng Việt tự nhiên, ngắn gọn.\n"
+            "Chỉ dịch nguyên nghĩa, KHÔNG bỏ bớt mục nào, KHÔNG đánh giá hay bình luận.\n"
+            'Trả về DUY NHẤT một JSON object dạng {"<aweme_id>": "<tiêu đề tiếng Việt>"}.\n'
+            f"Danh sách:\n{json.dumps(chunk, ensure_ascii=False)}"
         )
-        parsed = json.loads(raw_text)
-        if isinstance(parsed, dict):
-            return {str(k): str(v).strip()[:200] for k, v in parsed.items() if str(v).strip()}
-    except Exception:
-        pass
-    return {}
+        try:
+            with httpx.Client(timeout=45.0) as client:
+                resp = client.post(
+                    url,
+                    params={"key": settings.gemini_api_key},
+                    json={
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"},
+                    },
+                )
+                resp.raise_for_status()
+                body = resp.json()
+            raw_text = (
+                body.get("candidates", [{}])[0]
+                .get("content", {})
+                .get("parts", [{}])[0]
+                .get("text", "{}")
+            )
+            parsed = json.loads(raw_text)
+            if isinstance(parsed, dict):
+                for k, v in parsed.items():
+                    if str(v).strip():
+                        translated_all[str(k)] = str(v).strip()[:240]
+        except Exception:
+            continue
+    return translated_all
 
 
 def recompute_scores_and_shortlist(
@@ -242,7 +259,7 @@ def recompute_scores_and_shortlist(
     *,
     shortlist_limit: Optional[int] = None,
 ) -> list[dict[str, Any]]:
-    """Chấm điểm lại toàn bộ kho ứng viên; tự nổi lại video bùng nổ mạnh nếu đang chờ chưa xem."""
+    """Chấm điểm thuần toán học cho toàn bộ ứng viên; chỉ dịch tiếng Việt vào summary_vi, không dùng AI lọc."""
     now = datetime.now(timezone.utc)
     since_7d = (now - timedelta(days=8)).isoformat()
     candidates = store.list_videos(
@@ -251,6 +268,7 @@ def recompute_scores_and_shortlist(
     )
 
     pool: list[dict[str, Any]] = []
+    all_updated: list[dict[str, Any]] = []
     for video in candidates:
         aweme_id = str(video["aweme_id"])
         snaps = store.get_snapshots_since(aweme_id, since_7d)
@@ -267,20 +285,22 @@ def recompute_scores_and_shortlist(
         updated = store.update_video_fields(aweme_id, patch) or {**video, **patch}
         updated["_badges"] = metrics["badges"]
         updated["_breakout"] = metrics["breakout"]
+        all_updated.append(updated)
 
         status = str(updated.get("status") or "discovered")
-        # Cho vào Top đề xuất nếu: (1) video mới discovered đủ chuẩn, HOẶC (2) video chưa duyệt nhưng vừa Bùng nổ lại!
         if metrics["eligible"] and (status == "discovered" or (status == "awaiting_review" and metrics["breakout"])):
             pool.append(updated)
 
     pool.sort(key=lambda x: float(x.get("viral_score") or 0), reverse=True)
-    top_n = shortlist_limit or int((settings.scoring_cfg.get("shortlist") or {}).get("top_n", 5))
+    short_cfg = settings.scoring_cfg.get("shortlist") or {}
+    top_n = shortlist_limit or int(short_cfg.get("top_n", 5))
     selected = pool[:top_n]
 
-    # Dịch sẵn tiêu đề sang tiếng Việt bằng 1 lượt Gemini free nếu bật translate_titles
-    if selected and bool((settings.scoring_cfg.get("shortlist") or {}).get("translate_titles", True)):
-        vi_map = translate_titles_batch(selected, settings)
-        for item in selected:
+    # Chỉ dịch nghĩa tiêu đề sang tiếng Việt lưu vào summary_vi trên Supabase (để Dashboard đọc tiếng Việt)
+    if bool(short_cfg.get("translate_titles", True)):
+        to_translate = all_updated if bool(short_cfg.get("translate_all_crawled", True)) else selected
+        vi_map = translate_titles_batch(to_translate, settings)
+        for item in to_translate:
             aid = str(item["aweme_id"])
             if aid in vi_map:
                 store.update_video_fields(aid, {"summary_vi": vi_map[aid]})
@@ -380,7 +400,7 @@ def generate_period_report(
         "",
         "## Top Video Chuẩn Thuật Toán",
         "",
-        "| Mã duyệt | Điểm Viral | Tốc độ | LFR (Kênh nhỏ) | Tim / Share | Thời lượng | Trạng thái | Tiêu đề |",
+        "| Mã duyệt | Điểm Viral | Tốc độ | LFR (Kênh nhỏ) | Tim / Share | Thời lượng | Trạng thái | Tiêu đề (VI) |",
         "|---|---:|---:|---:|---|---:|---|---|",
     ]
     for v in top_videos:

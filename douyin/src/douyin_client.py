@@ -1,4 +1,4 @@
-"""Tầng 1 & 3: TikHub Douyin Billboard Client (không cần nick/Cookie/Docker) + Trần bảo vệ ngân sách + Tải MP4 sạch."""
+"""Tầng 1 & 3: TikHub Douyin Billboard Client (sub_type 1004/1003/1002 + tự map mã ngách + trần ngân sách + tải MP4 sạch)."""
 
 from __future__ import annotations
 
@@ -35,6 +35,14 @@ def _to_int(val: Any, default: int = 0) -> int:
         return default
 
 
+def _first_nonzero(*vals: Any) -> int:
+    for v in vals:
+        n = _to_int(v, 0)
+        if n > 0:
+            return n
+    return 0
+
+
 def _parse_publish_time(raw: Any) -> Optional[str]:
     if raw is None or raw == "":
         return None
@@ -53,18 +61,22 @@ def _parse_publish_time(raw: Any) -> Optional[str]:
         return None
 
 
-def _extract_hashtags(title: str, raw_tags: Any = None) -> list[str]:
+def _extract_hashtags(title: str, raw_tags: Any = None, extra_labels: Optional[list[str]] = None) -> list[str]:
     tags: list[str] = []
     if isinstance(raw_tags, list):
         for item in raw_tags:
             if isinstance(item, dict):
                 name = str(
-                    item.get("hashtag_name") or item.get("name") or item.get("tag_name") or ""
+                    item.get("hashtag_name") or item.get("name") or item.get("tag_name") or item.get("label") or ""
                 ).strip()
             else:
                 name = str(item).strip()
             if name and name not in tags:
                 tags.append(name.lstrip("#"))
+    for lbl in extra_labels or []:
+        clean = str(lbl or "").strip().lstrip("#")
+        if clean and clean not in tags:
+            tags.append(clean)
     for match in re.findall(r"#([^\s#@]+)", title or ""):
         clean = match.strip()
         if clean and clean not in tags:
@@ -79,25 +91,32 @@ def normalize_aweme_item(
     source_kind: str = "hot_board",
     source_query: str = "",
 ) -> Optional[dict[str, Any]]:
-    """Chuẩn hóa mọi dạng payload từ TikHub (Billboard Low-Fan, Rising, App v3, Web) về schema douyin_videos."""
+    """Chuẩn hóa mọi dạng payload từ TikHub (Billboard video_list / low_fan / rising / app v3 / web) về schema douyin_videos."""
     item = raw.get("aweme_info") if isinstance(raw.get("aweme_info"), dict) else raw
     if isinstance(item.get("aweme_detail"), dict):
         item = item["aweme_detail"]
 
-    aweme_id = str(item.get("aweme_id") or item.get("item_id") or item.get("id") or "").strip()
+    aweme_id = str(
+        item.get("aweme_id") or item.get("item_id") or item.get("gid") or item.get("id") or ""
+    ).strip()
     if not aweme_id.isdigit() or aweme_id.startswith("0"):
         return None
 
-    stats = item.get("statistics") or item.get("stats") or {}
-    author = item.get("author") or {}
+    stats = item.get("statistics") or item.get("stats") or item.get("metrics") or {}
+    author = item.get("author") or item.get("user") or {}
     video_obj = item.get("video") or {}
     music = item.get("music") or {}
 
     title = str(
-        item.get("desc") or item.get("item_title") or item.get("title") or ""
+        item.get("desc") or item.get("item_title") or item.get("title") or item.get("sentence") or ""
     ).strip()
 
-    raw_duration = video_obj.get("duration") or item.get("duration") or item.get("item_duration")
+    raw_duration = (
+        video_obj.get("duration")
+        or item.get("duration")
+        or item.get("item_duration")
+        or item.get("video_duration")
+    )
     duration_sec: Optional[int] = None
     if raw_duration is not None and raw_duration != "":
         dur_num = _to_int(raw_duration, 0)
@@ -115,7 +134,7 @@ def normalize_aweme_item(
                 download_url = str(url_list[0]).replace("playwm", "play")
                 break
     if not download_url:
-        for direct_key in ("video_url", "play_url", "download_url"):
+        for direct_key in ("video_url", "play_url", "download_url", "media_url"):
             val = item.get(direct_key)
             if isinstance(val, str) and val.startswith("http"):
                 download_url = val.strip().replace("playwm", "play")
@@ -128,7 +147,7 @@ def normalize_aweme_item(
             cover_url = str(cobj["url_list"][0])
             break
     if not cover_url:
-        for direct_cover in ("item_cover_url", "cover_url", "cover_img"):
+        for direct_cover in ("item_cover_url", "cover_url", "cover_img", "cover"):
             val = item.get(direct_cover)
             if isinstance(val, str) and val.startswith("http"):
                 cover_url = val.strip()
@@ -143,29 +162,62 @@ def normalize_aweme_item(
         or author.get("unique_id")
         or item.get("nick_name")
         or item.get("author_name")
+        or item.get("nickname")
         or ""
     ).strip() or None
 
-    author_followers = _to_int(
-        author.get("follower_count")
-        or author.get("mplatform_followers_count")
-        or item.get("fans_cnt")
-        or item.get("follower_count")
-        or item.get("author_followers"),
-        0,
+    author_followers = _first_nonzero(
+        author.get("follower_count"),
+        author.get("mplatform_followers_count"),
+        author.get("fans_cnt"),
+        item.get("fans_cnt"),
+        item.get("follower_count"),
+        item.get("follower_cnt"),
+        item.get("author_followers"),
+        item.get("author_follower_count"),
     )
 
-    digg = _to_int(stats.get("digg_count") or item.get("digg_count") or item.get("like_cnt"), 0)
-    comment = _to_int(stats.get("comment_count") or item.get("comment_count") or item.get("comment_cnt"), 0)
-    collect = _to_int(
-        stats.get("collect_count")
-        or item.get("collect_count")
-        or item.get("collect_cnt")
-        or item.get("favorite_cnt"),
-        0,
+    digg = _first_nonzero(
+        stats.get("digg_count"),
+        stats.get("like_count"),
+        item.get("digg_count"),
+        item.get("digg_cnt"),
+        item.get("like_cnt"),
+        item.get("like_count"),
     )
-    share = _to_int(stats.get("share_count") or item.get("share_count") or item.get("share_cnt"), 0)
-    play = _to_int(stats.get("play_count") or item.get("play_count") or item.get("play_cnt"), 0)
+    comment = _first_nonzero(
+        stats.get("comment_count"),
+        item.get("comment_count"),
+        item.get("comment_cnt"),
+        item.get("reply_cnt"),
+    )
+    collect = _first_nonzero(
+        stats.get("collect_count"),
+        item.get("collect_count"),
+        item.get("collect_cnt"),
+        item.get("favorite_cnt"),
+        item.get("fav_cnt"),
+    )
+    share = _first_nonzero(
+        stats.get("share_count"),
+        item.get("share_count"),
+        item.get("share_cnt"),
+        item.get("forward_cnt"),
+    )
+    play = _first_nonzero(
+        stats.get("play_count"),
+        item.get("play_count"),
+        item.get("play_cnt"),
+        item.get("vv"),
+        item.get("hot_score"),
+        item.get("score"),
+    )
+
+    extra_labels = [
+        str(item.get(k) or "").strip()
+        for k in ("tag_name", "first_tag", "second_tag", "category_name")
+        if item.get(k)
+    ]
 
     return {
         "aweme_id": aweme_id,
@@ -176,7 +228,11 @@ def normalize_aweme_item(
         "author_name": author_name,
         "author_followers": author_followers,
         "title": title,
-        "hashtags": _extract_hashtags(title, item.get("text_extra") or item.get("hashtags") or item.get("tags")),
+        "hashtags": _extract_hashtags(
+            title,
+            item.get("text_extra") or item.get("hashtags") or item.get("tags"),
+            extra_labels=extra_labels,
+        ),
         "music_title": str(music.get("title") or item.get("music_title") or "").strip() or None,
         "duration_seconds": duration_sec,
         "published_at": _parse_publish_time(
@@ -191,6 +247,42 @@ def normalize_aweme_item(
         "latest_share_count": share,
         "latest_play_count": play,
     }
+
+
+def match_content_tags(all_tags: list[dict[str, Any]], preferred_names: list[str]) -> list[dict[str, Any]]:
+    """Ánh xạ danh sách tên ngách tiếng Trung sang cấu trúc `tags` chuẩn của TikHub Billboard."""
+    needles = [n.strip().lower() for n in preferred_names if str(n).strip()]
+    if not needles or not all_tags:
+        return []
+
+    matched: list[dict[str, Any]] = []
+    seen_parent: set[Any] = set()
+
+    for node in all_tags:
+        if not isinstance(node, dict):
+            continue
+        p_val = node.get("value") if "value" in node else node.get("id")
+        p_label = str(node.get("label") or node.get("name") or node.get("tag_name") or "").strip().lower()
+        children = node.get("children") if isinstance(node.get("children"), list) else []
+
+        parent_hit = bool(p_label and any(n in p_label or p_label in n for n in needles))
+        matched_children: list[dict[str, Any]] = []
+        for ch in children:
+            if not isinstance(ch, dict):
+                continue
+            c_val = ch.get("value") if "value" in ch else ch.get("id")
+            c_label = str(ch.get("label") or ch.get("name") or ch.get("tag_name") or "").strip().lower()
+            if c_val is not None and (parent_hit or (c_label and any(n in c_label or c_label in n for n in needles))):
+                matched_children.append({"value": c_val})
+
+        if p_val is not None and (parent_hit or matched_children) and p_val not in seen_parent:
+            seen_parent.add(p_val)
+            entry: dict[str, Any] = {"value": p_val}
+            if matched_children:
+                entry["children"] = matched_children
+            matched.append(entry)
+
+    return matched
 
 
 class RequestBudgetGuard:
@@ -248,12 +340,13 @@ class RequestBudgetGuard:
 
 
 class TikHubClient:
-    """Client TikHub Douyin Billboard + Video Downloader (tối ưu chi phí request)."""
+    """Client TikHub Douyin Billboard (sub_type 1004/1003/1002) + Seed Channels + Tải MP4 sạch."""
 
     def __init__(self, settings: DouyinSettings) -> None:
         self.settings = settings
         self.base_url = settings.tikhub_api_base
         self.api_key = settings.tikhub_api_key
+        self.tags_cache_path = settings.state_dir / "douyin_tags_cache.json"
         self.budget = RequestBudgetGuard(
             settings.state_dir / "tikhub_budget.json",
             daily_max=settings.daily_max_requests,
@@ -297,12 +390,13 @@ class TikHubClient:
         return payload if isinstance(payload, dict) else {"data": payload}
 
     def check_health(self) -> dict[str, Any]:
-        """Kiểm tra TIKHUB_API_KEY, số dư ví (nếu endpoint hỗ trợ) và ngân sách request hôm nay (0đ)."""
+        """Kiểm tra TIKHUB_API_KEY, số dư ví và ngân sách request hôm nay (0đ)."""
         out: dict[str, Any] = {
             "provider": "tikhub",
             "api_base": self.base_url,
             "api_key_present": bool(self.api_key),
             "budget": self.budget.status(),
+            "tags_cached": self.tags_cache_path.exists(),
             "user_info": None,
             "ok": False,
         }
@@ -310,11 +404,7 @@ class TikHubClient:
             out["detail"] = "Chưa cấu hình TIKHUB_API_KEY."
             return out
         try:
-            info = self._request_json(
-                "GET",
-                "/api/v1/tikhub/user/get_user_info",
-                billable=False,
-            )
+            info = self._request_json("GET", "/api/v1/tikhub/user/get_user_info", billable=False)
             data = info.get("data") if isinstance(info.get("data"), dict) else info
             out["user_info"] = {
                 "email": data.get("email"),
@@ -327,22 +417,91 @@ class TikHubClient:
             out["detail"] = f"Không kiểm tra được get_user_info: {exc}"
         return out
 
-    def fetch_content_tags(self) -> list[dict[str, Any]]:
-        """Lấy danh sách mã ngách (tags) của Douyin Billboard để cấu hình lọc theo ngành hàng."""
+    def fetch_content_tags(self, *, refresh: bool = False) -> list[dict[str, Any]]:
+        """Lấy & cache mã ngành hàng Douyin Billboard (tốn 1 req duy nhất lần đầu, sau đó đọc từ cache 0đ)."""
+        if not refresh and self.tags_cache_path.exists():
+            try:
+                cached = json.loads(self.tags_cache_path.read_text(encoding="utf-8"))
+                if isinstance(cached, list) and cached:
+                    return cached
+            except Exception:
+                pass
         payload = self._request_json("GET", "/api/v1/douyin/billboard/fetch_content_tag")
-        return self._extract_items(payload)
+        tags = self._extract_items(payload)
+        if tags:
+            self.tags_cache_path.parent.mkdir(parents=True, exist_ok=True)
+            self.tags_cache_path.write_text(json.dumps(tags, ensure_ascii=False, indent=2), encoding="utf-8")
+        return tags
+
+    def resolve_billboard_tags(
+        self,
+        *,
+        explicit_tags: Optional[list[Any]] = None,
+        preferred_names: Optional[list[str]] = None,
+    ) -> list[dict[str, Any]]:
+        """Ưu tiên tags truyền tay; nếu rỗng sẽ tự map từ preferred_tag_names (ngách 1·3·5) qua cache tags."""
+        if explicit_tags:
+            return explicit_tags
+        if not preferred_names:
+            return []
+        try:
+            catalog = self.fetch_content_tags(refresh=False)
+            return match_content_tags(catalog, preferred_names)
+        except BudgetExceededError:
+            raise
+        except Exception:
+            return []
+
+    def fetch_hot_video_billboard(
+        self,
+        *,
+        date_window: Any = 24,
+        sub_type: int = 1004,
+        page: int = 1,
+        page_size: int = 50,
+        keyword: str = "",
+        tags: Optional[list[Any]] = None,
+        niche: str = "all",
+    ) -> list[dict[str, Any]]:
+        """Kéo bảng video hot theo sub_type (1004=Tăng Follow, 1003=Xem Hết Cao, 1002=Low-Fan, 1001=Tổng)."""
+        hours = parse_window_hours(date_window)
+        body: dict[str, Any] = {
+            "page": max(1, int(page)),
+            "page_size": max(1, min(50, int(page_size))),
+            "date_window": hours,
+            "sub_type": int(sub_type),
+            "keyword": keyword or "",
+            "tags": tags or [],
+        }
+        payload = self._request_json(
+            "POST",
+            "/api/v1/douyin/billboard/fetch_hot_total_video_list",
+            json_body=body,
+        )
+        raw_items = self._extract_items(payload)
+        out: list[dict[str, Any]] = []
+        for raw in raw_items:
+            norm = normalize_aweme_item(
+                raw,
+                niche=niche,
+                source_kind="hot_board",
+                source_query=f"video_list:{sub_type}:{hours}h:{keyword or 'tags'}",
+            )
+            if norm:
+                out.append(norm)
+        return out
 
     def fetch_low_fan_billboard(
         self,
         *,
         date_window: Any = 24,
         page: int = 1,
-        page_size: int = 20,
+        page_size: int = 50,
         keyword: str = "",
         tags: Optional[list[Any]] = None,
         niche: str = "all",
     ) -> list[dict[str, Any]]:
-        """Kéo Bảng Low-Fan Viral (低粉爆款榜) chuẩn thuật toán theo khung 1h / 24h / 72h / 168h."""
+        """Kéo Bảng Low-Fan Viral (低粉爆款榜) theo khung 1h / 24h / 72h / 168h."""
         hours = parse_window_hours(date_window)
         body: dict[str, Any] = {
             "page": max(1, int(page)),
@@ -363,7 +522,7 @@ class TikHubClient:
                 raw,
                 niche=niche,
                 source_kind="hot_board",
-                source_query=f"low_fan:{hours}h:{keyword or 'all'}",
+                source_query=f"low_fan:{hours}h:{keyword or 'tags'}",
             )
             if norm:
                 out.append(norm)
@@ -373,10 +532,10 @@ class TikHubClient:
         self,
         *,
         page: int = 1,
-        page_size: int = 20,
+        page_size: int = 50,
         niche: str = "all",
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        """Kéo Bảng Rising Hot (上升热点榜) — trả về cả hot_terms và các video đính kèm (nếu có)."""
+        """Kéo Bảng Rising Hot (上升热点榜) — trả về cả hot_terms và các video đính kèm."""
         payload = self._request_json(
             "GET",
             "/api/v1/douyin/billboard/fetch_hot_rise_list",
@@ -404,7 +563,6 @@ class TikHubClient:
             )
             if norm:
                 videos.append(norm)
-            # Một số bản trả danh sách video con trong item['aweme_list'] hoặc item['video_list']
             for sub_key in ("aweme_list", "video_list", "items"):
                 sub = item.get(sub_key)
                 if isinstance(sub, list):
@@ -419,6 +577,43 @@ class TikHubClient:
                             if cnorm:
                                 videos.append(cnorm)
         return hot_terms, videos
+
+    def fetch_user_posts(
+        self,
+        sec_user_id: str,
+        *,
+        count: int = 15,
+        niche: str = "series",
+    ) -> list[dict[str, Any]]:
+        """Kéo tập mới từ một kênh Douyin series hạt giống (dùng cho seed_channels.yaml)."""
+        if not sec_user_id:
+            return []
+        for path in (
+            "/api/v1/douyin/app/v3/fetch_user_post_videos",
+            "/api/v1/douyin/web/fetch_user_post_videos",
+        ):
+            try:
+                payload = self._request_json(
+                    "GET", path, params={"sec_user_id": sec_user_id, "count": max(1, min(30, int(count)))}
+                )
+                items = self._extract_items(payload)
+                if items:
+                    out = [
+                        v
+                        for raw in items[:count]
+                        if (
+                            v := normalize_aweme_item(
+                                raw, niche=niche, source_kind="channel", source_query=sec_user_id
+                            )
+                        )
+                    ]
+                    if out:
+                        return out
+            except BudgetExceededError:
+                raise
+            except Exception:
+                continue
+        return []
 
     def fetch_one_video(self, aweme_id: str) -> Optional[dict[str, Any]]:
         """Lấy chi tiết & link tải MP4 không logo cho đúng 1 video (chỉ gọi khi link CDN chưa có/hết hạn)."""
@@ -445,14 +640,13 @@ class TikHubClient:
         if isinstance(data, list):
             return [x for x in data if isinstance(x, dict)]
         if isinstance(data, dict):
-            # Lồng 2 lớp thường gặp ở Billboard: data.data.objs / data.objs / data.list / data.word_list
             nested = data.get("data") if isinstance(data.get("data"), dict) else data
             for container in (nested, data):
-                for key in ("objs", "list", "aweme_list", "word_list", "items", "trending_list", "data"):
+                for key in ("objs", "list", "aweme_list", "word_list", "items", "trending_list", "tags", "data"):
                     val = container.get(key)
                     if isinstance(val, list):
                         return [x for x in val if isinstance(x, dict)]
-        for key in ("objs", "list", "aweme_list", "word_list", "items"):
+        for key in ("objs", "list", "aweme_list", "word_list", "items", "tags"):
             val = payload.get(key)
             if isinstance(val, list):
                 return [x for x in val if isinstance(x, dict)]
@@ -485,18 +679,15 @@ class TikHubClient:
             except Exception:
                 return False
 
-        # Bước 1: Thử link sẵn có từ Billboard (tốn 0 request TikHub!)
         if download_url and download_url.startswith("http"):
             if _try_stream(download_url):
                 return dest_mp4
 
-        # Bước 2: Gọi TikHub fetch_one_video (tốn 1 request) để lấy link không watermark mới nhất
         if self.api_key:
             fresh = self.fetch_one_video(aweme_id)
             if fresh and fresh.get("download_url") and _try_stream(str(fresh["download_url"])):
                 return dest_mp4
 
-        # Bước 3: Fallback cuối bằng yt-dlp
         cmd = [
             "yt-dlp",
             "--no-playlist",
@@ -517,5 +708,4 @@ class TikHubClient:
         )
 
 
-# Giữ alias tương thích ngược cho mọi import cũ
 DouyinClient = TikHubClient

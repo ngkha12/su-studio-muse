@@ -154,6 +154,8 @@ class DouyinSettings:
             tk["keyword"] = str(overrides["keyword"]).strip()
         if "tags" in overrides and isinstance(overrides["tags"], list):
             tk["tags"] = overrides["tags"]
+        if "preferred_tag_names" in overrides and isinstance(overrides["preferred_tag_names"], list):
+            tk["preferred_tag_names"] = [str(x).strip() for x in overrides["preferred_tag_names"] if str(x).strip()]
         if "niche" in overrides and overrides["niche"]:
             self.keywords_cfg["default_niche"] = str(overrides["niche"]).strip()
 
@@ -188,6 +190,8 @@ class DouyinSettings:
             sc_short["preview_mode"] = overrides["preview_mode"]
         if "translate_titles" in overrides and overrides["translate_titles"] is not None:
             sc_short["translate_titles"] = bool(overrides["translate_titles"])
+        if "translate_all_crawled" in overrides and overrides["translate_all_crawled"] is not None:
+            sc_short["translate_all_crawled"] = bool(overrides["translate_all_crawled"])
         if "lazy_download_after_approval" in overrides and overrides["lazy_download_after_approval"] is not None:
             sc_short["lazy_download_after_approval"] = bool(overrides["lazy_download_after_approval"])
 

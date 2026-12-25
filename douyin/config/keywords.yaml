@@ -1,25 +1,56 @@
-# Cấu hình nguồn săn trend TikHub (Douyin Billboard API — không cần nick Douyin hay Cookie)
-# Muse AI có thể ghi đè mọi tham số bên dưới cho từng lượt bằng --config-json hoặc --config-file.
+# Cấu hình nguồn săn trend TikHub (Douyin Billboard API — ưu tiên nội dung có series & tiềm năng Affiliate)
+# Đã chọn sẵn 3 ngách:
+#   1. Đời sống / Đồ gia dụng / Đồ bếp
+#   3. Công nghệ / Đồ chơi số / Setup
+#   5. Làm đẹp / Chăm sóc cá nhân / Thời trang
+# Muse AI có thể ghi đè mọi tham số qua --config-json hoặc --config-file.
 
-default_niche: "all"
+default_niche: "aff_3_niches"
 
-# Thiết lập mặc định cho Billboard TikHub
 tikhub:
-  page_size: 20          # 1 request lấy 20 video/bảng -> đổ vào Supabase tự lọc (0đ)
-  keyword: ""            # Để trống = quét toàn sàn Douyin (hoặc điền từ khóa tiếng Trung)
-  tags: []               # Mảng mã ngành hàng Douyin (chạy `cli.py tags` để tra mã), [] = toàn sàn
+  page_size: 50          # 1 request lấy tối đa 50 video -> pool rộng, vẫn tốn đúng 1 request
+  keyword: ""            # Để trống = lấy trọn 3 ngách đã chọn (hoặc điền từ khóa tiếng Trung nếu muốn thu hẹp)
+  tags: []               # Nếu để rỗng, hệ thống tự map từ preferred_tag_names bên dưới qua cache fetch_content_tag (tốn 1 req duy nhất lần đầu)
+  preferred_tag_names:
+    # Ngách 1: Đời sống / Đồ gia dụng / Đồ bếp
+    - "生活"
+    - "家居"
+    - "好物"
+    - "家居家装"
+    - "日常"
+    # Ngách 3: Công nghệ / Đồ chơi số / Setup
+    - "科技"
+    - "数码"
+    - "科技数码"
+    - "测评"
+    # Ngách 5: Làm đẹp / Chăm sóc cá nhân / Thời trang
+    - "美妆"
+    - "护肤"
+    - "美妆护肤"
+    - "个护"
+    - "时尚"
+    - "穿搭"
 
-# Lịch 3 đợt/ngày (múi giờ VN UTC+7) đúng mục tiêu 3 video/ngày + 1 báo cáo tuần
+# Các sub_type chuẩn của endpoint /api/v1/douyin/billboard/fetch_hot_total_video_list:
+#   1001 = Video Total (Tổng video hot)
+#   1002 = Low Fan Explosion (Kênh nhỏ nổ view — dễ dính clip ngắn 10-15s)
+#   1003 = High Completion Rate (Tỷ lệ xem hết cao — vlog, kể chuyện, review cuốn từ đầu đến cuối)
+#   1004 = High Fan Growth Rate (Tăng follow mạnh — kênh có chủ đề & series thật, cực hợp Affiliate)
+#   1005 = High Like Rate (Tỷ lệ thả tim cao)
 slots:
-  morning:               # 08:00 VN -> chọn 1 video cho khung 12:00 trưa (2 req TikHub)
+  morning:               # 08:00 VN -> 2 req TikHub (24h Tăng Follow + 24h Xem Hết Cao)
     windows: ["24h"]
-    billboards: ["low_fan", "rising"]
-  noon:                  # 13:00 VN -> chọn 1 video cho khung 18:00 chiều (2 req TikHub)
+    billboards: ["video_list"]
+    sub_types: [1004, 1003]
+  noon:                  # 13:00 VN -> 2 req TikHub (1h Tăng Follow + Rising Hot)
     windows: ["1h"]
-    billboards: ["low_fan", "rising"]
-  afternoon:             # 17:00 VN -> chọn 1 video cho khung 21:00 tối (2 req TikHub)
-    windows: ["1h", "72h"]
-    billboards: ["low_fan"]
-  weekly:                # Chủ nhật 21:00 VN -> tổng kết dạng content thắng tuần (1 req TikHub)
+    billboards: ["video_list", "rising"]
+    sub_types: [1004]
+  afternoon:             # 17:00 VN -> 2 req TikHub (72h Tăng Follow + 72h Xem Hết Cao)
+    windows: ["72h"]
+    billboards: ["video_list"]
+    sub_types: [1004, 1003]
+  weekly:                # Chủ nhật 21:00 VN -> 1 req TikHub (168h Tăng Follow + báo cáo tuần)
     windows: ["168h"]
-    billboards: ["low_fan"]
+    billboards: ["video_list"]
+    sub_types: [1004]

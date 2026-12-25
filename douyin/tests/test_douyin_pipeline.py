@@ -259,6 +259,62 @@ class DouyinPipelineTest(unittest.TestCase):
         data = json.loads(proc.stdout)
         self.assertEqual(data["daily_max"], 35)
 
+    def test_no_200_score_cap_and_30s_floor_and_tag_matching(self) -> None:
+        from douyin.src.douyin_client import match_content_tags
+
+        now = datetime.now(timezone.utc)
+        # Hai video mới (chưa có velocity, share/comment=0) với LFR khác nhau KHÔNG ĐƯỢC hòa điểm 200!
+        v_low = {
+            "aweme_id": "7450000000000000101",
+            "author_followers": 1000,
+            "duration_seconds": 45,
+            "published_at": (now - timedelta(hours=10)).isoformat(),
+            "latest_digg_count": 15000,
+            "latest_comment_count": 0,
+            "latest_collect_count": 0,
+            "latest_share_count": 0,
+        }
+        v_high = {
+            "aweme_id": "7450000000000000102",
+            "author_followers": 1000,
+            "duration_seconds": 75,
+            "published_at": (now - timedelta(hours=10)).isoformat(),
+            "latest_digg_count": 90000,
+            "latest_comment_count": 0,
+            "latest_collect_count": 0,
+            "latest_share_count": 0,
+        }
+        v_short_junk = {
+            "aweme_id": "7450000000000000103",
+            "author_followers": 1000,
+            "duration_seconds": 15,
+            "published_at": (now - timedelta(hours=5)).isoformat(),
+            "latest_digg_count": 50000,
+        }
+        s_low = score_video(v_low, [], self.settings.scoring_cfg, now=now)
+        s_high = score_video(v_high, [], self.settings.scoring_cfg, now=now)
+        s_short = score_video(v_short_junk, [], self.settings.scoring_cfg, now=now)
+
+        self.assertTrue(s_low["eligible"])
+        self.assertTrue(s_high["eligible"])
+        self.assertFalse(s_short["eligible"])  # Bị chặn vì < 30s!
+        self.assertGreater(s_high["viral_score"], s_low["viral_score"])
+        self.assertNotEqual(s_low["viral_score"], 200.0)
+
+        # Kiểm tra tự ánh xạ 3 ngách 1·3·5 sang cấu trúc tags TikHub
+        fake_catalog = [
+            {"value": 101, "label": "生活", "children": [{"value": 10101, "label": "家居好物"}]},
+            {"value": 202, "label": "舞蹈", "children": [{"value": 20201, "label": "街舞"}]},
+            {"value": 303, "label": "科技数码", "children": [{"value": 30301, "label": "数码测评"}]},
+            {"value": 404, "label": "美妆", "children": [{"value": 40401, "label": "护肤"}]},
+        ]
+        matched = match_content_tags(fake_catalog, self.settings.keywords_cfg["tikhub"]["preferred_tag_names"])
+        matched_ids = [m["value"] for m in matched]
+        self.assertIn(101, matched_ids)
+        self.assertIn(303, matched_ids)
+        self.assertIn(404, matched_ids)
+        self.assertNotIn(202, matched_ids)  # Không dính nhảy nhót!
+
 
 if __name__ == "__main__":
     unittest.main()
