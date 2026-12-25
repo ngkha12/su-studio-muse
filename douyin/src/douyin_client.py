@@ -84,6 +84,59 @@ def _extract_hashtags(title: str, raw_tags: Any = None, extra_labels: Optional[l
     return tags[:20]
 
 
+def _is_cdn_media_url(url: str) -> bool:
+    low = (url or "").strip().lower()
+    if not low.startswith("http"):
+        return False
+    cdn_markers = (
+        "douyinvod.com",
+        "snssdk.com/aweme/v1/play",
+        "byteimg.com",
+        "zjcdn.com",
+        "ibytedtos.com",
+        "/video/tos/",
+        ".mp4",
+        "mime_type=video",
+    )
+    return any(m in low for m in cdn_markers)
+
+
+def _collect_video_urls(item: dict[str, Any], video_obj: dict[str, Any]) -> list[str]:
+    """Thu thập toàn bộ link MP4 không watermark (play_addr, bit_rate, download_addr, item_url CDN...)."""
+    urls: list[str] = []
+
+    def _add(raw_url: Any) -> None:
+        if not isinstance(raw_url, str):
+            return
+        clean = raw_url.strip().replace("playwm", "play")
+        if clean.startswith("http") and clean not in urls:
+            urls.append(clean)
+
+    for key in ("play_addr", "play_addr_h264", "download_addr"):
+        addr = video_obj.get(key)
+        if isinstance(addr, dict):
+            for u in addr.get("url_list") or []:
+                _add(u)
+
+    # Nhánh bit_rate chất lượng cao từ App V3 / Hybrid
+    bit_rates = video_obj.get("bit_rate")
+    if isinstance(bit_rates, list):
+        for br in bit_rates:
+            if isinstance(br, dict) and isinstance(br.get("play_addr"), dict):
+                for u in br["play_addr"].get("url_list") or []:
+                    _add(u)
+
+    for direct_key in ("video_url", "play_url", "download_url", "media_url"):
+        _add(item.get(direct_key))
+
+    # Billboard trả link CDN MP4 trực tiếp trong item_url hoặc share_url
+    for maybe_cdn in (item.get("item_url"), item.get("share_url")):
+        if isinstance(maybe_cdn, str) and _is_cdn_media_url(maybe_cdn):
+            _add(maybe_cdn)
+
+    return urls
+
+
 def normalize_aweme_item(
     raw: dict[str, Any],
     *,
@@ -91,7 +144,7 @@ def normalize_aweme_item(
     source_kind: str = "hot_board",
     source_query: str = "",
 ) -> Optional[dict[str, Any]]:
-    """Chuẩn hóa mọi dạng payload từ TikHub (Search v1/v2, Billboard video_list / low_fan / rising / app v3 / web) về schema douyin_videos."""
+    """Chuẩn hóa mọi dạng payload từ TikHub (Search v1/v2, Billboard video_list / low_fan / rising / app v3 / web / hybrid) về schema douyin_videos."""
     item = raw
     if isinstance(item.get("data"), dict) and ("aweme_info" in item["data"] or "aweme_id" in item["data"]):
         item = item["data"]
@@ -128,21 +181,9 @@ def normalize_aweme_item(
             dur_num = max(1, round(dur_num / 1000))
         duration_sec = dur_num if dur_num > 0 else None
 
-    # Tìm URL tải không watermark (ưu tiên bản play sạch)
-    download_url: Optional[str] = None
-    for key in ("play_addr", "play_addr_h264", "download_addr"):
-        addr = video_obj.get(key)
-        if isinstance(addr, dict):
-            url_list = addr.get("url_list") or []
-            if url_list:
-                download_url = str(url_list[0]).replace("playwm", "play")
-                break
-    if not download_url:
-        for direct_key in ("video_url", "play_url", "download_url", "media_url"):
-            val = item.get(direct_key)
-            if isinstance(val, str) and val.startswith("http"):
-                download_url = val.strip().replace("playwm", "play")
-                break
+    # Phân tách rạch ròi: link CDN MP4 -> download_url; link trang bài viết -> share_url chuẩn douyin.com/video/<id>
+    video_urls = _collect_video_urls(item, video_obj)
+    download_url: Optional[str] = video_urls[0] if video_urls else None
 
     cover_url: Optional[str] = None
     for ckey in ("origin_cover", "cover", "dynamic_cover"):
@@ -157,8 +198,12 @@ def normalize_aweme_item(
                 cover_url = val.strip()
                 break
 
-    share_url = str(item.get("share_url") or item.get("item_url") or "").strip()
-    if not share_url.startswith("http"):
+    raw_share = str(item.get("share_url") or item.get("item_url") or "").strip()
+    if raw_share.startswith("http") and not _is_cdn_media_url(raw_share) and (
+        "douyin.com/" in raw_share or "iesdouyin.com/" in raw_share
+    ):
+        share_url = raw_share
+    else:
         share_url = f"https://www.douyin.com/video/{aweme_id}"
 
     author_name = str(
@@ -700,21 +745,35 @@ class TikHubClient:
                 continue
         return []
 
-    def fetch_one_video(self, aweme_id: str) -> Optional[dict[str, Any]]:
-        """Lấy chi tiết & link tải MP4 không logo cho đúng 1 video (chỉ gọi khi link CDN chưa có/hết hạn)."""
-        for path in (
-            "/api/v1/douyin/app/v3/fetch_one_video",
-            "/api/v1/douyin/web/fetch_one_video",
-        ):
+    def fetch_one_video(self, aweme_id: str, share_url: str = "") -> Optional[dict[str, Any]]:
+        """Lấy chi tiết & toàn bộ mirror link tải MP4 không logo (ưu tiên hybrid/video_data -> app/v3 -> web)."""
+        canonical_url = (
+            share_url
+            if (share_url.startswith("http") and not _is_cdn_media_url(share_url))
+            else f"https://www.douyin.com/video/{aweme_id}"
+        )
+        attempts = (
+            ("/api/v1/hybrid/video_data", {"url": canonical_url, "minimal": "false"}),
+            ("/api/v1/douyin/app/v3/fetch_one_video", {"aweme_id": aweme_id}),
+            ("/api/v1/douyin/web/fetch_one_video", {"aweme_id": aweme_id}),
+            ("/api/v1/douyin/web/fetch_one_video_by_share_url", {"share_url": canonical_url}),
+        )
+        for path, params in attempts:
             try:
-                payload = self._request_json("GET", path, params={"aweme_id": aweme_id})
+                payload = self._request_json("GET", path, params=params)
                 data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
                 norm = normalize_aweme_item(data, source_kind="manual", source_query=f"one:{aweme_id}")
                 if norm:
-                    return norm
+                    # Kèm toàn bộ mirror URL để download_video thử lần lượt nếu mirror đầu bị 403
+                    item = data.get("aweme_detail") if isinstance(data.get("aweme_detail"), dict) else data
+                    vobj = item.get("video") if isinstance(item, dict) and isinstance(item.get("video"), dict) else {}
+                    norm["_video_urls"] = _collect_video_urls(item if isinstance(item, dict) else {}, vobj)
+                    if norm.get("download_url") or norm["_video_urls"]:
+                        return norm
             except BudgetExceededError:
                 raise
-            except Exception:
+            except Exception as exc:
+                self.last_api_diagnostics.append({"endpoint": path, "aweme_id": aweme_id, "error": str(exc)[:220]})
                 continue
         return None
 
@@ -747,32 +806,58 @@ class TikHubClient:
     ) -> Path:
         """Tầng 3: Ưu tiên tải thẳng từ download_url có sẵn (0 req TikHub) -> gọi fetch_one_video (1 req) -> yt-dlp."""
         dest_mp4.parent.mkdir(parents=True, exist_ok=True)
+        canonical_url = (
+            share_url
+            if (share_url.startswith("http") and not _is_cdn_media_url(share_url))
+            else f"https://www.douyin.com/video/{aweme_id}"
+        )
+
+        header_variants = (
+            CDN_HEADERS,
+            {"User-Agent": CDN_HEADERS["User-Agent"]},  # Một số CDN App V3 trả 403 nếu gửi Referer web
+        )
 
         def _try_stream(url: str) -> bool:
-            try:
-                with httpx.Client(timeout=120.0, follow_redirects=True) as client:
-                    with client.stream("GET", url, headers=CDN_HEADERS) as resp:
-                        if resp.status_code != 200:
-                            return False
-                        ct = resp.headers.get("content-type", "").lower()
-                        if "text/html" in ct:
-                            return False
-                        with dest_mp4.open("wb") as fh:
-                            for chunk in resp.iter_bytes(chunk_size=131072):
-                                fh.write(chunk)
-                return dest_mp4.exists() and dest_mp4.stat().st_size > 50_000
-            except Exception:
-                return False
+            for hdrs in header_variants:
+                try:
+                    with httpx.Client(timeout=120.0, follow_redirects=True) as client:
+                        with client.stream("GET", url, headers=hdrs) as resp:
+                            if resp.status_code != 200:
+                                continue
+                            ct = resp.headers.get("content-type", "").lower()
+                            if "text/html" in ct:
+                                continue
+                            with dest_mp4.open("wb") as fh:
+                                for chunk in resp.iter_bytes(chunk_size=131072):
+                                    fh.write(chunk)
+                    if dest_mp4.exists() and dest_mp4.stat().st_size > 50_000:
+                        return True
+                except Exception:
+                    continue
+            return False
 
+        # Bước 1: Thử link sẵn có (tốn 0 request TikHub!) — kể cả trường hợp DB cũ lưu nhầm link CDN ở share_url
+        direct_candidates: list[str] = []
         if download_url and download_url.startswith("http"):
-            if _try_stream(download_url):
+            direct_candidates.append(download_url)
+        if share_url and _is_cdn_media_url(share_url) and share_url not in direct_candidates:
+            direct_candidates.append(share_url)
+        for cand_url in direct_candidates:
+            if _try_stream(cand_url):
                 return dest_mp4
 
+        # Bước 2: Gọi TikHub (hybrid/video_data -> app/v3 -> web) lấy link mới nhất & thử toàn bộ mirror
         if self.api_key:
-            fresh = self.fetch_one_video(aweme_id)
-            if fresh and fresh.get("download_url") and _try_stream(str(fresh["download_url"])):
-                return dest_mp4
+            fresh = self.fetch_one_video(aweme_id, share_url=canonical_url)
+            if fresh:
+                mirrors = list(fresh.get("_video_urls") or [])
+                if fresh.get("download_url") and fresh["download_url"] not in mirrors:
+                    mirrors.insert(0, str(fresh["download_url"]))
+                for m_url in mirrors:
+                    if _try_stream(m_url):
+                        return dest_mp4
 
+        # Bước 3: Fallback cuối bằng yt-dlp với URL Douyin chuẩn (không truyền link CDN)
         cmd = [
             "yt-dlp",
             "--no-playlist",
@@ -782,14 +867,16 @@ class TikHubClient:
             "mp4",
             "-o",
             str(dest_mp4),
-            share_url or f"https://www.douyin.com/video/{aweme_id}",
+            canonical_url,
         ]
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
         if proc.returncode == 0 and dest_mp4.exists() and dest_mp4.stat().st_size > 50_000:
             return dest_mp4
 
+        diag = f" | diagnostics={self.last_api_diagnostics[-3:]}" if self.last_api_diagnostics else ""
         raise RuntimeError(
-            f"Không tải được video Douyin {aweme_id}. Kiểm tra TIKHUB_API_KEY hoặc ngân sách request hôm nay."
+            f"Không tải được video Douyin {aweme_id}{diag}. "
+            f"Chi tiết yt-dlp: {(proc.stderr or '')[:200]}"
         )
 
 

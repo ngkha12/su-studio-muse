@@ -86,6 +86,20 @@ class DouyinPipelineTest(unittest.TestCase):
         self.assertEqual(norm2["duration_seconds"], 420)
         self.assertEqual(norm2["cover_url"], "https://p3.douyinpic.com/bb_cover.jpg")
 
+        # Dạng 3: Billboard trả link CDN MP4 trong item_url -> PHẢI tách vào download_url, share_url phải là link Douyin chuẩn!
+        raw_bb_cdn = {
+            "item_id": "7722753922654252389",
+            "item_title": "摆摊卖卤味第3天",
+            "item_url": "https://v26-web.douyinvod.com/abc123/video/tos/cn/xyz.mp4?expires=1700000000",
+            "item_cover_url": "https://p3.douyinpic.com/c.jpg",
+            "duration": 67,
+            "like_cnt": 27600,
+        }
+        norm3 = normalize_aweme_item(raw_bb_cdn, niche="food_stall_vlog", source_kind="hot_board")
+        assert norm3 is not None
+        self.assertEqual(norm3["share_url"], "https://www.douyin.com/video/7722753922654252389")
+        self.assertIn("douyinvod.com", norm3["download_url"])
+
     def test_budget_guard_enforces_daily_cap(self) -> None:
         guard = RequestBudgetGuard(self.tmp_dir / "state" / "budget.json", daily_max=2)
         self.assertEqual(guard.status()["remaining"], 2)
