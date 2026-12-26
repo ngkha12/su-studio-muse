@@ -1250,6 +1250,99 @@ def _apply_overlays_chunked(
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def _median_float(vals: list[float]) -> float:
+    s = sorted(vals)
+    n = len(s)
+    if n == 0:
+        return 0.0
+    mid = n // 2
+    return s[mid] if n % 2 == 1 else (s[mid - 1] + s[mid]) / 2.0
+
+
+def _find_canonical_subtitle_inliers(
+    active_items: list[tuple[dict[str, Any], str, Any]],
+    *,
+    out_w: int,
+    out_h: int,
+) -> tuple[list[int], list[int], float, float]:
+    """Tìm cụm textbox phụ đề CHUẨN (Consensus Inliers) và loại các hộp Outlier bị phình to/lệch do dính chữ nền.
+
+    Trả về `(inlier_indices, outlier_indices, canonical_cy, canonical_h)`.
+    """
+    n = len(active_items)
+    if n == 0:
+        return [], [], out_h * 0.78, 68.0
+
+    feats: list[dict[str, float]] = []
+    for b, _, _ in active_items:
+        x1 = float(b.get("x", 0))
+        y1 = float(b.get("y", 0))
+        bw = max(20.0, float(b.get("w") or (float(b.get("x2", x1 + 200)) - x1)))
+        bh = max(20.0, float(b.get("h") or (float(b.get("y2", y1 + 60)) - y1)))
+        cx = x1 + bw / 2.0
+        cy = y1 + bh / 2.0
+        # Ưu tiên hộp nằm gần trục giữa ngang (phụ đề narrative chuẩn), giảm trọng số hộp lệch góc/quá khổng lồ
+        center_dist = abs(cx - out_w / 2.0) / max(1.0, float(out_w))
+        weight = 1.0 if center_dist <= 0.24 else 0.45
+        if bh > out_h * 0.18:
+            weight *= 0.25
+        feats.append({"x1": x1, "y1": y1, "w": bw, "h": bh, "cx": cx, "cy": cy, "weight": weight, "cdist": center_dist})
+
+    if n == 1:
+        return [0], [], feats[0]["cy"], feats[0]["h"]
+
+    # Bước 1: Tìm cụm đồng thuận (Consensus Mode) đông câu nhất theo (tâm dọc cy, chiều cao h)
+    best_cluster: list[int] = [0]
+    best_rank: tuple[float, float, float] = (-1.0, 0.0, 0.0)
+    for i in range(n):
+        fi = feats[i]
+        members: list[int] = []
+        w_sum = 0.0
+        for j in range(n):
+            fj = feats[j]
+            h_ratio = max(fi["h"], fj["h"]) / max(1.0, min(fi["h"], fj["h"]))
+            cy_diff = abs(fi["cy"] - fj["cy"])
+            if h_ratio <= 1.40 and cy_diff <= max(38.0, min(fi["h"], fj["h"]) * 0.90):
+                members.append(j)
+                w_sum += fj["weight"]
+        med_h_c = _median_float([feats[m]["h"] for m in members])
+        avg_cdist = sum(feats[m]["cdist"] for m in members) / len(members)
+        # Ưu tiên: (1) tổng trọng số đồng thuận lớn nhất -> (2) chiều cao gọn hơn (tránh cụm phình) -> (3) gần tâm ngang hơn
+        rank = (round(w_sum, 3), -med_h_c, -avg_cdist)
+        if rank > best_rank:
+            best_rank = rank
+            best_cluster = members
+
+    # Bước 2: Tính Median + MAD từ cụm đồng thuận để phân loại dứt khoát Inlier vs Outlier
+    c_cys = [feats[i]["cy"] for i in best_cluster]
+    c_hs = [feats[i]["h"] for i in best_cluster]
+    med_cy = _median_float(c_cys)
+    med_h = _median_float(c_hs)
+    mad_cy = _median_float([abs(v - med_cy) for v in c_cys])
+    mad_h = _median_float([abs(v - med_h) for v in c_hs])
+
+    h_upper = max(med_h * 1.35 + 12.0, med_h + 3.0 * mad_h + 10.0)
+    h_lower = max(20.0, med_h * 0.55)
+    cy_tol = max(med_h * 1.20, 3.0 * mad_cy + 24.0, 42.0)
+
+    inliers: list[int] = []
+    outliers: list[int] = []
+    for i, f in enumerate(feats):
+        is_inlier = (h_lower <= f["h"] <= h_upper) and (abs(f["cy"] - med_cy) <= cy_tol)
+        if is_inlier:
+            inliers.append(i)
+        else:
+            outliers.append(i)
+
+    if not inliers:
+        inliers = list(best_cluster)
+        outliers = [i for i in range(n) if i not in inliers]
+
+    canonical_cy = _median_float([feats[i]["cy"] for i in inliers])
+    canonical_h = _median_float([feats[i]["h"] for i in inliers])
+    return inliers, outliers, canonical_cy, canonical_h
+
+
 def optimize_global_cue_boxes(
     cue_entries: list[dict[str, Any]],
     *,
@@ -1258,21 +1351,29 @@ def optimize_global_cue_boxes(
     out_w: int = 1080,
     out_h: int = 1920,
 ) -> dict[str, Any]:
-    """Global Optimization cho video narrative: đồng bộ TOÀN BỘ hộp chữ đang bật về cùng cỡ chữ, cùng độ cao, cùng trục Y & cùng màu.
-
-    - Không đụng tới các câu đã tắt hộp (`boxes == []`) hoặc hộp có `"pin_custom": true`.
-    - Khi `auto_fit_global_font=True` & `wrap=False`: tự tính cỡ chữ ĐỒNG NHẤT lớn nhất vừa khít cả câu dài nhất trên 1 dòng -> 0 nhảy cỡ chữ!
+    """Global Optimization cho video narrative (có lọc Outlier bằng Consensus + Median/MAD):
+    - Tự tìm cụm textbox phụ đề CHUẨN (bỏ qua các hộp bị phình to/lệch do dính chữ nền, biển hiệu, bao bì).
+    - Đồng bộ TOÀN BỘ hộp đang bật về cùng cỡ chữ, cùng độ cao chuẩn, cùng trục Y chuẩn & cùng màu.
+    - Tự nắn các câu Outlier bị phình to về đúng chuẩn `(Y*, H*)` và chiều rộng sạch.
+    - Không đụng tới câu đã tắt (`boxes == []`) hoặc hộp có `"pin_custom": true`.
     """
-    active_boxes: list[tuple[dict[str, Any], str]] = []
+    active_items: list[tuple[dict[str, Any], str, Any]] = []
     for entry in cue_entries:
         txt = str(entry.get("text") or "").strip()
+        cue_id = (entry.get("cue") or {}).get("id", entry.get("idx", 0) + 1)
         for b in entry.get("boxes") or []:
             if not isinstance(b, dict) or b.get("pin_custom"):
                 continue
-            active_boxes.append((b, str(b.get("text_vi") or txt)))
+            active_items.append((b, str(b.get("text_vi") or txt), cue_id))
 
-    if not active_boxes:
-        return {"enabled": True, "cues_optimized": 0}
+    if not active_items:
+        return {"enabled": True, "cues_optimized": 0, "inliers_count": 0, "outliers_healed_count": 0, "outliers_healed_cues": []}
+
+    inlier_idxs, outlier_idxs, canonical_cy, canonical_h = _find_canonical_subtitle_inliers(
+        active_items, out_w=out_w, out_h=out_h
+    )
+    outlier_idx_set = set(outlier_idxs)
+    outlier_cue_ids = [active_items[i][2] for i in outlier_idxs]
 
     font_family = str(opt_cfg.get("font_family") or base_style.get("font_family") or "BeVietnamPro-ExtraBold")
     wrap_val = bool(opt_cfg.get("wrap", base_style.get("wrap", False)))
@@ -1294,7 +1395,7 @@ def optimize_global_cue_boxes(
         while cur_sz > 22:
             fnt = _load_font(font_family, cur_sz)
             fits_all = True
-            for _, t_str in active_boxes:
+            for _, t_str, _ in active_items:
                 s_clean = " ".join(t_str.split())
                 if not s_clean:
                     continue
@@ -1307,45 +1408,47 @@ def optimize_global_cue_boxes(
             cur_sz -= 2
         chosen_font_sz = max(22, cur_sz)
 
-    # Tính độ cao đồng nhất (h)
+    # Tính độ cao đồng nhất (h) CHỈ TỪ NHÓM INLIERS CHUẨN (không bao giờ bị kéo phình theo outlier!)
     fnt_final = _load_font(font_family, chosen_font_sz)
     sample_tb = probe_draw.textbbox((0, 0), "Phụ đề tiếng Việt chuẩn", font=fnt_final)
     min_font_h = int(math.ceil((sample_tb[3] - sample_tb[1]) + max(28, int(chosen_font_sz * 0.72))))
     if opt_cfg.get("h") is not None:
         chosen_h = max(36, int(round(float(opt_cfg["h"]))))
     else:
-        heights = sorted(max(36, int(b.get("h") or (int(b.get("y2", 0)) - int(b.get("y", 0))))) for b, _ in active_boxes)
-        p80_h = heights[min(len(heights) - 1, int(round(0.80 * (len(heights) - 1))))]
-        chosen_h = max(p80_h, min_font_h)
+        chosen_h = max(int(round(canonical_h)), min_font_h)
 
-    # Tính trục dọc đồng nhất (y)
+    # Tính trục dọc đồng nhất (y) CHỈ TỪ NHÓM INLIERS CHUẨN
     if opt_cfg.get("y") is not None:
         chosen_y = max(0, min(out_h - chosen_h, int(round(float(opt_cfg["y"])))))
     elif opt_cfg.get("y_pct") is not None:
         cy = int(round(float(opt_cfg["y_pct"]) * out_h))
         chosen_y = max(0, min(out_h - chosen_h, cy - chosen_h // 2))
     else:
-        cys = sorted(
-            int(b.get("y", 0)) + max(36, int(b.get("h") or 60)) / 2.0
-            for b, _ in active_boxes
-        )
-        med_cy = cys[len(cys) // 2]
-        chosen_y = max(0, min(out_h - chosen_h, int(round(med_cy - chosen_h / 2.0))))
+        chosen_y = max(0, min(out_h - chosen_h, int(round(canonical_cy - chosen_h / 2.0))))
 
-    # Tùy chọn khóa chiều rộng đồng nhất (nếu lock_width=True hoặc truyền w)
+    # Tính chiều rộng tham chiếu CHỈ TỪ NHÓM INLIERS (dùng p85 thay vì max() để không bị kéo theo hộp phình!)
+    inlier_ws = sorted(
+        max(80, int(active_items[i][0].get("w") or 200))
+        for i in inlier_idxs
+    )
+    inlier_ref_w = inlier_ws[min(len(inlier_ws) - 1, int(round(0.85 * (len(inlier_ws) - 1))))] if inlier_ws else 600
+    inlier_med_cx = _median_float([
+        float(active_items[i][0].get("x", 0)) + max(80.0, float(active_items[i][0].get("w") or 200)) / 2.0
+        for i in inlier_idxs
+    ]) if inlier_idxs else (out_w / 2.0)
+
     chosen_w: Optional[int] = None
     if lock_width_on:
         if opt_cfg.get("w") is not None:
             chosen_w = min(out_w - 2 * margin, max(120, int(round(float(opt_cfg["w"])))))
         else:
-            max_bw = max(int(b.get("w") or 200) for b, _ in active_boxes)
             max_tw = 0
-            for _, t_str in active_boxes:
+            for _, t_str, _ in active_items:
                 s_clean = " ".join(t_str.split())
                 if s_clean:
                     tb = probe_draw.textbbox((0, 0), s_clean, font=fnt_final)
                     max_tw = max(max_tw, int(math.ceil((tb[2] - tb[0]) + max(48, int(chosen_font_sz * 1.3)))))
-            chosen_w = min(out_w - 2 * margin, max(max_bw, max_tw))
+            chosen_w = min(out_w - 2 * margin, max(inlier_ref_w, max_tw))
 
     # Màu sắc & style đồng nhất
     bg_color = str(opt_cfg.get("bg_color") or base_style.get("bg_color") or "#FFFFFF")
@@ -1355,7 +1458,8 @@ def optimize_global_cue_boxes(
     border_color = opt_cfg.get("border_color", base_style.get("border_color"))
     border_width = int(opt_cfg.get("border_width", base_style.get("border_width") or 0))
 
-    for b, _ in active_boxes:
+    for item_idx, (b, t_str, _) in enumerate(active_items):
+        is_outlier = item_idx in outlier_idx_set
         if uniform_font:
             b["font_size"] = chosen_font_sz
             b["font_family"] = font_family
@@ -1365,19 +1469,27 @@ def optimize_global_cue_boxes(
         if uniform_h_on:
             b["h"] = chosen_h
         b["y2"] = min(out_h, int(b["y"]) + int(b["h"]))
+
         if chosen_w is not None:
-            cx = (int(b.get("x", 0)) + int(b.get("x2", int(b.get("x", 0)) + int(b.get("w", chosen_w))))) / 2.0
-            # Canh giữa theo chiều ngang màn hình khi khóa chiều rộng toàn cục cho đẹp chuẩn narrative
-            nx1 = max(margin, min(out_w - margin - chosen_w, int(round((out_w - chosen_w) / 2.0))))
-            # Đảm bảo vẫn che phủ tối thiểu vùng gốc
-            orig_x1 = int(b.get("x", nx1))
-            orig_x2 = int(b.get("x2", orig_x1 + int(b.get("w", 0))))
-            final_x1 = min(nx1, orig_x1) if (orig_x2 - orig_x1) > chosen_w else nx1
-            final_x2 = max(final_x1 + chosen_w, orig_x2) if (orig_x2 - orig_x1) > chosen_w else (nx1 + chosen_w)
-            b["x"] = max(margin, final_x1)
-            b["x2"] = min(out_w - margin, final_x2)
+            nx1 = max(margin, min(out_w - margin - chosen_w, int(round(inlier_med_cx - chosen_w / 2.0))))
+            b["x"] = nx1
+            b["x2"] = min(out_w - margin, nx1 + chosen_w)
             b["w"] = max(80, b["x2"] - b["x"])
             b["auto_expand_width"] = False
+        elif is_outlier:
+            # Tự nắn lại chiều ngang cho các hộp Outlier bị phình to/lệch biên về chuẩn tâm inliers + vừa khít câu Việt
+            s_clean = " ".join(t_str.split())
+            need_tw = inlier_ref_w
+            if s_clean:
+                tb = probe_draw.textbbox((0, 0), s_clean, font=fnt_final)
+                need_tw = max(inlier_ref_w, int(math.ceil((tb[2] - tb[0]) + max(48, int(chosen_font_sz * 1.3)))))
+            healed_w = min(out_w - 2 * margin, max(160, need_tw))
+            nx1 = max(margin, min(out_w - margin - healed_w, int(round(inlier_med_cx - healed_w / 2.0))))
+            b["x"] = nx1
+            b["x2"] = min(out_w - margin, nx1 + healed_w)
+            b["w"] = max(80, b["x2"] - b["x"])
+            b["healed_from_outlier"] = True
+
         if uniform_colors_on:
             b["bg_color"] = bg_color
             b["bg_opacity"] = bg_opacity
@@ -1389,7 +1501,10 @@ def optimize_global_cue_boxes(
 
     return {
         "enabled": True,
-        "cues_optimized": len(active_boxes),
+        "cues_optimized": len(active_items),
+        "inliers_count": len(inlier_idxs),
+        "outliers_healed_count": len(outlier_idxs),
+        "outliers_healed_cues": outlier_cue_ids,
         "font_size": chosen_font_sz if uniform_font else None,
         "h": chosen_h if uniform_h_on else None,
         "y": chosen_y if uniform_y_on else None,

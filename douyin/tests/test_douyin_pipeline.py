@@ -1277,6 +1277,35 @@ class DouyinPipelineTest(unittest.TestCase):
         self.assertEqual(entries[3]["boxes"][0]["y"], 300)
         self.assertEqual(entries[3]["boxes"][0]["bg_color"], "#000000")
 
+        # Kiểm tra lọc Outlier phình to: 4 câu chuẩn (y≈1430, h≈66, w≈560) + 1 câu Outlier bị dính chữ nền phình h=280, w=990, y=1100!
+        noisy_entries = [
+            {"idx": 0, "cue": {"id": 1}, "text": "Câu chuẩn 1", "boxes": [{"x": 260, "y": 1428, "x2": 820, "y2": 1494, "w": 560, "h": 66}]},
+            {"idx": 1, "cue": {"id": 2}, "text": "Câu chuẩn 2", "boxes": [{"x": 240, "y": 1432, "x2": 840, "y2": 1500, "w": 600, "h": 68}]},
+            {"idx": 2, "cue": {"id": 3}, "text": "Câu chuẩn 3", "boxes": [{"x": 250, "y": 1430, "x2": 830, "y2": 1496, "w": 580, "h": 66}]},
+            {"idx": 3, "cue": {"id": 4}, "text": "Câu chuẩn 4", "boxes": [{"x": 255, "y": 1429, "x2": 825, "y2": 1495, "w": 570, "h": 66}]},
+            # Outlier bị dính chữ xung quanh làm phình to bất thường!
+            {"idx": 4, "cue": {"id": 5}, "text": "Câu bị dính chữ nền", "boxes": [{"x": 30, "y": 1100, "x2": 1020, "y2": 1380, "w": 990, "h": 280}]},
+        ]
+        res_noisy = optimize_global_cue_boxes(
+            noisy_entries,
+            opt_cfg={"enabled": True, "font_size": 34, "uniform_height": True, "uniform_y": True, "uniform_colors": True},
+            base_style={},
+            out_w=1080,
+            out_h=1920,
+        )
+        self.assertEqual(res_noisy["inliers_count"], 4)
+        self.assertEqual(res_noisy["outliers_healed_count"], 1)
+        self.assertEqual(res_noisy["outliers_healed_cues"], [5])
+        # Độ cao chuẩn KHÔNG bị kéo phình theo h=280 của outlier!
+        self.assertLess(res_noisy["h"], 100)
+        self.assertGreater(res_noisy["y"], 1380)
+        # Câu #5 (outlier) đã được nắn gọn về đúng (y, h) chuẩn và thu gọn chiều rộng từ 990px về chuẩn inlier!
+        healed_box = noisy_entries[4]["boxes"][0]
+        self.assertEqual(healed_box["h"], res_noisy["h"])
+        self.assertEqual(healed_box["y"], res_noisy["y"])
+        self.assertLess(healed_box["w"], 720)
+        self.assertTrue(healed_box.get("healed_from_outlier"))
+
 
 if __name__ == "__main__":
     unittest.main()
