@@ -540,7 +540,7 @@ class DouyinPipelineTest(unittest.TestCase):
         _, red_covers = _draw_preview_image(
             sample_img,
             [{"x1": 240, "y1": 1450, "x2": 840, "y2": 1515, "text": "今天去摆摊"}],
-            DEFAULT_TEXTBOX_STYLE,
+            {**DEFAULT_TEXTBOX_STYLE, "translate_preview": False},
             preview_out,
         )
         self.assertTrue(preview_out.exists())
@@ -611,6 +611,35 @@ class DouyinPipelineTest(unittest.TestCase):
         )
         # Pixel ngay bên ngoài hộp (cách 5px phía trên) phải vẫn là nền đen nguyên vẹn (0 tràn chữ)
         self.assertEqual(rendered.getpixel((r3[0]["x"] + 50, r3[0]["y"] - 5))[:3], (0, 0, 0))
+
+        # 6. Khối 3-4 dòng chồng sát -> sinh đúng 3-4 dòng chữ mẫu (không còn cảnh hộp 3 dòng chỉ có 1 dòng chữ)
+        # và hộp hẹp nhỏ tự hạ cỡ chữ xuống <= 12px không bị xén đầu/đuôi chữ!
+        from douyin.src.ocr_mask import _build_proportional_placeholder
+
+        four_lines = [
+            {"x1": 100, "y1": 1260, "x2": 700, "y2": 1310, "text": "第一行内容很长"},
+            {"x1": 100, "y1": 1312, "x2": 700, "y2": 1362, "text": "第二行内容很长"},
+            {"x1": 100, "y1": 1364, "x2": 700, "y2": 1414, "text": "第三行内容很长"},
+            {"x1": 100, "y1": 1416, "x2": 320, "y2": 1466, "text": "第四行结尾"},
+        ]
+        r4 = resolve_box_overlaps(four_lines, frame_w=1080, frame_h=1920, pad_x=8, pad_y=6, min_gap_px=4)
+        self.assertEqual(len(r4), 1)
+        self.assertEqual(r4[0]["line_count"], 4)
+        self.assertEqual(len(r4[0]["source_lines"]), 4)
+        ph = _build_proportional_placeholder(r4[0], 1)
+        self.assertEqual(len(ph.splitlines()), 4)
+
+        tiny_box = {"x": 240, "y": 1540, "x2": 360, "y2": 1585, "w": 120, "h": 45, "line_count": 1}
+        self.assertEqual(_build_proportional_placeholder(tiny_box, 2), "Nhãn")
+        tiny_rendered = _draw_rounded_textbox_on_image(
+            Image.new("RGBA", (1080, 1920), (0, 0, 0, 255)),
+            tiny_box,
+            "Chữ tiếng Việt",
+            DEFAULT_TEXTBOX_STYLE,
+        )
+        # Hộp nhỏ vẽ xong không lỗi & không tràn 1 pixel ra ngoài mép trên/dưới
+        self.assertEqual(tiny_rendered.getpixel((280, 1538))[:3], (0, 0, 0))
+        self.assertEqual(tiny_rendered.getpixel((280, 1587))[:3], (0, 0, 0))
 
         # 5. Đủ 13 kênh tủ active trong seed_channels.yaml
         active_channels = [c for c in (self.settings.channels_cfg.get("channels") or []) if c.get("active")]

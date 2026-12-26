@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
+import os
 import shutil
 import subprocess
 from typing import Any, Optional
 
+import httpx
 from PIL import Image, ImageColor, ImageDraw, ImageFont
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -27,6 +29,8 @@ DEFAULT_TEXTBOX_STYLE: dict[str, Any] = {
     "min_gap_px": 4,             # Khoảng hở tối thiểu giữa 2 textbox riêng biệt để không bao giờ chồng đè
     "max_merge_height_pct": 0.22,  # Trần chiều cao tối đa khi gộp các dòng chồng sát (22% khung hình)
     "min_cue_gap_sec": 0.02,     # Khoảng nghỉ tối thiểu (giây) giữa 2 câu SRT liên tiếp tránh chồng chữ theo thời gian
+    "text_align": "auto",        # "auto" (1 dòng căn giữa, đoạn nhiều dòng căn trái) | "center" | "left"
+    "translate_preview": True,   # Tự dịch chữ Trung OCR -> Việt ngay trên ảnh preview nếu có GEMINI_API_KEY
     "font_family": "BeVietnamPro-ExtraBold",
     "font_size": None,           # None = tự tính vừa khít chiều cao khung đỏ
     "min_line_height_pct": 0.022,  # Chặn chữ UI nhỏ (< 2.2% chiều cao khung hình, ~42px trên 1920p)
@@ -300,7 +304,7 @@ def resolve_box_overlaps(
                 "y1": y1,
                 "x2": x2,
                 "y2": y2,
-                "texts": [txt] if txt else [],
+                "lines": [txt] if txt else [],
                 "merged_count": 1,
                 "line_count": 1,
             }
@@ -309,27 +313,36 @@ def resolve_box_overlaps(
     def _merge_two(a: dict[str, Any], b: dict[str, Any], same_line: bool) -> dict[str, Any]:
         if same_line:
             ordered = [a, b] if a["x1"] <= b["x1"] else [b, a]
-            texts = ordered[0]["texts"] + ordered[1]["texts"]
-            lines = max(a["line_count"], b["line_count"])
+            # Ghép 2 mảnh cùng 1 dòng thành 1 chuỗi ngang (không tách xuống dòng mới)
+            left_lines = list(ordered[0]["lines"])
+            right_lines = list(ordered[1]["lines"])
+            if left_lines and right_lines:
+                merged_lines = left_lines[:-1] + [f"{left_lines[-1]} {right_lines[0]}".strip()] + right_lines[1:]
+            else:
+                merged_lines = left_lines + right_lines
+            line_cnt = max(a["line_count"], b["line_count"])
         else:
             ordered = [a, b] if a["y1"] <= b["y1"] else [b, a]
-            texts = ordered[0]["texts"] + ordered[1]["texts"]
-            # Chỉ tăng số dòng nếu 2 box không chồng gần như toàn bộ cùng 1 dòng
+            # Chỉ tăng số dòng nếu 2 box thực sự xếp trên-dưới nhau (không phải detect đúp cùng 1 dòng)
             y_ov = min(a["y2"], b["y2"]) - max(a["y1"], b["y1"])
             min_h = max(1.0, min(a["y2"] - a["y1"], b["y2"] - b["y1"]))
-            lines = (
-                max(a["line_count"], b["line_count"])
-                if (y_ov / min_h) >= 0.55
-                else a["line_count"] + b["line_count"]
-            )
+            if (y_ov / min_h) >= 0.55:
+                # Detect đúp cùng 1 dòng: giữ chuỗi dài/rõ hơn
+                la = " ".join(ordered[0]["lines"]).strip()
+                lb = " ".join(ordered[1]["lines"]).strip()
+                merged_lines = ordered[0]["lines"] if len(la) >= len(lb) else ordered[1]["lines"]
+                line_cnt = max(a["line_count"], b["line_count"])
+            else:
+                merged_lines = ordered[0]["lines"] + ordered[1]["lines"]
+                line_cnt = a["line_count"] + b["line_count"]
         return {
             "x1": min(a["x1"], b["x1"]),
             "y1": min(a["y1"], b["y1"]),
             "x2": max(a["x2"], b["x2"]),
             "y2": max(a["y2"], b["y2"]),
-            "texts": texts,
+            "lines": merged_lines,
             "merged_count": a["merged_count"] + b["merged_count"],
-            "line_count": lines,
+            "line_count": line_cnt,
         }
 
     changed = True
@@ -388,7 +401,8 @@ def resolve_box_overlaps(
         )
         if not c:
             continue
-        c["source_text"] = " ".join(g["texts"]).strip()
+        c["source_lines"] = [ln for ln in g["lines"] if ln]
+        c["source_text"] = "\n".join(c["source_lines"]).strip()
         c["merged_count"] = g["merged_count"]
         c["line_count"] = g["line_count"]
         c["overlap_resolved"] = g["merged_count"] > 1
@@ -702,22 +716,107 @@ def _wrap_text_lines(
     font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
     max_width: float,
 ) -> list[str]:
-    """Tự ngắt dòng thông minh để chữ tiếng Việt nằm gọn trong textbox, không tràn mép hay chồng lên hộp kế bên."""
-    words = text.split()
-    if not words:
+    """Tự ngắt dòng thông minh (giữ ngắt đoạn \\n nếu có) để chữ Việt gọn đẹp trong hộp, không tràn hay chồng."""
+    paragraphs = [p.strip() for p in str(text or "").splitlines() if p.strip()]
+    if not paragraphs:
         return []
     lines: list[str] = []
-    cur = words[0]
-    for w in words[1:]:
-        cand = f"{cur} {w}"
-        tb = draw.textbbox((0, 0), cand, font=font)
-        if (tb[2] - tb[0]) <= max_width:
-            cur = cand
-        else:
-            lines.append(cur)
-            cur = w
-    lines.append(cur)
+    for para in paragraphs:
+        words = para.split()
+        if not words:
+            continue
+        cur = words[0]
+        for w in words[1:]:
+            cand = f"{cur} {w}"
+            tb = draw.textbbox((0, 0), cand, font=font)
+            if (tb[2] - tb[0]) <= max_width:
+                cur = cand
+            else:
+                lines.append(cur)
+                cur = w
+        lines.append(cur)
     return lines
+
+
+def _build_proportional_placeholder(box: dict[str, Any], idx: int) -> str:
+    """Sinh chữ mẫu khớp đúng số dòng (line_count) & độ rộng hộp khi chưa dịch Gemini (tránh hộp 3-4 dòng chỉ có 1 dòng chữ)."""
+    line_count = max(1, int(box.get("line_count", 1)))
+    bw = int(box.get("w", 200))
+    if line_count >= 2:
+        sample_pool = [
+            "Dòng 1: Nội dung tiếng Việt ôm khít đúng vùng chữ cháy gốc",
+            "Dòng 2: Tự động căn đủ số dòng và giãn dòng gọn gàng",
+            "Dòng 3: Không bị trống hộp hay chồng chữ sang khung kế bên",
+            "Dòng 4: Biên tập viên có thể sửa chữ và màu qua JSON",
+        ]
+        if bw < 320:
+            sample_pool = [f"Dòng {i + 1} tiếng Việt" for i in range(6)]
+        return "\n".join(sample_pool[i % len(sample_pool)] for i in range(line_count))
+    if bw < 190:
+        return "Nhãn"
+    if bw < 320:
+        return "Chữ Việt"
+    return "Phụ đề tiếng Việt" if idx == 0 else "Chữ tiếng Việt"
+
+
+def translate_ocr_covers(
+    covers: list[dict[str, Any]],
+    *,
+    gemini_api_key: Optional[str] = None,
+    gemini_model: str = "gemini-2.5-flash",
+) -> list[dict[str, Any]]:
+    """Dịch chữ Trung OCR đọc được trong từng hộp sang tiếng Việt chuẩn độ dài tương ứng (chỉ dịch, không lọc)."""
+    api_key = (gemini_api_key or os.getenv("GEMINI_API_KEY") or "").strip()
+    need = [
+        {
+            "idx": i,
+            "lines": max(1, int(c.get("line_count", 1))),
+            "text_zh": str(c.get("source_text") or "").strip()[:400],
+        }
+        for i, c in enumerate(covers)
+        if str(c.get("source_text") or "").strip() and not str(c.get("text_vi") or "").strip()
+    ]
+    if not api_key or not need:
+        return covers
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent"
+    prompt = (
+        "Dịch tự nhiên sang tiếng Việt từng đoạn chữ xuất hiện trên video Douyin sau.\n"
+        "- Giữ độ dài tương đương bản gốc: hộp có 1 dòng ngắn thì dịch thật gọn 1–3 từ; "
+        "hộp có 3–4 dòng (lines >= 2) thì dịch đầy đủ ý để hiển thị đủ 3–4 dòng trong hộp, không tóm tắt cụt lủn.\n"
+        '- Trả về DUY NHẤT JSON object dạng {"0": "<bản dịch>", "1": "<bản dịch>", ...}.\n'
+        f"Danh sách:\n{json.dumps(need, ensure_ascii=False)}"
+    )
+    try:
+        with httpx.Client(timeout=25.0) as client:
+            resp = client.post(
+                url,
+                params={"key": api_key},
+                json={
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"},
+                },
+            )
+            resp.raise_for_status()
+            raw_text = (
+                resp.json()
+                .get("candidates", [{}])[0]
+                .get("content", {})
+                .get("parts", [{}])[0]
+                .get("text", "{}")
+            )
+            parsed = json.loads(raw_text)
+            if isinstance(parsed, dict):
+                for k, v in parsed.items():
+                    try:
+                        ci = int(k)
+                    except (TypeError, ValueError):
+                        continue
+                    if 0 <= ci < len(covers) and str(v).strip():
+                        covers[ci]["text_vi"] = str(v).strip()
+    except Exception:
+        pass
+    return covers
 
 
 def _draw_rounded_textbox_on_image(
@@ -725,8 +824,10 @@ def _draw_rounded_textbox_on_image(
     box: dict[str, Any],
     text: str,
     style: dict[str, Any],
+    *,
+    debug_outer_raw: bool = False,
 ) -> Image.Image:
-    """Vẽ hộp bo tròn nền trắng chữ đen (hoặc màu biên tập chỉnh) đè SÁT VÁCH & tự xuống dòng chống tràn/chồng chữ."""
+    """Vẽ hộp bo tròn nền trắng chữ đen đè SÁT VÁCH: tự căn đủ số dòng, co chữ xuống tới 8px để KHÔNG BAO GIỜ mất chữ."""
     x1, y1, x2, y2 = int(box["x"]), int(box["y"]), int(box["x2"]), int(box["y2"])
     bw, bh = max(1, x2 - x1), max(1, y2 - y1)
     radius = min(int(style.get("border_radius_px", 16)), bh // 2, bw // 2)
@@ -736,44 +837,71 @@ def _draw_rounded_textbox_on_image(
     border_w = int(style.get("border_width") or 0)
     outline_rgba = _parse_rgba(str(border_col), 1.0) if border_col and border_w > 0 else None
 
-    # Vẽ trên canvas riêng đúng kích thước hộp (bw x bh) để chữ TUYỆT ĐỐI không thể tràn ra ngoài đè lên hộp kế bên
+    # Vẽ trên canvas riêng đúng kích thước hộp (bw x bh) để chữ TUYỆT ĐỐI không tràn ra ngoài đè lên hộp kế bên
     box_canvas = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
     draw = ImageDraw.Draw(box_canvas)
 
     draw.rounded_rectangle([0, 0, bw - 1, bh - 1], radius=radius, fill=fill_rgba, outline=outline_rgba, width=border_w)
 
-    clean_text = " ".join(str(text or "").split())
-    if clean_text:
-        font_size = int(style.get("font_size") or box.get("recommended_font_size") or max(22, int(bh * 0.52)))
+    # Nếu vẽ ảnh preview: chỉ kẻ 1 viền đỏ mảnh ở CHU VI NGOÀI của vùng chữ gốc (DƯỚI lớp chữ, KHÔNG cắt ngang mặt chữ!)
+    if debug_outer_raw and isinstance(box.get("raw_text_bbox"), dict):
+        rb = box["raw_text_bbox"]
+        rx1 = max(0, int(rb["x"]) - x1)
+        ry1 = max(0, int(rb["y"]) - y1)
+        rx2 = min(bw - 1, int(rb["x"]) + int(rb["w"]) - x1)
+        ry2 = min(bh - 1, int(rb["y"]) + int(rb["h"]) - y1)
+        if rx2 > rx1 and ry2 > ry1:
+            draw.rectangle([rx1, ry1, rx2, ry2], outline=(239, 68, 68, 175), width=2)
+
+    raw_str = str(text or "").strip()
+    if raw_str:
+        line_count = max(1, int(box.get("line_count", 1)))
+        inner_pad_x = max(4, min(14, bw // 12))
+        inner_pad_y = max(3, min(10, bh // 12))
+        inner_w = max(12, bw - 2 * inner_pad_x)
+        inner_h = max(10, bh - 2 * inner_pad_y)
+
+        per_line_h = float(bh) / line_count
+        auto_start = max(12, min(72, int(round(per_line_h * 0.70))))
+        font_size = int(style.get("font_size") or auto_start)
         font_family = str(style.get("font_family") or "BeVietnamPro-ExtraBold")
-        inner_w = max(16, bw - 16)
-        inner_h = max(12, bh - 8)
 
         chosen_font = _load_font(font_family, font_size)
-        chosen_lines = [clean_text]
-        chosen_spacing = max(3, int(font_size * 0.22))
+        chosen_lines = [raw_str]
+        chosen_spacing = max(2, int(font_size * 0.22))
 
-        while font_size >= 12:
-            font = _load_font(font_family, font_size)
-            lines = _wrap_text_lines(draw, clean_text, font, inner_w)
-            spacing = max(3, int(font_size * 0.22))
+        cur_size = font_size
+        while cur_size >= 8:
+            font = _load_font(font_family, cur_size)
+            lines = _wrap_text_lines(draw, raw_str, font, inner_w)
+            spacing = max(2, int(cur_size * 0.22))
             line_bboxes = [draw.textbbox((0, 0), ln, font=font) for ln in lines]
-            max_lw = max((tb[2] - tb[0]) for tb in line_bboxes)
-            total_lh = sum((tb[3] - tb[1]) for tb in line_bboxes) + spacing * max(0, len(lines) - 1)
+            max_lw = max((tb[2] - tb[0]) for tb in line_bboxes) if line_bboxes else 0
+            total_lh = (
+                sum((tb[3] - tb[1]) for tb in line_bboxes) + spacing * max(0, len(lines) - 1)
+                if line_bboxes
+                else 0
+            )
             chosen_font, chosen_lines, chosen_spacing = font, lines, spacing
             if max_lw <= inner_w and total_lh <= inner_h:
                 break
-            font_size -= 2
+            cur_size -= 2 if cur_size > 16 else 1
 
         line_bboxes = [draw.textbbox((0, 0), ln, font=chosen_font) for ln in chosen_lines]
         line_heights = [tb[3] - tb[1] for tb in line_bboxes]
         total_h = sum(line_heights) + chosen_spacing * max(0, len(chosen_lines) - 1)
-        cur_y = (bh - total_h) / 2.0
+        cur_y = max(float(inner_pad_y), (bh - total_h) / 2.0)
         txt_rgba = _parse_rgba(str(style.get("text_color") or "#111827"), 1.0)
+
+        align_mode = str(style.get("text_align") or "auto").lower()
+        if align_mode == "auto":
+            use_left = (len(chosen_lines) >= 2 and bw >= 240 and line_count >= 2)
+        else:
+            use_left = align_mode == "left"
 
         for ln, tb, lh in zip(chosen_lines, line_bboxes, line_heights):
             lw = tb[2] - tb[0]
-            tx = (bw - lw) / 2.0 - tb[0]
+            tx = (float(inner_pad_x) - tb[0]) if use_left else ((bw - lw) / 2.0 - tb[0])
             ty = cur_y - tb[1]
             draw.text((tx, ty), ln, font=chosen_font, fill=txt_rgba)
             cur_y += lh + chosen_spacing
@@ -788,8 +916,11 @@ def _draw_preview_image(
     filtered_boxes: list[dict[str, Any]],
     style: dict[str, Any],
     out_jpg: Path,
+    *,
+    gemini_api_key: Optional[str] = None,
+    gemini_model: str = "gemini-2.5-flash",
 ) -> tuple[Path, list[dict[str, Any]]]:
-    """Ảnh duyệt trực quan: chống chồng lấn toàn bộ khung đỏ trước khi vẽ hộp trắng bo tròn chữ đen (KHÔNG khung xanh)."""
+    """Ảnh duyệt trực quan: chống chồng lấn + dịch/khớp đủ số dòng chữ Việt + viền đỏ chỉ ôm chu vi ngoài (không cắt chữ)."""
     base = Image.open(sample_frame).convert("RGBA")
     frame_w, frame_h = base.size
     pad_x = int(style.get("pad_x", 8))
@@ -806,14 +937,17 @@ def _draw_preview_image(
         min_gap_px=min_gap_px,
         max_merge_height_pct=max_merge_h_pct,
     )
-    for idx, tight in enumerate(red_covers):
-        sample_txt = "Phụ đề tiếng Việt" if idx == 0 else "Chữ tiếng Việt"
-        base = _draw_rounded_textbox_on_image(base, tight, sample_txt, style)
+    if style.get("translate_preview", True):
+        red_covers = translate_ocr_covers(
+            red_covers,
+            gemini_api_key=gemini_api_key,
+            gemini_model=gemini_model,
+        )
 
-    # Viền mảnh màu đỏ đúng tọa độ khung đỏ OCR gốc để kiểm chứng hộp bo tròn ôm sát 100% & không chồng nhau
-    draw = ImageDraw.Draw(base)
-    for b in filtered_boxes:
-        draw.rectangle([b["x1"], b["y1"], b["x2"], b["y2"]], outline=(239, 68, 68, 220), width=2)
+    for idx, tight in enumerate(red_covers):
+        display_txt = str(tight.get("text_vi") or "").strip() or _build_proportional_placeholder(tight, idx)
+        tight["preview_text"] = display_txt
+        base = _draw_rounded_textbox_on_image(base, tight, display_txt, style, debug_outer_raw=True)
 
     base.convert("RGB").save(out_jpg, quality=90)
     return out_jpg, red_covers
@@ -858,6 +992,8 @@ def detect_burned_text_mask(
     sample_fps: float = 1.0,
     max_frames: int = 80,
     style_overrides: Optional[dict[str, Any]] = None,
+    gemini_api_key: Optional[str] = None,
+    gemini_model: str = "gemini-2.5-flash",
 ) -> dict[str, Any]:
     """Quét OCR siết chặt (loại UI nhỏ) -> xuất ocr_mask.json + ocr_mask_preview.jpg (hộp trắng bo tròn sát khung đỏ)."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -906,6 +1042,8 @@ def detect_burned_text_mask(
                 best_frame_rec.get("boxes") or [],
                 style,
                 preview_path,
+                gemini_api_key=gemini_api_key,
+                gemini_model=gemini_model,
             )
             preview_written = str(preview_path)
 
@@ -937,6 +1075,7 @@ def render_masked_video(
     style: str = "rounded",
     textbox_style: Optional[dict[str, Any]] = None,
     cues: Optional[list[dict[str, Any]]] = None,
+    static_boxes: Optional[list[dict[str, Any]]] = None,
 ) -> Path:
     """Render video đã đè Textbox bo tròn nền trắng chữ đen (hoặc tùy chỉnh biên tập) ôm sát vách vùng chữ cháy."""
     st = merge_textbox_style(textbox_style)
@@ -986,7 +1125,10 @@ def render_masked_video(
             else:
                 png_path = tmp_dir / "static_box.png"
                 canvas = Image.new("RGBA", (frame_w, frame_h), (0, 0, 0, 0))
-                drawn = _draw_rounded_textbox_on_image(canvas, box, "", st)
+                boxes_to_draw = static_boxes or [box]
+                drawn = canvas
+                for sb in boxes_to_draw:
+                    drawn = _draw_rounded_textbox_on_image(drawn, sb, str(sb.get("text_vi") or ""), st)
                 drawn.save(png_path)
                 cmd = [
                     "ffmpeg", "-y", "-i", str(src_mp4), "-i", str(png_path),

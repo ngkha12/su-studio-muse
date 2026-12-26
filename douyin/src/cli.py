@@ -750,6 +750,8 @@ def cmd_ocr_mask(args: argparse.Namespace, settings: DouyinSettings, overrides: 
         segments=segments,
         sample_fps=float(args.fps),
         style_overrides=style_ov,
+        gemini_api_key=settings.gemini_api_key,
+        gemini_model=settings.gemini_model,
     )
     masked_mp4: Optional[str] = None
     data = res.get("data") or {}
@@ -764,6 +766,7 @@ def cmd_ocr_mask(args: argparse.Namespace, settings: DouyinSettings, overrides: 
             style=args.render_masked,
             textbox_style=data.get("textbox_style"),
             cues=data.get("per_cue_boxes") or None,
+            static_boxes=data.get("red_box_covers") or None,
         )
         masked_mp4 = str(dst)
 
