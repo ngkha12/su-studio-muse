@@ -380,9 +380,7 @@ export default function Douyin({ request }) {
             <CheckCircleIcon weight="bold" />
           </div>
           <div className="dy-kpi-value">{kpis.rendered_videos ?? 0}</div>
-          <div className="dy-kpi-sub">
-            Muse chủ động cập nhật · Trong kho {kpis.inbox_videos ?? 0}
-          </div>
+          <div className="dy-kpi-sub">Trong kho: {kpis.inbox_videos ?? 0}</div>
         </div>
 
         <div className="dy-kpi kpi-coral">
@@ -445,7 +443,10 @@ export default function Douyin({ request }) {
                         <div className="dy-ch-top">
                           <div style={{ minWidth: 0 }}>
                             <div className="dy-ch-vi">{ch.name_vi}</div>
-                            <div className="dy-ch-zh">{ch.name}</div>
+                            <div className="dy-ch-zh-row">
+                              <span className="dy-ch-zh">{ch.name}</span>
+                              <span className="dy-meta-tag">{ch.sub_niche_label}</span>
+                            </div>
                           </div>
                           {ch.douyin_url && (
                             <a
@@ -465,7 +466,6 @@ export default function Douyin({ request }) {
                         )}
 
                         <div className="dy-ch-meta">
-                          <span className="dy-meta-tag">{ch.sub_niche_label}</span>
                           <span className="dy-meta-tag t-done">Đã dựng: {ch.rendered_count}</span>
                           <span className="dy-meta-tag t-wait">Trong kho: {ch.inbox_count}</span>
                           <span className="dy-meta-tag t-muted">Đã loại: {ch.rejected_count}</span>
@@ -491,99 +491,108 @@ export default function Douyin({ request }) {
         </div>
       </section>
 
-      {/* KHỐI THEO DÕI TIKHUB (DẠNG BẢNG CÓ EXPAND / THU GỌN) */}
-      <section className={`dy-cluster dy-tikhub-box${tikhubOpen ? ' open' : ''}`} aria-label="Theo dõi TikHub">
-        <button
-          type="button"
-          className="dy-cluster-bar"
-          onClick={() => setTikhubOpen((v) => !v)}
-          aria-expanded={tikhubOpen}
-        >
-          <div className="dy-cluster-title">
-            <span className="dy-cluster-dot" style={{ background: 'var(--neo-coral)' }}>
-              <PulseIcon weight="bold" />
-            </span>
-            <div>
-              <div className="dy-cluster-name">Theo dõi TikHub ({tikhubRuns.length} đợt gần nhất)</div>
-              <div className="dy-cluster-desc">
-                Nhật ký gọi API thu thập dữ liệu, số video kéo về và chi phí theo từng đợt
+      {/* KHỐI TIKHUB (CÓ TIÊU ĐỀ SECTION RIÊNG RÕ RÀNG, EXPAND / THU GỌN DẠNG BẢNG) */}
+      <section aria-label="TikHub">
+        <div className="dy-section-head" style={{ marginBottom: 12 }}>
+          <h2>TikHub</h2>
+        </div>
+
+        <div className={`dy-cluster dy-tikhub-box${tikhubOpen ? ' open' : ''}`}>
+          <button
+            type="button"
+            className="dy-cluster-bar"
+            onClick={() => setTikhubOpen((v) => !v)}
+            aria-expanded={tikhubOpen}
+          >
+            <div className="dy-cluster-title">
+              <span className="dy-cluster-dot" style={{ background: 'var(--neo-coral)' }}>
+                <PulseIcon weight="bold" />
+              </span>
+              <div>
+                <div className="dy-cluster-name">Lịch sử thu thập ({tikhubRuns.length} đợt gần nhất)</div>
+                <div className="dy-cluster-desc">
+                  Chi tiết lượt gọi API, số video kéo về và chi phí ước tính theo từng đợt
+                </div>
               </div>
             </div>
-          </div>
-          <div className="dy-cluster-stats">
-            <span className="dy-meta-tag t-wait">Tổng: {kpis.requests_total ?? 0} lượt</span>
-            <span className="dy-meta-tag t-done">
-              Hôm nay: {kpis.requests_today ?? 0}/{kpis.daily_max_requests ?? 30}
-            </span>
-            <span className="dy-meta-tag t-muted">${Number(kpis.estimated_cost_usd || 0).toFixed(3)}</span>
-            <span className="dy-caret-icon">
-              {tikhubOpen ? <CaretDownIcon weight="bold" /> : <CaretRightIcon weight="bold" />}
-            </span>
-          </div>
-        </button>
-
-        {tikhubOpen && (
-          <div className="dy-tikhub-body">
-            <div className="dy-table-scroll">
-              {tikhubRuns.length === 0 ? (
-                <div className="dy-empty">Chưa có lịch sử gọi TikHub.</div>
-              ) : (
-                <table className="dy-table">
-                  <colgroup>
-                    <col style={{ width: 135 }} />
-                    <col />
-                    <col style={{ width: 120 }} />
-                    <col style={{ width: 105 }} />
-                    <col style={{ width: 115 }} />
-                    <col style={{ width: 105 }} />
-                  </colgroup>
-                  <thead>
-                    <tr>
-                      <th>Thời gian</th>
-                      <th>Đợt quét</th>
-                      <th>Trạng thái</th>
-                      <th>Lượt gọi</th>
-                      <th>Video thu về</th>
-                      <th>Chi phí</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {tikhubRuns.map((r) => (
-                      <tr key={r.id}>
-                        <td className="dy-cell-nowrap">{fmtDateTime(r.started_at)}</td>
-                        <td>
-                          <div className="dy-cell-clip" title={r.scope_vi}>
-                            {r.scope_vi}
-                          </div>
-                        </td>
-                        <td>
-                          <span
-                            className={`dy-meta-tag${
-                              r.status === 'ok' ? ' t-done' : r.status === 'partial' ? ' t-wait' : ' t-muted'
-                            }`}
-                          >
-                            {r.status_vi}
-                          </span>
-                        </td>
-                        <td className="dy-cell-nowrap" style={{ fontWeight: 800 }}>
-                          {r.requests} lượt
-                        </td>
-                        <td className="dy-cell-nowrap">{r.videos_seen} video</td>
-                        <td className="dy-cell-nowrap" style={{ fontWeight: 800 }}>
-                          ${Number(r.cost_usd || 0).toFixed(3)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
+            <div className="dy-cluster-stats">
+              <span className="dy-meta-tag t-wait">Tổng: {kpis.requests_total ?? 0} lượt</span>
+              <span className="dy-meta-tag t-done">
+                Hôm nay: {kpis.requests_today ?? 0}/{kpis.daily_max_requests ?? 30}
+              </span>
+              <span className="dy-meta-tag t-muted">${Number(kpis.estimated_cost_usd || 0).toFixed(3)}</span>
+              <span className="dy-caret-icon">
+                {tikhubOpen ? <CaretDownIcon weight="bold" /> : <CaretRightIcon weight="bold" />}
+              </span>
             </div>
-          </div>
-        )}
+          </button>
+
+          {tikhubOpen && (
+            <div className="dy-tikhub-body">
+              <div className="dy-table-scroll">
+                {tikhubRuns.length === 0 ? (
+                  <div className="dy-empty">Chưa có lịch sử thu thập.</div>
+                ) : (
+                  <table className="dy-table">
+                    <colgroup>
+                      <col style={{ width: 135 }} />
+                      <col />
+                      <col style={{ width: 120 }} />
+                      <col style={{ width: 105 }} />
+                      <col style={{ width: 115 }} />
+                      <col style={{ width: 105 }} />
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        <th>Thời gian</th>
+                        <th>Đợt quét</th>
+                        <th>Trạng thái</th>
+                        <th>Lượt gọi</th>
+                        <th>Video thu về</th>
+                        <th>Chi phí</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {tikhubRuns.map((r) => (
+                        <tr key={r.id}>
+                          <td className="dy-cell-nowrap">{fmtDateTime(r.started_at)}</td>
+                          <td>
+                            <div className="dy-cell-clip" title={r.scope_vi}>
+                              {r.scope_vi}
+                            </div>
+                          </td>
+                          <td>
+                            <span
+                              className={`dy-meta-tag${
+                                r.status === 'ok' ? ' t-done' : r.status === 'partial' ? ' t-wait' : ' t-muted'
+                              }`}
+                            >
+                              {r.status_vi}
+                            </span>
+                          </td>
+                          <td className="dy-cell-nowrap" style={{ fontWeight: 800 }}>
+                            {r.requests} lượt
+                          </td>
+                          <td className="dy-cell-nowrap">{r.videos_seen} video</td>
+                          <td className="dy-cell-nowrap" style={{ fontWeight: 800 }}>
+                            ${Number(r.cost_usd || 0).toFixed(3)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
       </section>
 
-      {/* KHỐI 4: BÀI ĐĂNG — gồm Hộp Đề xuất dựng tiếp + Hộp Bài đăng 3 trạng thái (cấu trúc bảng hệt nhau) */}
-      <section className="dy-vault-stack" aria-label="Đề xuất và danh sách bài đăng">
+      {/* KHỐI 4: KHO BÀI ĐĂNG (CÓ TIÊU ĐỀ SECTION RIÊNG) — gồm Hộp Đề xuất dựng tiếp + Hộp Bài đăng */}
+      <section className="dy-vault-stack" aria-label="Kho bài đăng">
+        <div className="dy-section-head" style={{ marginBottom: -4 }}>
+          <h2>Kho bài đăng</h2>
+        </div>
         {/* HỘP RIÊNG BIỆT: ĐỀ XUẤT DỰNG TIẾP */}
         <div className="dy-proposed-box" aria-label="Đề xuất dựng tiếp">
           <div className="dy-section-head">
@@ -700,8 +709,8 @@ export default function Douyin({ request }) {
           </div>
 
           <div className="dy-filter-bar">
-            <div className="actions" style={{ flexWrap: 'wrap' }}>
-              <FunnelIcon weight="bold" />
+            <div className="dy-filter-controls">
+              <FunnelIcon weight="bold" className="dy-filter-icon" />
               <select
                 aria-label="Lọc theo chủ đề"
                 value={filterCluster}
@@ -723,7 +732,7 @@ export default function Douyin({ request }) {
                 aria-label="Lọc theo kênh"
                 value={filterChannel}
                 onChange={(e) => setFilterChannel(e.target.value)}
-                className="dy-select"
+                className="dy-select dy-select-channel"
               >
                 <option value="all">Tất cả kênh ({channelOptions.length})</option>
                 {channelOptions.map((ch) => (
@@ -736,7 +745,7 @@ export default function Douyin({ request }) {
               {(filterCluster !== 'all' || filterChannel !== 'all') && (
                 <button
                   type="button"
-                  className="dy-btn-sm accent"
+                  className="dy-btn-sm accent dy-clear-filter"
                   onClick={() => {
                     setFilterCluster('all');
                     setFilterChannel('all');

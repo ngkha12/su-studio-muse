@@ -324,12 +324,31 @@
     background: var(--soft);
   }
   .dy-select {
-    padding: 7px 11px;
+    display: inline-flex !important;
+    align-items: center;
+    width: auto !important;
+    min-width: 155px;
+    max-width: 215px;
+    height: 38px !important;
+    margin: 0 !important;
+    padding: 0 28px 0 11px !important;
     background: var(--soft);
     color: var(--text);
     font-size: 13px;
     font-weight: 800;
-    max-width: 240px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  .dy-select-channel {
+    min-width: 185px;
+    max-width: 245px;
+  }
+  .dy-ch-zh-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-top: 3px;
   }
 
   /* Khối 2+3 gộp gọn: Accordion Cụm nội dung -> Expand ra kênh */
@@ -506,7 +525,6 @@
     font-size: 12px;
     font-weight: 700;
     color: var(--muted);
-    margin-top: 2px;
     word-break: break-all;
   }
   .dy-ch-summary {
@@ -798,18 +816,47 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 10px;
     flex-wrap: wrap;
   }
+  .dy-filter-controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+  .dy-filter-icon {
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+  }
+  .dy-clear-filter {
+    height: 38px;
+    box-sizing: border-box;
+    white-space: nowrap;
+  }
   .dy-search {
-    min-width: 240px;
-    flex: 1;
-    max-width: 380px;
-    padding: 8px 12px;
+    min-width: 220px;
+    flex: 1 1 260px;
+    max-width: 340px;
+    height: 38px;
+    margin: 0 !important;
+    padding: 0 12px;
     background: var(--soft);
     color: var(--text);
     font-size: 13px;
     font-weight: 700;
+    box-sizing: border-box;
+  }
+  @media (max-width: 720px) {
+    .dy-filter-controls {
+      flex-wrap: wrap;
+      width: 100%;
+    }
+    .dy-search {
+      max-width: 100%;
+    }
   }
   .dy-note-banner {
     padding: 10px 14px;
