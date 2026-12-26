@@ -390,6 +390,24 @@ def build_default_edit_spec(
             "enabled": True,              # OCR chỉ là gợi ý ban đầu; biên tập chỉnh tay/tắt hẳn từng hộp ở cues[].box
             "mode": "auto",               # auto | custom | off
             "style": default_ocr_style,
+            "global_optimize": {
+                "enabled": False,         # Bật true (hoặc cờ --optimize-boxes) để đồng bộ cùng cỡ chữ, cùng độ cao, cùng trục Y & cùng màu toàn video
+                "uniform_font_size": True,
+                "font_size": int(default_ocr_style.get("font_size") or 36),
+                "auto_fit_global_font": True,
+                "uniform_height": True,
+                "h": None,                # None = tự tính từ độ cao phụ đề chuẩn; hoặc ghi số px cố định (vd 76)
+                "uniform_y": True,
+                "y": None,                # None = tự lấy trung vị trục Y phụ đề; hoặc ghi số px cố định (vd 1440)
+                "lock_width": False,      # True = khóa luôn cùng 1 chiều rộng cố định cho mọi câu
+                "w": None,
+                "uniform_colors": True,
+                "bg_color": str(default_ocr_style.get("bg_color") or "#FFFFFF"),
+                "bg_opacity": float(default_ocr_style.get("bg_opacity", 1.0)),
+                "text_color": str(default_ocr_style.get("text_color") or "#111827"),
+                "border_radius_px": int(default_ocr_style.get("border_radius_px", 14)),
+                "wrap": False,
+            },
             "static_boxes": editable_static_boxes,
             "per_cue_enabled": True,
             "per_cue_boxes": [],          # Hộp từng câu nằm trực tiếp tại cues[].box (1 nguồn sự thật duy nhất!)
@@ -1232,6 +1250,156 @@ def _apply_overlays_chunked(
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def optimize_global_cue_boxes(
+    cue_entries: list[dict[str, Any]],
+    *,
+    opt_cfg: dict[str, Any],
+    base_style: dict[str, Any],
+    out_w: int = 1080,
+    out_h: int = 1920,
+) -> dict[str, Any]:
+    """Global Optimization cho video narrative: đồng bộ TOÀN BỘ hộp chữ đang bật về cùng cỡ chữ, cùng độ cao, cùng trục Y & cùng màu.
+
+    - Không đụng tới các câu đã tắt hộp (`boxes == []`) hoặc hộp có `"pin_custom": true`.
+    - Khi `auto_fit_global_font=True` & `wrap=False`: tự tính cỡ chữ ĐỒNG NHẤT lớn nhất vừa khít cả câu dài nhất trên 1 dòng -> 0 nhảy cỡ chữ!
+    """
+    active_boxes: list[tuple[dict[str, Any], str]] = []
+    for entry in cue_entries:
+        txt = str(entry.get("text") or "").strip()
+        for b in entry.get("boxes") or []:
+            if not isinstance(b, dict) or b.get("pin_custom"):
+                continue
+            active_boxes.append((b, str(b.get("text_vi") or txt)))
+
+    if not active_boxes:
+        return {"enabled": True, "cues_optimized": 0}
+
+    font_family = str(opt_cfg.get("font_family") or base_style.get("font_family") or "BeVietnamPro-ExtraBold")
+    wrap_val = bool(opt_cfg.get("wrap", base_style.get("wrap", False)))
+    uniform_font = bool(opt_cfg.get("uniform_font_size", True))
+    uniform_h_on = bool(opt_cfg.get("uniform_height", True))
+    uniform_y_on = bool(opt_cfg.get("uniform_y", True))
+    uniform_colors_on = bool(opt_cfg.get("uniform_colors", True))
+    lock_width_on = bool(opt_cfg.get("lock_width", False)) or (opt_cfg.get("w") is not None)
+
+    req_font_sz = int(opt_cfg.get("font_size") or base_style.get("font_size") or 36)
+    chosen_font_sz = req_font_sz
+    probe_draw = ImageDraw.Draw(Image.new("RGBA", (16, 16), (0, 0, 0, 0)))
+    margin = max(16, int(round(out_w * 0.02)))
+    max_text_inner_w = out_w - 2 * margin - 48
+
+    if uniform_font and bool(opt_cfg.get("auto_fit_global_font", True)) and not wrap_val:
+        # Tìm cỡ chữ ĐỒNG NHẤT lớn nhất <= req_font_sz mà mọi câu đều lọt gọn trên 1 dòng
+        cur_sz = req_font_sz
+        while cur_sz > 22:
+            fnt = _load_font(font_family, cur_sz)
+            fits_all = True
+            for _, t_str in active_boxes:
+                s_clean = " ".join(t_str.split())
+                if not s_clean:
+                    continue
+                tb = probe_draw.textbbox((0, 0), s_clean, font=fnt)
+                if (tb[2] - tb[0]) > max_text_inner_w:
+                    fits_all = False
+                    break
+            if fits_all:
+                break
+            cur_sz -= 2
+        chosen_font_sz = max(22, cur_sz)
+
+    # Tính độ cao đồng nhất (h)
+    fnt_final = _load_font(font_family, chosen_font_sz)
+    sample_tb = probe_draw.textbbox((0, 0), "Phụ đề tiếng Việt chuẩn", font=fnt_final)
+    min_font_h = int(math.ceil((sample_tb[3] - sample_tb[1]) + max(28, int(chosen_font_sz * 0.72))))
+    if opt_cfg.get("h") is not None:
+        chosen_h = max(36, int(round(float(opt_cfg["h"]))))
+    else:
+        heights = sorted(max(36, int(b.get("h") or (int(b.get("y2", 0)) - int(b.get("y", 0))))) for b, _ in active_boxes)
+        p80_h = heights[min(len(heights) - 1, int(round(0.80 * (len(heights) - 1))))]
+        chosen_h = max(p80_h, min_font_h)
+
+    # Tính trục dọc đồng nhất (y)
+    if opt_cfg.get("y") is not None:
+        chosen_y = max(0, min(out_h - chosen_h, int(round(float(opt_cfg["y"])))))
+    elif opt_cfg.get("y_pct") is not None:
+        cy = int(round(float(opt_cfg["y_pct"]) * out_h))
+        chosen_y = max(0, min(out_h - chosen_h, cy - chosen_h // 2))
+    else:
+        cys = sorted(
+            int(b.get("y", 0)) + max(36, int(b.get("h") or 60)) / 2.0
+            for b, _ in active_boxes
+        )
+        med_cy = cys[len(cys) // 2]
+        chosen_y = max(0, min(out_h - chosen_h, int(round(med_cy - chosen_h / 2.0))))
+
+    # Tùy chọn khóa chiều rộng đồng nhất (nếu lock_width=True hoặc truyền w)
+    chosen_w: Optional[int] = None
+    if lock_width_on:
+        if opt_cfg.get("w") is not None:
+            chosen_w = min(out_w - 2 * margin, max(120, int(round(float(opt_cfg["w"])))))
+        else:
+            max_bw = max(int(b.get("w") or 200) for b, _ in active_boxes)
+            max_tw = 0
+            for _, t_str in active_boxes:
+                s_clean = " ".join(t_str.split())
+                if s_clean:
+                    tb = probe_draw.textbbox((0, 0), s_clean, font=fnt_final)
+                    max_tw = max(max_tw, int(math.ceil((tb[2] - tb[0]) + max(48, int(chosen_font_sz * 1.3)))))
+            chosen_w = min(out_w - 2 * margin, max(max_bw, max_tw))
+
+    # Màu sắc & style đồng nhất
+    bg_color = str(opt_cfg.get("bg_color") or base_style.get("bg_color") or "#FFFFFF")
+    bg_opacity = float(opt_cfg.get("bg_opacity", base_style.get("bg_opacity", 1.0)))
+    text_color = str(opt_cfg.get("text_color") or base_style.get("text_color") or "#111827")
+    radius_px = int(opt_cfg.get("border_radius_px", base_style.get("border_radius_px", 14)))
+    border_color = opt_cfg.get("border_color", base_style.get("border_color"))
+    border_width = int(opt_cfg.get("border_width", base_style.get("border_width") or 0))
+
+    for b, _ in active_boxes:
+        if uniform_font:
+            b["font_size"] = chosen_font_sz
+            b["font_family"] = font_family
+            b["wrap"] = wrap_val
+        if uniform_y_on:
+            b["y"] = chosen_y
+        if uniform_h_on:
+            b["h"] = chosen_h
+        b["y2"] = min(out_h, int(b["y"]) + int(b["h"]))
+        if chosen_w is not None:
+            cx = (int(b.get("x", 0)) + int(b.get("x2", int(b.get("x", 0)) + int(b.get("w", chosen_w))))) / 2.0
+            # Canh giữa theo chiều ngang màn hình khi khóa chiều rộng toàn cục cho đẹp chuẩn narrative
+            nx1 = max(margin, min(out_w - margin - chosen_w, int(round((out_w - chosen_w) / 2.0))))
+            # Đảm bảo vẫn che phủ tối thiểu vùng gốc
+            orig_x1 = int(b.get("x", nx1))
+            orig_x2 = int(b.get("x2", orig_x1 + int(b.get("w", 0))))
+            final_x1 = min(nx1, orig_x1) if (orig_x2 - orig_x1) > chosen_w else nx1
+            final_x2 = max(final_x1 + chosen_w, orig_x2) if (orig_x2 - orig_x1) > chosen_w else (nx1 + chosen_w)
+            b["x"] = max(margin, final_x1)
+            b["x2"] = min(out_w - margin, final_x2)
+            b["w"] = max(80, b["x2"] - b["x"])
+            b["auto_expand_width"] = False
+        if uniform_colors_on:
+            b["bg_color"] = bg_color
+            b["bg_opacity"] = bg_opacity
+            b["text_color"] = text_color
+            b["border_radius_px"] = radius_px
+            if border_color is not None:
+                b["border_color"] = border_color
+                b["border_width"] = border_width
+
+    return {
+        "enabled": True,
+        "cues_optimized": len(active_boxes),
+        "font_size": chosen_font_sz if uniform_font else None,
+        "h": chosen_h if uniform_h_on else None,
+        "y": chosen_y if uniform_y_on else None,
+        "w": chosen_w,
+        "bg_color": bg_color if uniform_colors_on else None,
+        "text_color": text_color if uniform_colors_on else None,
+        "wrap": wrap_val,
+    }
+
+
 def parse_timestamp_sec(raw: Any) -> float:
     """Chuyển chuỗi mốc thời gian (`35`, `12.5`, `0:35`, `01:20.5`) sang số giây float."""
     if isinstance(raw, (int, float)):
@@ -1553,22 +1721,20 @@ def render_studio_video(
                 "line_count": 1,
             }
 
-        # Lớp động từng câu: tắt bằng hide_box=true / box_enabled=false / box=null / box.enabled=false / boxes=[] -> TẮT HẲN!
+        # Lớp động từng câu (2 lượt):
+        # Lượt 1: Gom hộp hợp lệ cho từng câu (tắt bằng hide_box=true / box_enabled=false / box=null / box.enabled=false / boxes=[] -> TẮT HẲN!)
         ocr_cue_by_id = {c.get("id"): c for c in per_cue_ocr}
         sub_enabled = bool(sub_cfg.get("enabled", True))
         avoid_dup = bool(sub_cfg.get("avoid_duplicate_when_ocr_active", True))
         cue_boxes_drawn = 0
 
+        resolved_cue_entries: list[dict[str, Any]] = []
         for idx, cue in enumerate(clean_cues):
             t0 = max(0.0, float(cue["start"]))
             t1 = min(total_dur, float(cue["end"]))
             if t1 <= t0 + 0.02:
                 continue
             txt = str(cue.get("text_vi") or "").strip()
-            cue_canvas = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
-            drew_any = False
-            active_ocr_boxes: list[dict[str, Any]] = list(scaled_static_ocr)
-            ocr_printed_text = False
 
             # BIÊN TẬP GHI ĐÈ TUYỆT ĐỐI 100%:
             # - Nếu có khóa `box` trên cue -> `box` LUÔN THẮNG (bỏ qua mọi `boxes` cũ hay `ocr_mask.per_cue_boxes`!)
@@ -1582,8 +1748,8 @@ def render_studio_video(
                 or (not cue_has_box_key and cue_has_boxes_key and (not isinstance(cue["boxes"], list) or len(cue["boxes"]) == 0))
             )
 
+            scaled_cboxes: list[dict[str, Any]] = []
             if use_per_cue_ocr and not cue_explicitly_disabled:
-                scaled_cboxes: list[dict[str, Any]] = []
                 if cue_has_box_key:
                     mb = cue["box"]
                     if isinstance(mb, dict) and mb.get("enabled") is not False:
@@ -1618,23 +1784,56 @@ def render_studio_video(
                     if converted:
                         scaled_cboxes = [_merge_canvas_boxes_to_single(converted)]
 
-                if scaled_cboxes:
-                    # Nếu người dùng đặt wrap=False mà có nhiều mảnh chưa gộp -> gộp thành 1 khung duy nhất (1 cỡ chữ cố định!)
-                    if len(scaled_cboxes) > 1 and ocr_style.get("wrap") is False and "boxes" not in cue:
-                        scaled_cboxes = [_merge_canvas_boxes_to_single(scaled_cboxes, pad_x=0, pad_y=0)]
-                    if len(scaled_cboxes) == 1:
-                        row_texts = [str(scaled_cboxes[0].get("text_vi") or txt)]
-                    else:
-                        row_texts = [
-                            str(cb.get("text_vi") or rtxt)
-                            for cb, rtxt in zip(scaled_cboxes, _split_text_across_rows(txt, scaled_cboxes))
-                        ]
-                    for cb, rtxt in zip(scaled_cboxes, row_texts):
-                        cue_canvas = _draw_rounded_textbox_on_image(cue_canvas, cb, rtxt, ocr_style)
-                        cue_boxes_drawn += 1
-                    active_ocr_boxes.extend(scaled_cboxes)
-                    drew_any = True
-                    ocr_printed_text = bool(any(r.strip() for r in row_texts))
+                if len(scaled_cboxes) > 1 and ocr_style.get("wrap") is False and not cue_has_boxes_key:
+                    scaled_cboxes = [_merge_canvas_boxes_to_single(scaled_cboxes, pad_x=0, pad_y=0)]
+
+            resolved_cue_entries.append(
+                {
+                    "idx": idx,
+                    "cue": cue,
+                    "t0": t0,
+                    "t1": t1,
+                    "text": txt,
+                    "boxes": scaled_cboxes,
+                }
+            )
+
+        # Global Optimization (option bật cho kênh narrative): đồng bộ cùng cỡ chữ, cùng độ cao, cùng trục Y & cùng màu toàn video!
+        global_opt_cfg = ocr_cfg.get("global_optimize") if isinstance(ocr_cfg.get("global_optimize"), dict) else {}
+        global_opt_summary: Optional[dict[str, Any]] = None
+        if bool(global_opt_cfg.get("enabled", False)):
+            global_opt_summary = optimize_global_cue_boxes(
+                resolved_cue_entries,
+                opt_cfg=global_opt_cfg,
+                base_style=ocr_style,
+                out_w=out_w,
+                out_h=out_h,
+            )
+
+        # Lượt 2: Vẽ PNG overlay từng câu sau khi đã hoàn tất Global Optimization
+        for entry in resolved_cue_entries:
+            idx = entry["idx"]
+            t0, t1, txt = entry["t0"], entry["t1"], entry["text"]
+            scaled_cboxes = entry["boxes"]
+            cue_canvas = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
+            drew_any = False
+            active_ocr_boxes: list[dict[str, Any]] = list(scaled_static_ocr)
+            ocr_printed_text = False
+
+            if scaled_cboxes:
+                if len(scaled_cboxes) == 1:
+                    row_texts = [str(scaled_cboxes[0].get("text_vi") or txt)]
+                else:
+                    row_texts = [
+                        str(cb.get("text_vi") or rtxt)
+                        for cb, rtxt in zip(scaled_cboxes, _split_text_across_rows(txt, scaled_cboxes))
+                    ]
+                for cb, rtxt in zip(scaled_cboxes, row_texts):
+                    cue_canvas = _draw_rounded_textbox_on_image(cue_canvas, cb, rtxt, ocr_style)
+                    cue_boxes_drawn += 1
+                active_ocr_boxes.extend(scaled_cboxes)
+                drew_any = True
+                ocr_printed_text = bool(any(r.strip() for r in row_texts))
 
             if sub_enabled and txt and not (avoid_dup and ocr_printed_text):
                 cue_canvas = _draw_subtitle_pill(cue_canvas, txt, sub_cfg, avoid_boxes=active_ocr_boxes)
@@ -1789,6 +1988,7 @@ def render_studio_video(
             "ocr_boxes_applied": len(scaled_static_ocr) + cue_boxes_drawn,
             "static_boxes_drawn": len(scaled_static_ocr),
             "cue_boxes_drawn": cue_boxes_drawn,
+            "global_optimize": global_opt_summary,
             "test_slice": slice_meta,
             "audio_ducking": duck_on,
             "extra_bgm": str(extra_bgm_path.name) if extra_bgm_path else None,

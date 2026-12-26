@@ -945,6 +945,31 @@ def cmd_studio_render(args: argparse.Namespace, settings: DouyinSettings, overri
         hb["enabled"] = True
         hb["badge"] = args.badge
 
+    # Global Optimization cho video narrative: cùng cỡ chữ, cùng độ cao, cùng trục Y & cùng màu toàn video
+    if (
+        getattr(args, "optimize_boxes", False)
+        or getattr(args, "box_font_size", None) is not None
+        or getattr(args, "box_height", None) is not None
+        or getattr(args, "box_y", None) is not None
+        or getattr(args, "box_bg", None) is not None
+        or getattr(args, "box_color", None) is not None
+        or getattr(args, "lock_box_width", False)
+    ):
+        gopt = spec.setdefault("ocr_mask", {}).setdefault("global_optimize", {})
+        gopt["enabled"] = True
+        if getattr(args, "box_font_size", None) is not None:
+            gopt["font_size"] = int(args.box_font_size)
+        if getattr(args, "box_height", None) is not None:
+            gopt["h"] = int(args.box_height)
+        if getattr(args, "box_y", None) is not None:
+            gopt["y"] = int(args.box_y)
+        if getattr(args, "box_bg", None):
+            gopt["bg_color"] = str(args.box_bg)
+        if getattr(args, "box_color", None):
+            gopt["text_color"] = str(args.box_color)
+        if getattr(args, "lock_box_width", False):
+            gopt["lock_width"] = True
+
     # Chế độ test nhanh: cắt tùy ý thời điểm & thời lượng video trước khi render (không ghi đè bản _final.mp4!)
     test_start = getattr(args, "test_start", None)
     test_dur = getattr(args, "test_duration", None)
@@ -1263,6 +1288,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_sr.add_argument("--badge", default=None, help="Gắn nhãn tập trên banner (vd 'PHẦN 1')")
     p_sr.add_argument("--no-ocr", action="store_true", help="Tắt lớp che chữ cháy OCR")
     p_sr.add_argument("--no-tts-cache", action="store_true", help="Bỏ qua cache TTS cục bộ và gọi tổng hợp lại toàn bộ giọng đọc")
+    p_sr.add_argument("--optimize-boxes", action="store_true", help="Global Optimization: đồng bộ tất cả hộp chữ đang bật về cùng cỡ chữ, cùng độ cao, cùng trục Y & cùng màu")
+    p_sr.add_argument("--box-font-size", type=int, default=None, help="Cỡ chữ cố định toàn cục khi bật Global Optimization (vd 36)")
+    p_sr.add_argument("--box-height", type=int, default=None, help="Độ cao textbox cố định toàn cục (px trên 1080x1920, vd 76)")
+    p_sr.add_argument("--box-y", type=int, default=None, help="Tọa độ Y cố định toàn cục (px trên 1080x1920, vd 1440)")
+    p_sr.add_argument("--box-bg", default=None, help="Màu nền textbox toàn cục (vd '#FFFFFF' hoặc '#111827')")
+    p_sr.add_argument("--box-color", default=None, help="Màu chữ textbox toàn cục (vd '#111827' hoặc '#FFFFFF')")
+    p_sr.add_argument("--lock-box-width", action="store_true", help="Khóa luôn cùng 1 chiều rộng textbox cho mọi câu")
     p_sr.add_argument("--test-start", default=None, help="Chế độ test nhanh: mốc bắt đầu cắt video (giây hoặc MM:SS, vd 30 hoặc 0:30)")
     p_sr.add_argument("--test-duration", default=None, help="Chế độ test nhanh: thời lượng đoạn cắt tính bằng giây (vd 15)")
     p_sr.add_argument("--test-end", default=None, help="Chế độ test nhanh: mốc kết thúc đoạn cắt (giây hoặc MM:SS, thay cho --test-duration)")

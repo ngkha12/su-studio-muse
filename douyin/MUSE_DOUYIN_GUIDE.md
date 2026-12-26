@@ -352,6 +352,7 @@ Phòng Studio Edit nhận 1 file **`edit_spec.json`** duy nhất và xuất ra *
   - Ở Tầng 4 (`predub`), OCR tự động **khớp chéo với transcript tiếng Trung của Whisper theo từng giây** (`align_ocr_with_whisper`) và khóa đúng dải `Y` phụ đề để **loại sạch chữ trên bao bì sản phẩm / biển hiệu quán / giao diện UI**.
   - Khi chạy `studio-init`, toàn bộ gợi ý đã lọc được gộp thành **ĐÚNG 1 hộp duy nhất cho mỗi câu** (`cues[i].box`) ở tọa độ đầu ra **`1080×1920` (`coord_space: "output"`)** kèm bù dư lề ngang `±32px` để che kín chữ Trung gốc hai bên.
   - **Quy tắc ghi đè tuyệt đối:** mọi giá trị biên tập gửi trong `cues[i].box` luôn thắng tuyệt đối mọi dữ liệu OCR cũ (kể cả nếu trong file còn sót `boxes` cũ hay `ocr_mask.per_cue_boxes`). Đặt `"box": null`, `"box": {"enabled": false}`, `"hide_box": true`, hoặc `"box_enabled": false` sẽ **tắt hẳn 0 hộp**.
+  - **Global Optimization (khuyên dùng cho kênh narrative — đồng bộ toàn video):** bật `"ocr_mask": {"global_optimize": {"enabled": true, ...}}` hoặc truyền cờ `--optimize-boxes` (kèm tùy chọn `--box-font-size 36 --box-height 76 --box-y 1440 --box-bg "#FFFFFF" --box-color "#111827" --lock-box-width`). Hệ thống tự đồng bộ **toàn bộ các hộp đang bật về cùng 1 cỡ chữ (tự khớp vừa khít câu dài nhất trên 1 dòng), cùng độ cao `h`, cùng trục dọc `y` và cùng màu nền/chữ** — hết rung giật khung và hết nhảy cỡ chữ; các câu đã tắt (`box: null`) vẫn giữ nguyên 0 hộp, câu nào cần ngoại lệ chỉ cần thêm `"pin_custom": true`.
   - **Chế độ test nhanh (cắt đoạn tùy ý trước khi render full):** dùng `--test-start 0:30 --test-duration 15` (hoặc `--test-end 0:45`, hoặc đặt `"test_slice": {"enabled": true, "start": 30, "duration": 15}` trong `edit_spec.json`). Tool chỉ cắt & dựng đúng đoạn 15 giây đó (tự dời mốc cues + BGM + dùng lại `tts_cache/`), xuất file riêng `_test_*.mp4` không ghi đè bản `_final.mp4`!
   - Bản gửi Telegram (`--send-telegram` / `preview-send`) tự nén mạnh sang `540×960` (`setsar=1`, truyền đủ `width`, `height`, `duration`) để **giữ chuẩn 100% khung hình 9:16** (file full HD `1080×1920` vẫn giữ nguyên vẹn trên đĩa).
 - **`subtitles`**:
@@ -371,6 +372,7 @@ Phòng Studio Edit nhận 1 file **`edit_spec.json`** duy nhất và xuất ra *
 | `--banner "<tiêu đề>"` / `--badge "<nhãn>"` | Bật nhanh tiêu đề ghim trên đầu & nhãn tập (`PHẦN 1`) |
 | `--no-ocr` | Tắt lớp che chữ cháy OCR |
 | `--no-tts-cache` | Bỏ qua `tts_cache/` và ép tổng hợp lại giọng đọc từ đầu |
+| `--optimize-boxes` | **Global Optimization**: đồng bộ toàn bộ hộp chữ về cùng cỡ chữ, cùng độ cao, cùng trục Y & cùng màu (tùy chọn `--box-font-size`, `--box-height`, `--box-y`, `--box-bg`, `--box-color`, `--lock-box-width`) |
 | `--test-start <mốc>` / `--test-duration <giây>` / `--test-end <mốc>` | **Chế độ test nhanh**: cắt đúng đoạn tùy ý (vd `--test-start 0:25 --test-duration 12`) để kiểm tra textbox/giọng chỉ trong vài giây |
 | `--send-telegram` / `--note "..."` | Dựng xong đẩy thẳng video thành phẩm lên Telegram |
 

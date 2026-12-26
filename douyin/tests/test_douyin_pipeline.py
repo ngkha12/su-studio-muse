@@ -1212,6 +1212,71 @@ class DouyinPipelineTest(unittest.TestCase):
         self.assertLess(manifest["video"]["duration_seconds"], 2.0)
         self.assertGreater(manifest["video"]["duration_seconds"], 1.2)
 
+    def test_global_textbox_optimization_uniform_font_height_y_and_colors(self) -> None:
+        from douyin.src.studio_editor import optimize_global_cue_boxes
+
+        entries = [
+            {
+                "idx": 0,
+                "text": "Câu ngắn mở đầu",
+                "boxes": [{"x": 200, "y": 1412, "x2": 820, "y2": 1474, "w": 620, "h": 62, "font_size": 42, "bg_color": "#FFEE00"}],
+            },
+            {
+                "idx": 1,
+                "text": "Hôm nay bỏ năm trăm tệ nấu sáu mươi sáu phần cơm bò kho mang ra chợ thị trấn bán",
+                "boxes": [{"x": 90, "y": 1435, "x2": 980, "y2": 1525, "w": 890, "h": 90, "font_size": 28, "bg_color": "#EEEEEE"}],
+            },
+            {
+                "idx": 2,
+                "text": "Câu đã tắt hộp phải giữ nguyên 0 hộp",
+                "boxes": [],
+            },
+            {
+                "idx": 3,
+                "text": "Hộp ghim ngoại lệ không bị sửa",
+                "boxes": [{"x": 100, "y": 300, "x2": 500, "y2": 360, "w": 400, "h": 60, "pin_custom": True, "bg_color": "#000000"}],
+            },
+        ]
+
+        summary = optimize_global_cue_boxes(
+            entries,
+            opt_cfg={
+                "enabled": True,
+                "uniform_font_size": True,
+                "font_size": 38,
+                "auto_fit_global_font": True,
+                "uniform_height": True,
+                "uniform_y": True,
+                "uniform_colors": True,
+                "bg_color": "#FFFFFF",
+                "text_color": "#111827",
+                "lock_width": True,
+                "wrap": False,
+            },
+            base_style={},
+            out_w=1080,
+            out_h=1920,
+        )
+
+        self.assertEqual(summary["cues_optimized"], 2)
+        b0 = entries[0]["boxes"][0]
+        b1 = entries[1]["boxes"][0]
+        # Cùng cỡ chữ (tự hạ đồng nhất để câu dài nhất lọt gọn 1 dòng!), cùng độ cao, cùng trục Y, cùng chiều rộng & cùng màu!
+        self.assertEqual(b0["font_size"], b1["font_size"])
+        self.assertLessEqual(b0["font_size"], 38)
+        self.assertGreaterEqual(b0["font_size"], 22)
+        self.assertEqual(b0["h"], b1["h"])
+        self.assertEqual(b0["y"], b1["y"])
+        self.assertEqual(b0["w"], b1["w"])
+        self.assertEqual(b0["bg_color"], "#FFFFFF")
+        self.assertEqual(b1["bg_color"], "#FFFFFF")
+        self.assertEqual(b0["text_color"], "#111827")
+        self.assertEqual(b1["text_color"], "#111827")
+        # Câu đã tắt vẫn 0 hộp; câu pin_custom vẫn giữ nguyên y=300 & bg=#000000
+        self.assertEqual(entries[2]["boxes"], [])
+        self.assertEqual(entries[3]["boxes"][0]["y"], 300)
+        self.assertEqual(entries[3]["boxes"][0]["bg_color"], "#000000")
+
 
 if __name__ == "__main__":
     unittest.main()
