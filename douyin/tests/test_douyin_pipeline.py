@@ -713,9 +713,10 @@ class DouyinPipelineTest(unittest.TestCase):
         with self.assertRaises(BudgetExceededError):
             client._request_json("GET", "/api/v1/douyin/billboard/fetch_content_tag", billable=True)
 
-        # 4. Đủ 15 kênh tủ active trong seed_channels.yaml (5 sáng / 5 trưa / 5 chiều)
+        # 4. Đủ 15 kênh tủ active trong seed_channels.yaml (5 sáng / 5 trưa / 5 chiều) và 15/15 đã ghim sec_user_id!
         active_channels = [c for c in (self.settings.channels_cfg.get("channels") or []) if c.get("active")]
         self.assertEqual(len(active_channels), 15)
+        self.assertTrue(all(str(c.get("sec_user_id") or "").startswith("MS4wLjABAAAA") for c in active_channels))
 
         # 5. Video từ kênh chỉ định (`source_kind="channel"`) BỎ lọc chấm điểm gắt — ngắn 12s, 0 tim, 60 ngày vẫn eligible=True!
         ch_vid = {

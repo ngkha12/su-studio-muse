@@ -1,9 +1,9 @@
-# Danh sách 15 kênh Douyin TỦ ĐÃ LỌC SẠCH (đã loại bỏ kênh nhàm / trang dịch vụ Blue-V / kênh luật)
-# Chạy `python -m douyin.src.cli resolve-channels` để tự động tra & cache `sec_user_id` cho các kênh chưa ghim.
-# Chia đều vào 3 đợt/ngày (morning / noon / afternoon — mỗi đợt chỉ 5 kênh = 5 request!).
+# Danh sách 15 kênh Douyin TỦ ĐÃ GHIM CỨNG 15/15 `sec_user_id` (0 request dò kênh, kéo thẳng video!)
+# Chia đều vào 3 đợt/ngày (morning / noon / afternoon — mỗi đợt đúng 5 kênh = 5 request TikHub!).
+# Dùng `--older` để tự đào video cũ hơn bằng `max_cursor`, hoặc `--sort-hot` để kéo video hot nhất mọi thời đại của kênh.
 
 channels:
-  # === ĐỢT SÁNG (morning · 08:00): Vlog đời sống + Dọn nhà kinh khủng + Shipper ===
+  # === ĐỢT SÁNG (morning · 08:00): Chó quê + Giải trí + Dọn nhà kinh khủng + Shipper + Đời sống ===
   - name: "乡野小狗狗"
     query: "乡野小狗狗"
     niche: "countryside_pet_vlog"
@@ -16,7 +16,7 @@ channels:
     query: "周大签"
     niche: "entertainment_series"
     slot: "morning"
-    sec_user_id: ""
+    sec_user_id: "MS4wLjABAAAAyTmm2yuUosFZsGbrK-ZkPjX_zBbq2y_hqHFDn5kkkLS-uEImR04myc742G4yz__u"
     max_videos: 10
     active: true
 
@@ -24,7 +24,7 @@ channels:
     query: "马俐管家"
     niche: "extreme_cleaning"
     slot: "morning"
-    sec_user_id: ""
+    sec_user_id: "MS4wLjABAAAAvrAmn1LjiGiKmMcLcIEQ48wTwNTT029qcM5vGpAM-UoCgTGlEL9vPuG77f6_pcAf"
     max_videos: 10
     active: true
 
@@ -32,7 +32,7 @@ channels:
     query: "外卖小哥葛较瘦"
     niche: "shipper_explore"
     slot: "morning"
-    sec_user_id: ""
+    sec_user_id: "MS4wLjABAAAAe5e6SVanbJy3YfP8kHMz7sIWVxZzPgh6dFeEKXFZDWE"
     max_videos: 10
     active: true
 
@@ -40,7 +40,7 @@ channels:
     query: "酸奶味的团子"
     niche: "life_vlog"
     slot: "morning"
-    sec_user_id: ""
+    sec_user_id: "MS4wLjABAAAAN8CQlpeIxAGCw7fevLXd64i8rwMsqkZXhjoZZO_7aIVDonSF3XFiBfqsGau_7KnT"
     max_videos: 10
     active: true
 
@@ -73,7 +73,7 @@ channels:
     query: "金子闪电大明叔"
     niche: "countryside_vlog"
     slot: "noon"
-    sec_user_id: ""
+    sec_user_id: "MS4wLjABAAAANOIM6d_Y5R3uFBQPUmEp2lPrQKT9UCRcLXQFveAMdB-rLufXY1y8FyYzqO-1Ycuj"
     max_videos: 10
     active: true
 
@@ -81,16 +81,16 @@ channels:
     query: "特别乌啦啦"
     niche: "food_vlog"
     slot: "noon"
-    sec_user_id: ""
+    sec_user_id: "MS4wLjABAAAA06cB2RlRk7OHa9kgABE5o1nftc0LTCwGgqnZjp0DRXw"
     max_videos: 10
     active: true
 
-  # === ĐỢT CHIỀU (afternoon · 17:00): Giải trí sáng tạo / Ẩm thực / Unbox / Chế tạo / Test đồ Aff ===
+  # === ĐỢT CHIỀU (afternoon · 17:00): Ẩm thực đường phố / Giải trí sáng tạo / Unbox / Chế tạo / Test đồ Aff ===
   - name: "盗月社食遇记"
     query: "盗月社食遇记"
     niche: "food_vlog"
     slot: "afternoon"
-    sec_user_id: ""
+    sec_user_id: "MS4wLjABAAAAjjwfy25gmtDlk8Wg6FNIBzHdHicG6BpZZNvWoTLL8S4"
     max_videos: 10
     active: true
 
@@ -98,7 +98,7 @@ channels:
     query: "八爪鱼先生"
     niche: "entertainment_series"
     slot: "afternoon"
-    sec_user_id: ""
+    sec_user_id: "MS4wLjABAAAAU6ZQTUBNTNe46llBk9SSZ0-244ww3XXYB6tnUHeU4XBT6lUXBEHkiAUZlFbHi15y"
     max_videos: 10
     active: true
 
@@ -106,7 +106,7 @@ channels:
     query: "影视飓风"
     niche: "tech_unbox"
     slot: "afternoon"
-    sec_user_id: ""
+    sec_user_id: "MS4wLjABAAAAaCcBHb3Rhc4zxF8YkBOfHfLh6k-IWEK2l3Ne9xOXPnQ"
     max_videos: 10
     active: true
 
@@ -114,7 +114,7 @@ channels:
     query: "手工耿"
     niche: "creative_diy"
     slot: "afternoon"
-    sec_user_id: ""
+    sec_user_id: "MS4wLjABAAAAOyVTBFasdV8iRD0Fj3sW-4ClCCfZ0I-14OVyOZdjD9c"
     max_videos: 10
     active: true
 
@@ -122,6 +122,6 @@ channels:
     query: "老爸评测"
     niche: "product_review_aff"
     slot: "afternoon"
-    sec_user_id: ""
+    sec_user_id: "MS4wLjABAAAA4mK5-neDn4l1d90btRf66_YvKR8T25qE4s4W02opMzA"
     max_videos: 10
     active: true
