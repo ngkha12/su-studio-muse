@@ -1116,6 +1116,102 @@ class DouyinPipelineTest(unittest.TestCase):
         self.assertEqual(m2["static_boxes_drawn"], 0)
         self.assertEqual(m2["ocr_boxes_applied"], 0)
 
+        # 4. Kiểm tra ưu tiên tuyệt đối: khi cue còn sót `boxes` cũ NHƯNG biên tập đặt `box` mới (hoặc `box: null`) -> `box` THẮNG TUYỆT ĐỐI!
+        spec["cues"][0]["boxes"] = [
+            {"enabled": True, "coord_space": "output", "x": 100, "y": 1400, "w": 300, "h": 60},
+            {"enabled": True, "coord_space": "output", "x": 450, "y": 1400, "w": 300, "h": 60},
+        ]
+        spec["cues"][0]["box"] = {"enabled": True, "coord_space": "output", "x": 80, "y": 1400, "w": 920, "h": 74, "font_size": 36, "wrap": False}
+        m3 = render_studio_video(spec, out_mp4=bundle_dir / "out3.mp4", work_dir=bundle_dir)
+        self.assertEqual(m3["cue_boxes_drawn"], 1)  # Vẽ đúng 1 hộp của biên tập, bỏ qua 2 hộp `boxes` cũ!
+
+        spec["cues"][0]["box"] = None  # Tắt hẳn dù `boxes` cũ vẫn còn sót trong JSON
+        m4 = render_studio_video(spec, out_mp4=bundle_dir / "out4.mp4", work_dir=bundle_dir)
+        self.assertEqual(m4["cue_boxes_drawn"], 0)
+
+    def test_whisper_ocr_cross_match_and_fast_test_slice_mode(self) -> None:
+        import subprocess
+        from douyin.src.ocr_mask import align_ocr_with_whisper, compute_per_cue_boxes
+        from douyin.src.studio_editor import parse_timestamp_sec, render_studio_video
+
+        # 1. Khớp chéo OCR × Whisper: giữ chữ cháy phụ đề, LOẠI SẠCH chữ bao bì sản phẩm / biển hiệu quán!
+        dets = [
+            {
+                "ts": 1.0,
+                "boxes": [
+                    # Chữ in trên bao bì sản phẩm ở giữa trên -> KHÔNG khớp lời nói Whisper -> phải bị loại!
+                    {"x1": 180, "y1": 360, "x2": 520, "y2": 420, "text": "康师傅红烧牛肉面净含量105克"},
+                    # Chữ cháy phụ đề thật ở dưới -> khớp với Whisper "今天花五百块做了牛肉饭" -> phải được giữ!
+                    {"x1": 110, "y1": 960, "x2": 610, "y2": 1015, "text": "今天花五百块做了牛肉饭"},
+                ],
+            },
+            {
+                "ts": 3.0,
+                "boxes": [
+                    # Biển hiệu quán ăn phía sau -> KHÔNG khớp Whisper -> phải bị loại!
+                    {"x1": 200, "y1": 240, "x2": 480, "y2": 300, "text": "老王小吃店欢迎光临"},
+                    # Phụ đề cháy thật -> khớp Whisper "大家看看香不香" -> giữ!
+                    {"x1": 160, "y1": 962, "x2": 560, "y2": 1016, "text": "大家看看香不香"},
+                ],
+            },
+        ]
+        segs = [
+            {"id": 1, "start": 0.5, "end": 2.0, "text_zh": "今天花五百块做了牛肉饭", "text_vi": "Nay bỏ 500 tệ nấu cơm bò kho"},
+            {"id": 2, "start": 2.2, "end": 4.0, "text_zh": "大家看看香不香", "text_vi": "Mọi người xem có thơm không"},
+        ]
+        aligned = align_ocr_with_whisper(dets, segs, frame_w=720, frame_h=1280)
+        self.assertTrue(aligned["enabled"])
+        self.assertEqual(aligned["confirmed_boxes"], 2)
+        self.assertEqual(aligned["rejected_scene_boxes"], 2)
+        for fd in aligned["aligned_detections"]:
+            self.assertEqual(len(fd["boxes"]), 1)
+            self.assertNotIn("康师傅", fd["boxes"][0]["text"])
+            self.assertNotIn("老王小吃", fd["boxes"][0]["text"])
+
+        per_cue = compute_per_cue_boxes(aligned["aligned_detections"], segs, frame_w=720, frame_h=1280)
+        self.assertEqual(len(per_cue), 2)
+        self.assertTrue(all(len(c["cover_boxes"]) == 1 and c["whisper_aligned"] for c in per_cue))
+
+        # 2. Chế độ test nhanh (test_slice): cắt 1.5s từ giữa video 5s -> chỉ render đúng câu trong khoảng [2.0s, 3.5s]!
+        self.assertEqual(parse_timestamp_sec("01:15.5"), 75.5)
+        bundle_dir = Path(self._tmp.name) / "test_slice_bundle"
+        bundle_dir.mkdir(parents=True, exist_ok=True)
+        src_mp4 = bundle_dir / "source.mp4"
+        subprocess.run(
+            [
+                "ffmpeg", "-y",
+                "-f", "lavfi", "-i", "color=c=0x223344:s=720x1280:d=5:r=30",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=5",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                str(src_mp4),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+        spec = {
+            "source_video": str(src_mp4),
+            "target": "DY-SLICE1",
+            "voice": {"mode": "no_tts"},
+            "subtitles": {"enabled": False},
+            "ocr_mask": {"enabled": True, "mode": "auto"},
+            "test_slice": {"enabled": True, "start": "0:02", "duration": 1.5},
+            "cues": [
+                {"id": 1, "start": 0.2, "end": 1.5, "text_vi": "Câu ngoài đoạn test 1", "box": {"enabled": True, "x": 80, "y": 1400, "w": 920, "h": 72}},
+                {"id": 2, "start": 2.2, "end": 3.3, "text_vi": "Câu nằm trong đoạn test", "box": {"enabled": True, "x": 80, "y": 1400, "w": 920, "h": 72}},
+                {"id": 3, "start": 3.8, "end": 4.8, "text_vi": "Câu ngoài đoạn test 2", "box": {"enabled": True, "x": 80, "y": 1400, "w": 920, "h": 72}},
+            ],
+        }
+        out_mp4 = bundle_dir / "DY-SLICE1_test.mp4"
+        manifest = render_studio_video(spec, out_mp4=out_mp4, work_dir=bundle_dir)
+        self.assertEqual(manifest["status"], "ok")
+        self.assertEqual(manifest["test_slice"]["start"], 2.0)
+        self.assertEqual(manifest["test_slice"]["duration"], 1.5)
+        self.assertEqual(manifest["test_slice"]["cues_in_slice"], 1)
+        self.assertEqual(manifest["cue_boxes_drawn"], 1)
+        self.assertLess(manifest["video"]["duration_seconds"], 2.0)
+        self.assertGreater(manifest["video"]["duration_seconds"], 1.2)
+
 
 if __name__ == "__main__":
     unittest.main()

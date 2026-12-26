@@ -1232,6 +1232,23 @@ def _apply_overlays_chunked(
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def parse_timestamp_sec(raw: Any) -> float:
+    """Chuyển chuỗi mốc thời gian (`35`, `12.5`, `0:35`, `01:20.5`) sang số giây float."""
+    if isinstance(raw, (int, float)):
+        return max(0.0, float(raw))
+    txt = str(raw or "").strip()
+    if not txt:
+        return 0.0
+    if ":" not in txt:
+        return max(0.0, float(txt))
+    parts = [float(p.strip()) for p in txt.split(":")]
+    if len(parts) == 2:
+        return max(0.0, parts[0] * 60.0 + parts[1])
+    if len(parts) == 3:
+        return max(0.0, parts[0] * 3600.0 + parts[1] * 60.0 + parts[2])
+    return max(0.0, float(parts[-1]))
+
+
 def render_studio_video(
     spec: dict[str, Any],
     *,
@@ -1240,7 +1257,7 @@ def render_studio_video(
     gemini_api_key: Optional[str] = None,
     gemini_model: str = "gemini-2.5-flash",
 ) -> dict[str, Any]:
-    """Dựng video thành phẩm TikTok 1080x1920 trọn gói từ edit_spec.json (giữ video gốc sạch, OCR, 6 giọng Threads, auto-ducking)."""
+    """Dựng video thành phẩm TikTok 1080x1920 trọn gói từ edit_spec.json (biên tập ghi đè tuyệt đối OCR, hỗ trợ test_slice cắt nhanh)."""
     src_mp4 = Path(str(spec["source_video"]))
     if not src_mp4.exists():
         raise FileNotFoundError(f"Không tìm thấy video gốc: {src_mp4}")
@@ -1258,16 +1275,70 @@ def render_studio_video(
     sub_cfg = dict(spec.get("subtitles") or {})
     banner_cfg = dict(spec.get("header_banner") or {})
     wm_cfg = dict(spec.get("watermark") or {})
-    raw_cues = list(spec.get("cues") or [])
+    raw_cues = [dict(c) for c in (spec.get("cues") or []) if isinstance(c, dict)]
+    effective_clips = list(spec.get("clips") or [])
+
+    # CHẾ ĐỘ TEST NHANH (`test_slice`): cắt đúng đoạn [start, end] từ video gốc + dời mốc cues/BGM/SFX về 00:00!
+    _, _, full_src_dur = _probe_video_geometry(src_mp4)
+    test_slice_cfg = spec.get("test_slice") if isinstance(spec.get("test_slice"), dict) else {}
+    test_slice_active = bool(test_slice_cfg.get("enabled")) or (
+        test_slice_cfg.get("duration") is not None or test_slice_cfg.get("end") is not None
+    )
+    slice_meta: Optional[dict[str, Any]] = None
+    slice_start = 0.0
+    slice_end = full_src_dur
+    if test_slice_active and full_src_dur > 0.2:
+        slice_start = min(max(0.0, parse_timestamp_sec(test_slice_cfg.get("start", 0.0))), max(0.0, full_src_dur - 0.5))
+        if test_slice_cfg.get("end") is not None:
+            slice_end = parse_timestamp_sec(test_slice_cfg.get("end"))
+        elif test_slice_cfg.get("duration") is not None:
+            slice_end = slice_start + max(0.5, parse_timestamp_sec(test_slice_cfg.get("duration")))
+        else:
+            slice_end = slice_start + 15.0
+        slice_end = min(full_src_dur, max(slice_start + 0.5, slice_end))
+        slice_dur = slice_end - slice_start
+        spd = max(0.5, min(2.0, float(output_cfg.get("speed") or 1.0)))
+        effective_clips = [{"start": round(slice_start, 3), "end": round(slice_end, 3), "speed": spd}]
+
+        # Lọc & dời mốc cues chỉ giữ các câu nằm trong đoạn test_slice (dùng lại tts_cache 100%, render chỉ vài giây!)
+        sliced_cues: list[dict[str, Any]] = []
+        for c in raw_cues:
+            c0 = float(c.get("start", 0.0))
+            c1 = float(c.get("end", c0))
+            if c1 <= slice_start + 0.05 or c0 >= slice_end - 0.05:
+                continue
+            ns = max(0.0, (c0 - slice_start) / spd)
+            ne = min(slice_dur / spd, (c1 - slice_start) / spd)
+            if ne <= ns + 0.05:
+                continue
+            sliced_cues.append({**c, "start": round(ns, 3), "end": round(ne, 3)})
+        raw_cues = sliced_cues
+
+        # Dời mốc SFX rời vào trong đoạn test_slice
+        if audio_cfg.get("sfx_events"):
+            new_sfx = []
+            for ev in audio_cfg["sfx_events"]:
+                at_s = float(ev.get("at", 0.0))
+                if slice_start <= at_s <= slice_end:
+                    new_sfx.append({**ev, "at": round((at_s - slice_start) / spd, 3)})
+            audio_cfg["sfx_events"] = new_sfx
+
+        slice_meta = {
+            "enabled": True,
+            "start": round(slice_start, 3),
+            "end": round(slice_end, 3),
+            "duration": round(slice_dur, 3),
+            "cues_in_slice": len(raw_cues),
+        }
 
     try:
-        # 1. Chuẩn hóa video gốc (sạch, không watermark, giữ khung gốc 1080x1920, cắt clips/tốc độ nếu có)
+        # 1. Chuẩn hóa video gốc (hoặc cắt đúng đoạn test_slice siêu nhanh)
         base_mp4 = tmp_dir / "base_video.mp4"
         _, total_dur, tf = _prepare_video_base(
             src_mp4,
             base_mp4,
             output_cfg=output_cfg,
-            clips=list(spec.get("clips") or []),
+            clips=effective_clips,
         )
         out_w, out_h = int(tf["out_w"]), int(tf["out_h"])
 
@@ -1499,25 +1570,21 @@ def render_studio_video(
             active_ocr_boxes: list[dict[str, Any]] = list(scaled_static_ocr)
             ocr_printed_text = False
 
+            # BIÊN TẬP GHI ĐÈ TUYỆT ĐỐI 100%:
+            # - Nếu có khóa `box` trên cue -> `box` LUÔN THẮNG (bỏ qua mọi `boxes` cũ hay `ocr_mask.per_cue_boxes`!)
+            # - Bất kỳ tín hiệu tắt nào (hide_box=true, box_enabled=false, box=null, box.enabled=false, boxes=[]) -> TẮT HẲN 0 HỘP!
+            cue_has_box_key = "box" in cue
+            cue_has_boxes_key = "boxes" in cue
             cue_explicitly_disabled = (
                 bool(cue.get("hide_box"))
                 or cue.get("box_enabled") is False
-                or ("box" in cue and (cue["box"] is None or (isinstance(cue["box"], dict) and cue["box"].get("enabled") is False)))
-                or ("boxes" in cue and (not isinstance(cue["boxes"], list) or len(cue["boxes"]) == 0))
+                or (cue_has_box_key and (cue["box"] is None or (isinstance(cue["box"], dict) and cue["box"].get("enabled") is False)))
+                or (not cue_has_box_key and cue_has_boxes_key and (not isinstance(cue["boxes"], list) or len(cue["boxes"]) == 0))
             )
 
             if use_per_cue_ocr and not cue_explicitly_disabled:
                 scaled_cboxes: list[dict[str, Any]] = []
-                if "boxes" in cue:
-                    manual_list = [b for b in (cue["boxes"] or []) if isinstance(b, dict) and b.get("enabled") is not False]
-                    scaled_cboxes = [
-                        _transform_box_to_canvas(
-                            {**mb, "coord_space": mb.get("coord_space") or ("pct" if ("x_pct" in mb and "x" not in mb) else "output")},
-                            tf,
-                        )
-                        for mb in manual_list
-                    ]
-                elif "box" in cue:
+                if cue_has_box_key:
                     mb = cue["box"]
                     if isinstance(mb, dict) and mb.get("enabled") is not False:
                         scaled_cboxes = [
@@ -1526,8 +1593,17 @@ def render_studio_video(
                                 tf,
                             )
                         ]
+                elif cue_has_boxes_key:
+                    manual_list = [b for b in (cue["boxes"] or []) if isinstance(b, dict) and b.get("enabled") is not False]
+                    scaled_cboxes = [
+                        _transform_box_to_canvas(
+                            {**mb, "coord_space": mb.get("coord_space") or ("pct" if ("x_pct" in mb and "x" not in mb) else "output")},
+                            tf,
+                        )
+                        for mb in manual_list
+                    ]
                 elif not spec_defines_cue_boxes:
-                    # Chỉ fallback OCR cũ khi edit_spec hoàn toàn chưa có cấu hình cues[].box; và luôn gộp thành ĐÚNG 1 hộp!
+                    # Chỉ fallback OCR sơ bộ khi edit_spec hoàn toàn chưa có cấu hình cues[].box; và luôn gộp thành ĐÚNG 1 hộp!
                     matched_ocr = ocr_cue_by_id.get(cue.get("id")) or (per_cue_ocr[idx] if idx < len(per_cue_ocr) else None)
                     raw_cboxes = (
                         (matched_ocr.get("cover_boxes") or ([matched_ocr["cover_box"]] if matched_ocr.get("cover_box") else []))
@@ -1601,8 +1677,15 @@ def render_studio_video(
 
         if use_demucs and orig_vol > 0:
             a_inputs.extend(["-i", str(bgm_demucs_path)])
+            if slice_meta:
+                bgm_trim = f"atrim=start={slice_start:.3f}:end={slice_end:.3f},asetpts=PTS-STARTPTS"
+                spd = max(0.5, min(2.0, float(output_cfg.get("speed") or 1.0)))
+                if abs(spd - 1.0) > 1e-3:
+                    bgm_trim += f",{_format_atempo_chain(spd)}"
+            else:
+                bgm_trim = f"atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS"
             fc_audio.append(
-                f"[{next_in}:a]atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS,volume={orig_vol:.3f},aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[bed_orig]"
+                f"[{next_in}:a]{bgm_trim},volume={orig_vol:.3f},aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[bed_orig]"
             )
             bed_labels.append("[bed_orig]")
             next_in += 1
@@ -1706,6 +1789,7 @@ def render_studio_video(
             "ocr_boxes_applied": len(scaled_static_ocr) + cue_boxes_drawn,
             "static_boxes_drawn": len(scaled_static_ocr),
             "cue_boxes_drawn": cue_boxes_drawn,
+            "test_slice": slice_meta,
             "audio_ducking": duck_on,
             "extra_bgm": str(extra_bgm_path.name) if extra_bgm_path else None,
             "sfx_count": len(sfx_events),

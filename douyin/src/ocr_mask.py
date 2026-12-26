@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 import math
-from pathlib import Path
 import os
+from pathlib import Path
+import re
 import shutil
 import subprocess
 from typing import Any, Optional
@@ -663,6 +664,159 @@ def cluster_burned_text_zones(
     }
 
 
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+
+
+def _extract_cjk(text: str) -> str:
+    return "".join(_CJK_RE.findall(str(text or "")))
+
+
+def _ocr_matches_whisper_zh(ocr_text: str, whisper_zh: str) -> tuple[bool, float]:
+    """Khớp chéo chữ OCR trên khung hình với lời thoại tiếng Trung từ Whisper (loại chữ bao bì/biển hiệu/UI!)."""
+    o_cjk = _extract_cjk(ocr_text)
+    w_cjk = _extract_cjk(whisper_zh)
+    if not o_cjk or not w_cjk:
+        return False, 0.0
+
+    # Kiểm tra trùng cụm 2 chữ liên tiếp (cực kỳ chính xác, bao bì sản phẩm hầu như không bao giờ trùng lời nói lúc đó)
+    has_bigram = False
+    if len(o_cjk) >= 2:
+        for i in range(len(o_cjk) - 1):
+            if o_cjk[i : i + 2] in w_cjk:
+                has_bigram = True
+                break
+
+    w_set = set(w_cjk)
+    matched = sum(1 for ch in o_cjk if ch in w_set)
+    denom = max(1, min(len(o_cjk), len(w_cjk)))
+    ratio = matched / float(denom)
+
+    if has_bigram:
+        return True, round(max(ratio, 0.5), 3)
+    if len(o_cjk) >= 2 and matched >= 2 and ratio >= 0.30:
+        return True, round(ratio, 3)
+    return False, round(ratio, 3)
+
+
+def align_ocr_with_whisper(
+    frame_detections: list[dict[str, Any]],
+    segments: list[dict[str, Any]],
+    *,
+    frame_w: int,
+    frame_h: int,
+    style: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
+    """Khớp chéo OCR × Whisper theo từng giây để tách phụ đề cháy thật khỏi chữ bao bì sản phẩm / biển hiệu / UI.
+
+    - Bước 1: So từng hộp OCR ở giây `ts` với câu tiếng Trung Whisper (`text_zh`) quanh giây `ts` (±0.6s & ±1 câu kế cận).
+    - Bước 2: Dùng toàn bộ hộp đã khớp Whisper làm mỏ neo khóa dải tọa độ `Y` đặc trưng của phụ đề cả video.
+    - Bước 3: Loại sạch mọi hộp ngoài dải `Y` hoặc không liên quan lời thoại.
+    """
+    st = merge_textbox_style(style)
+    min_h_pct = float(st.get("min_line_height_pct", 0.022))
+
+    has_zh_segments = any(bool(_extract_cjk(str(s.get("text_zh") or ""))) for s in (segments or []))
+    if not has_zh_segments:
+        return {
+            "enabled": False,
+            "reason": "no_whisper_zh_segments",
+            "confirmed_boxes": 0,
+            "rejected_scene_boxes": 0,
+            "locked_y_band": None,
+            "aligned_detections": frame_detections,
+        }
+
+    # Chuẩn bị danh sách (start, end, text_zh) từ Whisper
+    seg_list = [
+        (
+            float(s.get("start", 0.0)),
+            float(s.get("end", s.get("start", 0.0))),
+            str(s.get("text_zh") or ""),
+        )
+        for s in (segments or [])
+    ]
+
+    def _window_zh_at(ts: float) -> str:
+        chunks: list[str] = []
+        for idx_s, (s0, s1, zt) in enumerate(seg_list):
+            if (s0 - 0.65) <= ts <= (s1 + 0.65):
+                chunks.append(zt)
+                if idx_s > 0:
+                    chunks.append(seg_list[idx_s - 1][2])
+                if idx_s + 1 < len(seg_list):
+                    chunks.append(seg_list[idx_s + 1][2])
+        return " ".join(chunks)
+
+    confirmed_y_centers: list[float] = []
+    confirmed_heights: list[float] = []
+    per_frame_tagged: list[tuple[dict[str, Any], list[tuple[dict[str, Any], bool, float]]]] = []
+
+    for fd in frame_detections:
+        ts = float(fd.get("ts", 0.0))
+        zh_win = _window_zh_at(ts)
+        clean = filter_ui_noise_boxes(
+            fd.get("boxes") or [],
+            frame_w=frame_w,
+            frame_h=frame_h,
+            min_line_height_pct=min_h_pct,
+        )
+        tagged: list[tuple[dict[str, Any], bool, float]] = []
+        for b in clean:
+            ok, score = _ocr_matches_whisper_zh(str(b.get("text") or ""), zh_win)
+            tagged.append((b, ok, score))
+            if ok:
+                cy = (float(b["y1"]) + float(b["y2"])) / 2.0
+                bh = max(1.0, float(b["y2"]) - float(b["y1"]))
+                confirmed_y_centers.append(cy)
+                confirmed_heights.append(bh)
+        per_frame_tagged.append((fd, tagged))
+
+    # Nếu không có khung nào khớp Whisper (vd video không có chữ cháy hoặc chữ quá mờ) -> không ép xóa trắng dữ liệu
+    if not confirmed_y_centers:
+        return {
+            "enabled": True,
+            "reason": "no_whisper_matches_found",
+            "confirmed_boxes": 0,
+            "rejected_scene_boxes": 0,
+            "locked_y_band": None,
+            "aligned_detections": frame_detections,
+        }
+
+    sorted_y = sorted(confirmed_y_centers)
+    sorted_h = sorted(confirmed_heights)
+    med_y = sorted_y[len(sorted_y) // 2]
+    med_h = sorted_h[len(sorted_h) // 2]
+    band_half = max(med_h * 2.4, frame_h * 0.065)
+    band_y1 = max(0.0, med_y - band_half)
+    band_y2 = min(float(frame_h), med_y + band_half)
+
+    aligned_detections: list[dict[str, Any]] = []
+    kept_total = 0
+    rejected_total = 0
+    for fd, tagged in per_frame_tagged:
+        kept_boxes: list[dict[str, Any]] = []
+        for b, ok, score in tagged:
+            cy = (float(b["y1"]) + float(b["y2"])) / 2.0
+            in_band = band_y1 <= cy <= band_y2
+            # Giữ khi: (1) khớp thẳng Whisper và nằm gần dải phụ đề, HOẶC (2) nằm chặt trong lõi dải phụ đề đã khóa (trường hợp OCR đọc sai 1-2 ký tự ở câu ngắn)
+            in_tight_core = abs(cy - med_y) <= max(med_h * 1.15, frame_h * 0.03)
+            if (ok and in_band) or (in_tight_core and len(_extract_cjk(str(b.get("text") or ""))) >= 1):
+                kept_boxes.append({**b, "whisper_matched": ok, "whisper_score": score})
+                kept_total += 1
+            else:
+                rejected_total += 1
+        aligned_detections.append({**fd, "boxes": kept_boxes})
+
+    return {
+        "enabled": True,
+        "reason": "aligned",
+        "confirmed_boxes": kept_total,
+        "rejected_scene_boxes": rejected_total,
+        "locked_y_band": [round(band_y1, 1), round(band_y2, 1)],
+        "aligned_detections": aligned_detections,
+    }
+
+
 def compute_per_cue_boxes(
     frame_detections: list[dict[str, Any]],
     segments: list[dict[str, Any]],
@@ -672,11 +826,11 @@ def compute_per_cue_boxes(
     reference_band: Optional[dict[str, Any]] = None,
     style: Optional[dict[str, Any]] = None,
 ) -> list[dict[str, Any]]:
-    """Tính khung che SÁT VÁCH từng câu phụ đề trong script_vi.srt (chỉ bám đúng dải phụ đề chính)."""
+    """Tính ĐÚNG 1 khung che thống nhất cho mỗi câu phụ đề (ưu tiên hộp đã khớp chéo Whisper, loại sạch chữ bao bì)."""
     st = merge_textbox_style(style)
     min_h_pct = float(st.get("min_line_height_pct", 0.022))
-    pad_x = int(st.get("pad_x", 8))
-    pad_y = int(st.get("pad_y", 6))
+    pad_x = int(st.get("pad_x", 16))
+    pad_y = int(st.get("pad_y", 8))
 
     ref_y1 = float(reference_band["y"]) - frame_h * 0.04 if isinstance(reference_band, dict) else frame_h * 0.38
     ref_y2 = float(reference_band["y2"]) + frame_h * 0.04 if isinstance(reference_band, dict) else frame_h * 0.90
@@ -685,7 +839,10 @@ def compute_per_cue_boxes(
     for seg in segments:
         start_s = float(seg.get("start", 0.0))
         end_s = float(seg.get("end", start_s))
+        seg_zh = str(seg.get("text_zh") or "")
+        has_seg_zh = bool(_extract_cjk(seg_zh))
         matched_boxes: list[dict[str, Any]] = []
+        whisper_exact_boxes: list[dict[str, Any]] = []
         for fd in frame_detections:
             ts = float(fd.get("ts", 0.0))
             if (start_s - 0.35) <= ts <= (end_s + 0.35):
@@ -699,29 +856,27 @@ def compute_per_cue_boxes(
                     cy = (float(b["y1"]) + float(b["y2"])) / 2.0
                     if ref_y1 <= cy <= ref_y2:
                         matched_boxes.append(b)
-        resolved_cue_boxes = (
-            resolve_box_overlaps(
-                matched_boxes,
-                frame_w=frame_w,
-                frame_h=frame_h,
-                pad_x=pad_x,
-                pad_y=pad_y,
-                min_gap_px=int(st.get("min_gap_px", 2)),
-                max_merge_height_pct=float(st.get("max_merge_height_pct", 0.22)),
-                layout_mode=str(st.get("layout_mode", "row_by_row")),
-            )
-            if matched_boxes
-            else []
+                        if has_seg_zh:
+                            ok_w, _ = _ocr_matches_whisper_zh(str(b.get("text") or ""), seg_zh)
+                            if ok_w or b.get("whisper_matched"):
+                                whisper_exact_boxes.append(b)
+
+        chosen_boxes = whisper_exact_boxes or matched_boxes
+        unified_box = (
+            compute_tight_cover_box(chosen_boxes, frame_w=frame_w, frame_h=frame_h, pad_x=pad_x, pad_y=pad_y)
+            if chosen_boxes
+            else None
         )
-        box = resolved_cue_boxes[0] if resolved_cue_boxes else None
         cues.append(
             {
                 "id": seg.get("id"),
                 "start": start_s,
                 "end": end_s,
                 "text_vi": seg.get("text_vi") or seg.get("text_zh") or "",
-                "cover_box": box,
-                "cover_boxes": resolved_cue_boxes,
+                "text_zh": seg_zh,
+                "cover_box": unified_box,
+                "cover_boxes": [unified_box] if unified_box else [],
+                "whisper_aligned": bool(whisper_exact_boxes),
             }
         )
     return resolve_temporal_overlaps(cues, min_gap_sec=float(st.get("min_cue_gap_sec", 0.02)))
@@ -1192,7 +1347,16 @@ def detect_burned_text_mask(
             mask_json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
             return {"mask_path": str(mask_json_path), "preview_path": None, "data": payload}
 
-        zones = cluster_burned_text_zones(detections, frame_w=frame_w, frame_h=frame_h, style=style)
+        # Khớp chéo OCR × Whisper theo giây để loại sạch chữ bao bì sản phẩm / biển hiệu / UI trước khi gom vùng!
+        whisper_align = align_ocr_with_whisper(
+            detections,
+            segments or [],
+            frame_w=frame_w,
+            frame_h=frame_h,
+            style=style,
+        )
+        source_dets = whisper_align["aligned_detections"]
+        zones = cluster_burned_text_zones(source_dets, frame_w=frame_w, frame_h=frame_h, style=style)
         filtered_dets = zones["filtered_detections"]
         per_cue = compute_per_cue_boxes(
             filtered_dets,
@@ -1223,6 +1387,13 @@ def detect_burned_text_mask(
             "status": "ok",
             "video": {"width": frame_w, "height": frame_h, "duration_seconds": round(duration, 3)},
             "sampled_frames": len(frames),
+            "whisper_alignment": {
+                "enabled": whisper_align["enabled"],
+                "reason": whisper_align["reason"],
+                "confirmed_boxes": whisper_align["confirmed_boxes"],
+                "rejected_scene_boxes": whisper_align["rejected_scene_boxes"],
+                "locked_y_band": whisper_align["locked_y_band"],
+            },
             "red_box_covers": red_box_covers,
             "subtitle_zone_box": zones["subtitle_zone_box"],
             "header_zone_box": zones["header_zone_box"],

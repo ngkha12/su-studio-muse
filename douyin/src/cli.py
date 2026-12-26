@@ -945,7 +945,33 @@ def cmd_studio_render(args: argparse.Namespace, settings: DouyinSettings, overri
         hb["enabled"] = True
         hb["badge"] = args.badge
 
-    out_mp4 = Path(args.out) if args.out else (settings.workspace_dir / "done" / f"{label}_final.mp4")
+    # Chế độ test nhanh: cắt tùy ý thời điểm & thời lượng video trước khi render (không ghi đè bản _final.mp4!)
+    test_start = getattr(args, "test_start", None)
+    test_dur = getattr(args, "test_duration", None)
+    test_end = getattr(args, "test_end", None)
+    if test_start is not None or test_dur is not None or test_end is not None:
+        ts_cfg: dict[str, Any] = {"enabled": True, "start": test_start if test_start is not None else 0}
+        if test_end is not None:
+            ts_cfg["end"] = test_end
+        elif test_dur is not None:
+            ts_cfg["duration"] = test_dur
+        else:
+            ts_cfg["duration"] = 15
+        spec["test_slice"] = ts_cfg
+
+    is_test_slice = bool((spec.get("test_slice") or {}).get("enabled")) or (
+        (spec.get("test_slice") or {}).get("duration") is not None
+        or (spec.get("test_slice") or {}).get("end") is not None
+    )
+    if args.out:
+        out_mp4 = Path(args.out)
+    elif is_test_slice:
+        ts_c = spec.get("test_slice") or {}
+        tag_s = str(ts_c.get("start", 0)).replace(":", "m")
+        tag_d = str(ts_c.get("duration") or ts_c.get("end") or "15").replace(":", "m")
+        out_mp4 = settings.workspace_dir / "done" / f"{label}_test_{tag_s}_{tag_d}.mp4"
+    else:
+        out_mp4 = settings.workspace_dir / "done" / f"{label}_final.mp4"
     manifest = render_studio_video(
         spec,
         out_mp4=out_mp4,
@@ -1237,6 +1263,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_sr.add_argument("--badge", default=None, help="Gắn nhãn tập trên banner (vd 'PHẦN 1')")
     p_sr.add_argument("--no-ocr", action="store_true", help="Tắt lớp che chữ cháy OCR")
     p_sr.add_argument("--no-tts-cache", action="store_true", help="Bỏ qua cache TTS cục bộ và gọi tổng hợp lại toàn bộ giọng đọc")
+    p_sr.add_argument("--test-start", default=None, help="Chế độ test nhanh: mốc bắt đầu cắt video (giây hoặc MM:SS, vd 30 hoặc 0:30)")
+    p_sr.add_argument("--test-duration", default=None, help="Chế độ test nhanh: thời lượng đoạn cắt tính bằng giây (vd 15)")
+    p_sr.add_argument("--test-end", default=None, help="Chế độ test nhanh: mốc kết thúc đoạn cắt (giây hoặc MM:SS, thay cho --test-duration)")
     p_sr.add_argument("--send-telegram", action="store_true", help="Dựng xong đẩy thẳng lên Telegram preview")
     p_sr.add_argument("--note", default="", help="Ghi chú kèm khi gửi Telegram")
 
