@@ -1,15 +1,15 @@
-# Danh sách 18 kênh Douyin TỦ ĐÃ CHỐT (Chơi chết theo kênh — không quét từ khóa loãng nữa!)
+# Danh sách 12 kênh Douyin TỦ ĐÃ LỌC SẠCH (đã loại bỏ kênh nhàm / trang dịch vụ Blue-V / kênh luật)
 # Chạy `python -m douyin.src.cli resolve-channels` để tự động tra & cache `sec_user_id` (lưu vào douyin/state/channel_ids_cache.json).
-# Chia sẵn vào 3 đợt/ngày (morning / noon / afternoon) — có cầu chì dừng ngay nếu 2 kênh liên tiếp lỗi để không đốt budget!
+# Chia đều vào 3 đợt/ngày (morning / noon / afternoon — mỗi đợt chỉ 4 kênh = 4 request!).
 
 channels:
-  # === ĐỢT SÁNG (morning · 08:00): Dọn căn nhà kinh khủng + Shipper + Đời sống/Giải trí ===
+  # === ĐỢT SÁNG (morning · 08:00): Vlog đời sống + Dọn nhà kinh khủng + Shipper ===
   - name: "乡野小狗狗"
     query: "乡野小狗狗"
     niche: "countryside_pet_vlog"
     slot: "morning"
-    sec_user_id: ""
-    max_videos: 8
+    sec_user_id: "MS4wLjABAAAAvuknunfKvyyt4hbtcQx0nLHFByCgtPDPVt1a9XEhEE1MBobPleDLoqEXGmGERGRQ"
+    max_videos: 10
     active: true
 
   - name: "周大签"
@@ -17,31 +17,15 @@ channels:
     niche: "entertainment_series"
     slot: "morning"
     sec_user_id: ""
-    max_videos: 8
+    max_videos: 10
     active: true
 
-  - name: "马俐管家"
+  - name: "马俐管家·成都总部"
     query: "马俐管家"
     niche: "extreme_cleaning"
     slot: "morning"
     sec_user_id: ""
-    max_videos: 8
-    active: true
-
-  - name: "洁事帮"
-    query: "洁事帮"
-    niche: "extreme_cleaning"
-    slot: "morning"
-    sec_user_id: ""
-    max_videos: 8
-    active: true
-
-  - name: "蜂鸟快洁"
-    query: "蜂鸟快洁"
-    niche: "extreme_cleaning"
-    slot: "morning"
-    sec_user_id: ""
-    max_videos: 8
+    max_videos: 10
     active: true
 
   - name: "外卖小哥葛较瘦"
@@ -49,16 +33,16 @@ channels:
     niche: "shipper_explore"
     slot: "morning"
     sec_user_id: ""
-    max_videos: 8
+    max_videos: 10
     active: true
 
-  # === ĐỢT TRƯA (noon · 13:00): Tự mở sạp / Ẩm thực / Vlog đời sống ===
+  # === ĐỢT TRƯA (noon · 13:00): Vlog đồng quê / đời sống / Ẩm thực đường phố ===
   - name: "金子闪电大明叔"
     query: "金子闪电大明叔"
     niche: "countryside_vlog"
     slot: "noon"
     sec_user_id: ""
-    max_videos: 8
+    max_videos: 10
     active: true
 
   - name: "酸奶味的团子"
@@ -66,15 +50,7 @@ channels:
     niche: "life_vlog"
     slot: "noon"
     sec_user_id: ""
-    max_videos: 8
-    active: true
-
-  - name: "李想要理想"
-    query: "李想要理想"
-    niche: "street_food_stall"
-    slot: "noon"
-    sec_user_id: ""
-    max_videos: 8
+    max_videos: 10
     active: true
 
   - name: "特别乌啦啦"
@@ -82,7 +58,7 @@ channels:
     niche: "food_vlog"
     slot: "noon"
     sec_user_id: ""
-    max_videos: 8
+    max_videos: 10
     active: true
 
   - name: "盗月社食遇记"
@@ -90,32 +66,16 @@ channels:
     niche: "food_vlog"
     slot: "noon"
     sec_user_id: ""
-    max_videos: 8
+    max_videos: 10
     active: true
 
-  - name: "阿星探店"
-    query: "阿星探店"
-    niche: "food_vlog"
-    slot: "noon"
-    sec_user_id: ""
-    max_videos: 8
-    active: true
-
-  - name: "野食小哥"
-    query: "野食小哥"
-    niche: "outdoor_cooking"
-    slot: "noon"
-    sec_user_id: ""
-    max_videos: 8
-    active: true
-
-  # === ĐỢT CHIỀU (afternoon · 17:00): Unbox / Chế tạo / Giải trí sáng tạo / Test đồ thật-giả (Aff) ===
+  # === ĐỢT CHIỀU (afternoon · 17:00): Giải trí sáng tạo / Unbox / Chế tạo / Test đồ Aff ===
   - name: "八爪鱼先生"
     query: "八爪鱼先生"
     niche: "entertainment_series"
     slot: "afternoon"
     sec_user_id: ""
-    max_videos: 8
+    max_videos: 10
     active: true
 
   - name: "影视飓风"
@@ -123,7 +83,7 @@ channels:
     niche: "tech_unbox"
     slot: "afternoon"
     sec_user_id: ""
-    max_videos: 8
+    max_videos: 10
     active: true
 
   - name: "手工耿"
@@ -131,15 +91,7 @@ channels:
     niche: "creative_diy"
     slot: "afternoon"
     sec_user_id: ""
-    max_videos: 8
-    active: true
-
-  - name: "大漠叔叔"
-    query: "大漠叔叔"
-    niche: "hardcore_unbox"
-    slot: "afternoon"
-    sec_user_id: ""
-    max_videos: 8
+    max_videos: 10
     active: true
 
   - name: "老爸评测"
@@ -147,5 +99,5 @@ channels:
     niche: "product_review_aff"
     slot: "afternoon"
     sec_user_id: ""
-    max_videos: 8
+    max_videos: 10
     active: true

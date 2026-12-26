@@ -637,11 +637,13 @@ class DouyinPipelineTest(unittest.TestCase):
     def test_recursive_user_search_parser_and_18_channel_manifest(self) -> None:
         from douyin.src.douyin_client import TikHubClient
 
-        # 1. Đủ 18 kênh trong manifest gồm 5 kênh mới chốt
+        # 1. Đủ 12 kênh sạch trong manifest (đã loại kênh nhàm/Blue-V/luật, gồm 5 kênh mới chốt + ghim sẵn sec_user_id 乡野小狗狗)
         names = [c["name"] for c in self.settings.channels_cfg["channels"]]
-        self.assertEqual(len(names), 18)
+        self.assertEqual(len(names), 12)
         for new_ch in ("乡野小狗狗", "金子闪电大明叔", "酸奶味的团子", "八爪鱼先生", "周大签"):
             self.assertIn(new_ch, names)
+        for dropped in ("李想要理想", "洁事帮", "蜂鸟快洁", "大漠叔叔", "阿星探店"):
+            self.assertNotIn(dropped, names)
 
         # 2. Parse được mọi cấu trúc lồng sâu của TikHub fetch_user_search (business_data, data[].user_list, JSON string)
         client = TikHubClient(self.settings)
@@ -702,9 +704,9 @@ class DouyinPipelineTest(unittest.TestCase):
         with self.assertRaises(BudgetExceededError):
             client._request_json("GET", "/api/v1/douyin/billboard/fetch_content_tag", billable=True)
 
-        # 4. Đủ 18 kênh tủ active trong seed_channels.yaml (6 sáng / 6 trưa / 6 chiều)
+        # 4. Đủ 12 kênh tủ active trong seed_channels.yaml (4 sáng / 4 trưa / 4 chiều)
         active_channels = [c for c in (self.settings.channels_cfg.get("channels") or []) if c.get("active")]
-        self.assertEqual(len(active_channels), 18)
+        self.assertEqual(len(active_channels), 12)
 
         # 5. Video từ kênh chỉ định (`source_kind="channel"`) BỎ lọc chấm điểm gắt — ngắn 12s, 0 tim, 60 ngày vẫn eligible=True!
         ch_vid = {
