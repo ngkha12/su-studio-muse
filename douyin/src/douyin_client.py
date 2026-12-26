@@ -959,7 +959,7 @@ class TikHubClient:
         self,
         sec_user_id: str,
         *,
-        count: int = 10,
+        count: int = 20,
         niche: str = "series",
         mode: str = "latest",
         sort_type: int = 0,

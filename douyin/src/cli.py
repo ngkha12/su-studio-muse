@@ -371,7 +371,7 @@ def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dic
                 consecutive_misses = 0
                 vids = client.fetch_user_posts(
                     sec_uid,
-                    count=int(ch_count_ov or ch.get("max_videos", 8)),
+                    count=int(ch_count_ov or ch.get("max_videos", 20)),
                     niche=str(ch.get("niche") or niche),
                     mode=ch_mode,
                     sort_type=ch_sort,

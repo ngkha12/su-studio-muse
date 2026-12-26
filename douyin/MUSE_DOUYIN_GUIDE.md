@@ -110,7 +110,7 @@ Toàn bộ 15 kênh đã ghim sẵn `sec_user_id` trong file cấu hình — **t
 | `channel_names` | `["tên kênh 1", ...]` | `[]` | Kéo đích danh 1 hoặc vài kênh trong `seed_channels.yaml` |
 | `channel_mode` | `"latest"` · `"older"` | `"latest"` | `"latest"` (`max_cursor=0`) hoặc `"older"` (đào tập cũ hơn) |
 | `channel_sort` | `0` (`"latest"`) · `1` (`"hot"`) | `0` | Sắp theo mới nhất (`0`) hoặc hot nhất mọi thời đại (`1`) |
-| `channel_count` | `1..20` | `10` *(hoặc `--count`)* | Số video kéo mỗi kênh trong 1 request |
+| `channel_count` | `1..20` | `20` *(mặc định tối đa/req)* | Số video kéo mỗi kênh trong 1 request |
 | `max_cursor` | chuỗi số (vd `"1734512000000"`) | `null` | Ép mốc con trỏ phân trang thủ công |
 | `reset_cursor` | `true` / `false` | `false` | Đặt lại con trỏ đào tập cũ của kênh về đầu (`0`) |
 | `top_n` | số nguyên | `8` | Số video đẩy lên Telegram sau lượt quét |
