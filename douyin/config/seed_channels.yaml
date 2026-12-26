@@ -37,6 +37,14 @@ channels:
     active: true
 
   # === ĐỢT TRƯA (noon · 13:00): Vlog đồng quê / đời sống / Ẩm thực đường phố ===
+  - name: "邻家雨妹子"
+    query: "邻家雨妹子"
+    niche: "countryside_food_vlog"
+    slot: "noon"
+    sec_user_id: "MS4wLjABAAAAzOoOhkUhY_9RZWfJyEje5szWL3qucX_zt_7zwPzBPaA"
+    max_videos: 10
+    active: true
+
   - name: "金子闪电大明叔"
     query: "金子闪电大明叔"
     niche: "countryside_vlog"
