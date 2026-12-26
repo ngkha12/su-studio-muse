@@ -265,18 +265,14 @@ def translate_and_compress_segments(
 
 
 def synthesize_draft_voice(segments: list[dict[str, Any]], out_mp3: Path, voice: str) -> Optional[Path]:
-    """Tạo bản nháp giọng đọc tiếng Việt miễn phí bằng Edge-TTS để Muse AI nghe đối chiếu nhịp nói."""
+    """Tạo bản nháp giọng đọc tiếng Việt miễn phí bằng Edge-TTS (hỗ trợ proxy/system CA trên VM)."""
     full_text = " ".join(str(s.get("text_vi") or "").strip() for s in segments if s.get("text_vi")).strip()
     if not full_text:
         return None
     try:
-        import edge_tts  # type: ignore
+        from .studio_editor import run_edge_tts_to_file
 
-        async def _run() -> None:
-            communicate = edge_tts.Communicate(full_text, voice)
-            await communicate.save(str(out_mp3))
-
-        asyncio.run(_run())
+        run_edge_tts_to_file(full_text, out_mp3, voice=voice)
         return out_mp3 if out_mp3.exists() and out_mp3.stat().st_size > 1000 else None
     except Exception:
         return None

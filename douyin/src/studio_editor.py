@@ -12,10 +12,13 @@ import array
 import asyncio
 import json
 import math
+import os
 from pathlib import Path
 import random
 import re
 import shutil
+import socket
+import ssl
 import subprocess
 from typing import Any, Optional
 import unicodedata
@@ -267,9 +270,61 @@ def build_default_edit_spec(
                     }
                 )
 
+    # Tính transform sơ bộ từ video gốc -> 1080x1920 để pre-convert toàn bộ gợi ý OCR sang tọa độ đầu ra 1080x1920 dễ chỉnh tay!
+    src_w, src_h, _ = _probe_video_geometry(src_mp4)
+    init_tf = _compute_canvas_transform(src_w, src_h, 1080, 1920, fit_mode="preserve", zoom=1.0)
+    default_ocr_style = merge_textbox_style(
+        ocr_data.get("textbox_style") if isinstance(ocr_data.get("textbox_style"), dict) else None
+    )
+
+    def _to_editable_box(raw_b: dict[str, Any]) -> dict[str, Any]:
+        tb = _transform_box_to_canvas({**raw_b, "coord_space": "source"}, init_tf)
+        return {
+            "enabled": True,
+            "coord_space": "output",
+            "x": int(tb["x"]),
+            "y": int(tb["y"]),
+            "w": int(tb["w"]),
+            "h": int(tb["h"]),
+            "x2": int(tb["x2"]),
+            "y2": int(tb["y2"]),
+            "font_size": default_ocr_style.get("font_size", 36),
+            "wrap": bool(default_ocr_style.get("wrap", False)),
+            "auto_expand_width": bool(default_ocr_style.get("auto_expand_width", True)),
+            "text_vi": str(raw_b.get("text_vi") or ""),
+            "source_text": str(raw_b.get("source_text") or ""),
+        }
+
+    # Gợi ý OCR ban đầu (biên tập chỉnh tay thoải mái x, y, w, h, font_size, wrap trên từng câu!)
+    ocr_per_cue_raw = list(ocr_data.get("per_cue_boxes") or [])
+    ocr_by_id = {c.get("id"): c for c in ocr_per_cue_raw}
+    fallback_sub_zone = ocr_data.get("subtitle_zone_box") if isinstance(ocr_data.get("subtitle_zone_box"), dict) else None
+
+    for idx, cue in enumerate(cues):
+        matched = ocr_by_id.get(cue.get("id")) or (ocr_per_cue_raw[idx] if idx < len(ocr_per_cue_raw) else None)
+        raw_list = (
+            (matched.get("cover_boxes") or ([matched["cover_box"]] if matched.get("cover_box") else []))
+            if isinstance(matched, dict)
+            else []
+        )
+        if raw_list:
+            editable_boxes = [_to_editable_box(b) for b in raw_list if isinstance(b, dict)]
+            if len(editable_boxes) == 1:
+                cue["box"] = editable_boxes[0]
+            elif editable_boxes:
+                cue["boxes"] = editable_boxes
+        elif fallback_sub_zone:
+            cue["box"] = _to_editable_box(fallback_sub_zone)
+        else:
+            cue.setdefault("box", None)
+
+    editable_static_boxes = [
+        _to_editable_box(sb) for sb in (ocr_data.get("red_box_covers") or []) if isinstance(sb, dict)
+    ]
+
     bgm_wav = bundle_dir / "bgm.wav"
     spec: dict[str, Any] = {
-        "version": "1.0",
+        "version": "1.1",
         "target": target_label or str(meta.get("short_code") or bundle_dir.name),
         "source_video": str(src_mp4),
         "bgm_wav": str(bgm_wav) if bgm_wav.exists() else None,
@@ -304,12 +359,12 @@ def build_default_edit_spec(
             "sfx_events": [],             # [{"at": 0.3, "sfx": "memes/vine_boom", "volume": 0.55}]
         },
         "ocr_mask": {
-            "enabled": True,              # Mặc định BẬT che chữ cháy gốc bằng OCR row-by-row
+            "enabled": True,              # OCR chỉ là gợi ý ban đầu; biên tập chỉnh tay từng hộp ở cues[].box hoặc static_boxes[]
             "mode": "auto",               # auto | custom | off
-            "style": merge_textbox_style(ocr_data.get("textbox_style") if isinstance(ocr_data.get("textbox_style"), dict) else None),
-            "static_boxes": list(ocr_data.get("red_box_covers") or []),
-            "per_cue_enabled": bool(ocr_data.get("per_cue_boxes")),
-            "per_cue_boxes": list(ocr_data.get("per_cue_boxes") or []),
+            "style": default_ocr_style,
+            "static_boxes": editable_static_boxes,
+            "per_cue_enabled": True,
+            "per_cue_boxes": ocr_per_cue_raw,
         },
         "subtitles": {
             "enabled": True,
@@ -319,9 +374,10 @@ def build_default_edit_spec(
             "text_color": "#111827",
             "border_radius_px": 16,
             "font_family": "BeVietnamPro-ExtraBold",
-            "font_size": 44,
+            "font_size": 40,              # Cỡ chữ cố định đồng đều mọi câu
+            "wrap": False,                # False = giữ 1 dòng gọn (tự mở rộng hộp nếu cần); True = cho phép xuống dòng
             "y_pct": 0.78,
-            "max_width_pct": 0.86,
+            "max_width_pct": 0.90,
             "avoid_duplicate_when_ocr_active": True,
         },
         "header_banner": {
@@ -399,46 +455,143 @@ def _format_atempo_chain(factor: float) -> str:
     return ",".join(parts)
 
 
+def _build_edge_tts_ssl_context() -> ssl.SSLContext:
+    """Tạo SSLContext chuẩn kết hợp kho chứng chỉ hệ thống + proxy CA bundle (fix lỗi certifi bỏ qua CA của proxy VM)."""
+    ctx = ssl.create_default_context()
+    ca_candidates = [
+        os.getenv("SSL_CERT_FILE"),
+        os.getenv("REQUESTS_CA_BUNDLE"),
+        os.getenv("CURL_CA_BUNDLE"),
+        os.getenv("NODE_EXTRA_CA_CERTS"),
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+        "/etc/ssl/cert.pem",
+    ]
+    try:
+        import certifi  # type: ignore
+
+        ca_candidates.append(certifi.where())
+    except Exception:
+        pass
+    for ca_file in ca_candidates:
+        if ca_file and Path(ca_file).is_file():
+            try:
+                ctx.load_verify_locations(cafile=ca_file)
+            except Exception:
+                continue
+    return ctx
+
+
+def _detect_proxy_url() -> Optional[str]:
+    for key in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        val = (os.getenv(key) or "").strip()
+        if val:
+            return val
+    return None
+
+
+def run_edge_tts_to_file(
+    text: str,
+    out_mp3: Path,
+    *,
+    voice: str,
+    rate: str = "+0%",
+    pitch: str = "+0Hz",
+) -> Path:
+    """Chạy Edge-TTS chịu lỗi SSL/proxy trên VM (nạp system CA bundle + IPv4 + thử qua proxy rồi thử direct)."""
+    import aiohttp  # type: ignore
+    import edge_tts  # type: ignore
+    import edge_tts.communicate as edge_comm  # type: ignore
+
+    clean_text = " ".join(str(text or "").split())
+    ssl_ctx = _build_edge_tts_ssl_context()
+    env_proxy = _detect_proxy_url()
+
+    # Thử 1: qua proxy env (nếu có) với system CA bundle; Thử 2: kết nối trực tiếp không proxy (phòng proxy chặn wss://)
+    proxy_attempts: list[Optional[str]] = [env_proxy, None] if env_proxy else [None]
+    last_err: Optional[Exception] = None
+
+    orig_ssl_ctx = getattr(edge_comm, "SSL_CTX", None)
+    try:
+        edge_comm.SSL_CTX = ssl_ctx
+        for proxy_url in proxy_attempts:
+            try:
+                async def _save(px: Optional[str]) -> None:
+                    connector = aiohttp.TCPConnector(family=socket.AF_INET, ssl=ssl_ctx)
+                    try:
+                        comm = edge_tts.Communicate(
+                            clean_text,
+                            voice=voice,
+                            rate=rate,
+                            pitch=pitch,
+                            connector=connector,
+                            proxy=px,
+                            connect_timeout=15,
+                            receive_timeout=60,
+                        )
+                        await comm.save(str(out_mp3))
+                    finally:
+                        await connector.close()
+
+                asyncio.run(_save(proxy_url))
+                if out_mp3.exists() and out_mp3.stat().st_size > 200:
+                    return out_mp3
+            except Exception as exc:
+                last_err = exc
+                continue
+    finally:
+        if orig_ssl_ctx is not None:
+            edge_comm.SSL_CTX = orig_ssl_ctx
+
+    raise RuntimeError(f"Edge-TTS lỗi kết nối ({voice}): {last_err}")
+
+
 def _synthesize_cue_to_wav(
     text: str,
     voice_id: str,
     out_wav: Path,
     *,
     speed_mult: float = 1.15,
+    warnings_out: Optional[list[str]] = None,
 ) -> Path:
-    """Sinh 1 câu thoại tiếng Việt ra WAV chuẩn 44.1kHz stereo bằng đúng 6 Persona Threads (Edge-TTS / gTTS)."""
+    """Sinh 1 câu thoại tiếng Việt ra WAV chuẩn 44.1kHz stereo bằng đúng 6 Persona Threads (Edge-TTS proxy-safe / gTTS)."""
     persona = STUDIO_VOICE_PERSONAS.get(voice_id) or STUDIO_VOICE_PERSONAS["nam_hong_bien"]
     raw_mp3 = out_wav.with_suffix(".raw.mp3")
     engine = persona["engine"]
     clean_text = " ".join(str(text or "").split())
 
     def _run_edge() -> None:
-        import edge_tts  # type: ignore
-
         base_pct = int(persona.get("rate_offset_pct", 0))
         extra_pct = int(round((float(speed_mult) - 1.0) * 100))
         total_pct = max(-35, min(60, base_pct + extra_pct))
         rate_str = f"{total_pct:+d}%"
         pitch_str = str(persona.get("pitch") or "+0Hz")
         edge_voice = str(persona.get("edge_voice") or "vi-VN-NamMinhNeural")
+        run_edge_tts_to_file(clean_text, raw_mp3, voice=edge_voice, rate=rate_str, pitch=pitch_str)
 
-        async def _save() -> None:
-            comm = edge_tts.Communicate(clean_text, voice=edge_voice, rate=rate_str, pitch=pitch_str)
-            await comm.save(str(raw_mp3))
+    def _run_gtts() -> None:
+        from gtts import gTTS  # type: ignore
 
-        asyncio.run(_save())
+        gTTS(text=clean_text, lang="vi", slow=False).save(str(raw_mp3))
 
     used_gtts = False
     if engine == "gtts":
         try:
-            from gtts import gTTS  # type: ignore
-
-            gTTS(text=clean_text, lang="vi", slow=False).save(str(raw_mp3))
+            _run_gtts()
             used_gtts = True
-        except Exception:
+        except Exception as exc:
+            if warnings_out is not None:
+                warnings_out.append(f"gTTS lỗi ({exc}) -> chuyển sang Edge-TTS")
             _run_edge()
     else:
-        _run_edge()
+        try:
+            _run_edge()
+        except Exception as exc:
+            # Chỉ fallback gTTS sau khi đã thử đủ system CA + proxy + direct
+            if warnings_out is not None:
+                warnings_out.append(f"Edge-TTS {voice_id} lỗi ({str(exc)[:140]}) -> fallback gTTS")
+            _run_gtts()
+            used_gtts = True
 
     # Chuẩn hóa sang WAV 44.1kHz stereo (nếu gTTS thì áp speed_mult qua atempo)
     af_parts = ["silenceremove=start_periods=1:start_threshold=-45dB:stop_periods=-1:stop_duration=0.12:stop_threshold=-45dB"]
@@ -671,19 +824,73 @@ def _prepare_video_base(
     return dst_mp4, new_dur or src_dur, transform
 
 
+def _compute_canvas_transform(
+    src_w: int,
+    src_h: int,
+    out_w: int,
+    out_h: int,
+    *,
+    fit_mode: str = "preserve",
+    zoom: float = 1.0,
+) -> dict[str, Any]:
+    if fit_mode == "cover":
+        scale_f = max(out_w / max(src_w, 1), out_h / max(src_h, 1)) * zoom
+        scaled_w, scaled_h = src_w * scale_f, src_h * scale_f
+    else:
+        scale_f = min(out_w / max(src_w, 1), out_h / max(src_h, 1)) * zoom
+        scaled_w, scaled_h = src_w * scale_f, src_h * scale_f
+    return {
+        "src_w": src_w,
+        "src_h": src_h,
+        "out_w": out_w,
+        "out_h": out_h,
+        "scale": scale_f,
+        "off_x": (out_w - scaled_w) / 2.0,
+        "off_y": (out_h - scaled_h) / 2.0,
+    }
+
+
 def _transform_box_to_canvas(box: dict[str, Any], tf: dict[str, Any]) -> dict[str, Any]:
-    """Quy đổi tọa độ khung OCR từ độ phân giải video gốc sang khung thành phẩm 1080x1920."""
-    sc = float(tf["scale"])
-    ox = float(tf["off_x"])
-    oy = float(tf["off_y"])
+    """Quy đổi tọa độ textbox sang khung 1080x1920 — hỗ trợ 3 kiểu: output px (chỉnh tay), pct (%), và source px (OCR gốc)."""
     ow = int(tf["out_w"])
     oh = int(tf["out_h"])
-    nx1 = max(0, min(ow - 2, int(round(float(box["x"]) * sc + ox))))
-    ny1 = max(0, min(oh - 2, int(round(float(box["y"]) * sc + oy))))
-    nx2 = max(nx1 + 2, min(ow, int(round(float(box["x2"]) * sc + ox))))
-    ny2 = max(ny1 + 2, min(oh, int(round(float(box["y2"]) * sc + oy))))
+    coord_space = str(box.get("coord_space") or "").strip().lower()
+
+    if coord_space == "pct" or ("x_pct" in box and "x" not in box):
+        nx1 = max(0, min(ow - 2, int(round(float(box.get("x_pct", 0.08)) * ow))))
+        ny1 = max(0, min(oh - 2, int(round(float(box.get("y_pct", 0.75)) * oh))))
+        nw = max(2, int(round(float(box.get("w_pct", 0.84)) * ow)))
+        nh = max(2, int(round(float(box.get("h_pct", 0.045)) * oh)))
+        nx2 = min(ow, nx1 + nw)
+        ny2 = min(oh, ny1 + nh)
+    elif coord_space == "output":
+        # Đã ở tọa độ khung đầu ra 1080x1920 do biên tập chỉnh tay -> TUYỆT ĐỐI không nhân scale lần 2!
+        nx1 = max(0, min(ow - 2, int(round(float(box.get("x", 0))))))
+        ny1 = max(0, min(oh - 2, int(round(float(box.get("y", 0))))))
+        if "w" in box and box["w"] is not None:
+            nx2 = max(nx1 + 2, min(ow, nx1 + int(round(float(box["w"])))))
+        else:
+            nx2 = max(nx1 + 2, min(ow, int(round(float(box.get("x2", nx1 + 200))))))
+        if "h" in box and box["h"] is not None:
+            ny2 = max(ny1 + 2, min(oh, ny1 + int(round(float(box["h"])))))
+        else:
+            ny2 = max(ny1 + 2, min(oh, int(round(float(box.get("y2", ny1 + 60))))))
+    else:
+        sc = float(tf["scale"])
+        ox = float(tf["off_x"])
+        oy = float(tf["off_y"])
+        rx1 = float(box.get("x", 0))
+        ry1 = float(box.get("y", 0))
+        rx2 = float(box["x2"]) if "x2" in box and box["x2"] is not None else (rx1 + float(box.get("w", 200)))
+        ry2 = float(box["y2"]) if "y2" in box and box["y2"] is not None else (ry1 + float(box.get("h", 60)))
+        nx1 = max(0, min(ow - 2, int(round(rx1 * sc + ox))))
+        ny1 = max(0, min(oh - 2, int(round(ry1 * sc + oy))))
+        nx2 = max(nx1 + 2, min(ow, int(round(rx2 * sc + ox))))
+        ny2 = max(ny1 + 2, min(oh, int(round(ry2 * sc + oy))))
+
     return {
         **box,
+        "coord_space": "output",
         "x": nx1,
         "y": ny1,
         "x2": nx2,
@@ -801,17 +1008,27 @@ def _draw_subtitle_pill(
 
     style_kind = str(cfg.get("style") or "pill").lower()
     font_family = str(cfg.get("font_family") or "BeVietnamPro-ExtraBold")
-    cur_sz = int(cfg.get("font_size") or 44)
-    max_w = int(round(w * float(cfg.get("max_width_pct", 0.86))))
+    cur_sz = int(cfg.get("font_size") or 40)
+    allow_wrap = bool(cfg.get("wrap", False))
+    max_w = int(round(w * float(cfg.get("max_width_pct", 0.90))))
     pad_x, pad_y = 24, 14
     inner_w = max_w - 2 * pad_x
 
     font = _load_font(font_family, cur_sz)
-    lines = _wrap_text_lines(draw, clean, font, inner_w)
-    while len(lines) > 3 and cur_sz > 24:
-        cur_sz -= 2
-        font = _load_font(font_family, cur_sz)
+    if not allow_wrap:
+        # Giữ cố định 1 dòng gọn gàng (chỉ co nhẹ cỡ chữ nếu chạm trần 90% chiều rộng màn hình)
+        lines = [clean]
+        tb_single = draw.textbbox((0, 0), clean, font=font)
+        while (tb_single[2] - tb_single[0]) > inner_w and cur_sz > 20:
+            cur_sz -= 2
+            font = _load_font(font_family, cur_sz)
+            tb_single = draw.textbbox((0, 0), clean, font=font)
+    else:
         lines = _wrap_text_lines(draw, clean, font, inner_w)
+        while len(lines) > 3 and cur_sz > 22:
+            cur_sz -= 2
+            font = _load_font(font_family, cur_sz)
+            lines = _wrap_text_lines(draw, clean, font, inner_w)
 
     spacing = max(6, int(cur_sz * 0.24))
     bbs = [draw.textbbox((0, 0), ln, font=font) for ln in lines]
@@ -991,6 +1208,7 @@ def render_studio_video(
         dub_events: list[tuple[float, Path, float]] = []
         sfx_events: list[tuple[float, Path, float]] = []
         voices_used: list[dict[str, Any]] = []
+        voice_warnings: list[str] = []
         seq_cursor = 0.0
 
         # SFX rời do biên tập đặt theo giây
@@ -1038,7 +1256,7 @@ def render_studio_video(
                 continue
 
             cue_wav = tmp_dir / f"cue_{idx:03d}.wav"
-            _synthesize_cue_to_wav(txt, vid, cue_wav, speed_mult=voice_speed)
+            _synthesize_cue_to_wav(txt, vid, cue_wav, speed_mult=voice_speed, warnings_out=voice_warnings)
             raw_dur = _wav_duration(cue_wav)
 
             if sync_mode == "sequential":
@@ -1073,19 +1291,26 @@ def render_studio_video(
                 }
             )
 
-        # 3. Ghép ảnh Overlay (Lớp tĩnh: Header Banner + OCR tĩnh + Watermark; Lớp động: OCR từng câu + Phụ đề)
+        # 3. Ghép ảnh Overlay (Ưu tiên tuyệt đối hộp chỉnh tay của biên tập trên từng cue/static_boxes -> OCR chỉ là gợi ý!)
         overlays: list[tuple[Path, Optional[float], Optional[float]]] = []
         ocr_enabled = bool(ocr_cfg.get("enabled", True)) and str(ocr_cfg.get("mode") or "auto").lower() != "off"
-        use_per_cue_ocr = ocr_enabled and bool(ocr_cfg.get("per_cue_enabled")) and any(
-            isinstance(c.get("cover_box"), dict) for c in per_cue_ocr
+        has_manual_cue_boxes = any(
+            isinstance(c.get("box"), dict) or bool(c.get("boxes"))
+            for c in clean_cues
+        )
+        use_per_cue_ocr = ocr_enabled and (
+            has_manual_cue_boxes
+            or (bool(ocr_cfg.get("per_cue_enabled")) and any(isinstance(c.get("cover_box"), dict) for c in per_cue_ocr))
         )
 
-        # Lớp tĩnh (toàn video)
+        # Lớp tĩnh (toàn video): chỉ vẽ các static_box còn bật (enabled != False)
         static_canvas = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
         has_static_draw = False
         scaled_static_ocr: list[dict[str, Any]] = []
-        if ocr_enabled and not use_per_cue_ocr and static_ocr_boxes:
+        if ocr_enabled and static_ocr_boxes and (not use_per_cue_ocr or str(ocr_cfg.get("mode") or "").lower() == "custom"):
             for sb in static_ocr_boxes:
+                if not isinstance(sb, dict) or sb.get("enabled") is False:
+                    continue
                 tb = _transform_box_to_canvas(sb, tf)
                 scaled_static_ocr.append(tb)
                 static_canvas = _draw_rounded_textbox_on_image(
@@ -1105,7 +1330,7 @@ def render_studio_video(
             static_canvas.save(static_png)
             overlays.append((static_png, None, None))
 
-        # Lớp động từng câu (per-cue OCR + phụ đề Việt tự né hộp OCR)
+        # Lớp động từng câu: Ưu tiên tuyệt đối cue["box"]/cue["boxes"] do biên tập chỉnh tay -> fallback OCR gợi ý
         ocr_cue_by_id = {c.get("id"): c for c in per_cue_ocr}
         sub_enabled = bool(sub_cfg.get("enabled", True))
         avoid_dup = bool(sub_cfg.get("avoid_duplicate_when_ocr_active", True))
@@ -1121,18 +1346,48 @@ def render_studio_video(
             active_ocr_boxes: list[dict[str, Any]] = list(scaled_static_ocr)
             ocr_printed_text = False
 
-            if use_per_cue_ocr:
-                matched_ocr = ocr_cue_by_id.get(cue.get("id")) or (per_cue_ocr[idx] if idx < len(per_cue_ocr) else None)
-                if matched_ocr and (matched_ocr.get("cover_boxes") or matched_ocr.get("cover_box")):
-                    raw_cboxes = matched_ocr.get("cover_boxes") or [matched_ocr["cover_box"]]
-                    scaled_cboxes = [_transform_box_to_canvas(cb, tf) for cb in raw_cboxes if isinstance(cb, dict)]
-                    if scaled_cboxes:
-                        row_texts = _split_text_across_rows(txt, scaled_cboxes)
-                        for cb, rtxt in zip(scaled_cboxes, row_texts):
-                            cue_canvas = _draw_rounded_textbox_on_image(cue_canvas, cb, rtxt, ocr_style)
-                        active_ocr_boxes.extend(scaled_cboxes)
-                        drew_any = True
-                        ocr_printed_text = bool(txt)
+            if use_per_cue_ocr and not cue.get("hide_box"):
+                manual_raw: list[dict[str, Any]] = []
+                if isinstance(cue.get("boxes"), list) and cue["boxes"]:
+                    manual_raw = [b for b in cue["boxes"] if isinstance(b, dict) and b.get("enabled") is not False]
+                elif isinstance(cue.get("box"), dict) and cue["box"].get("enabled") is not False:
+                    manual_raw = [cue["box"]]
+
+                if manual_raw:
+                    # Hộp chỉnh tay (mặc định coord_space='output' nếu biên tập không ghi)
+                    scaled_cboxes = [
+                        _transform_box_to_canvas(
+                            {**mb, "coord_space": mb.get("coord_space") or ("pct" if ("x_pct" in mb and "x" not in mb) else "output")},
+                            tf,
+                        )
+                        for mb in manual_raw
+                    ]
+                else:
+                    matched_ocr = ocr_cue_by_id.get(cue.get("id")) or (per_cue_ocr[idx] if idx < len(per_cue_ocr) else None)
+                    raw_cboxes = (
+                        (matched_ocr.get("cover_boxes") or ([matched_ocr["cover_box"]] if matched_ocr.get("cover_box") else []))
+                        if isinstance(matched_ocr, dict)
+                        else []
+                    )
+                    scaled_cboxes = [
+                        _transform_box_to_canvas({**cb, "coord_space": cb.get("coord_space") or "source"}, tf)
+                        for cb in raw_cboxes
+                        if isinstance(cb, dict)
+                    ]
+
+                if scaled_cboxes:
+                    if len(scaled_cboxes) == 1:
+                        row_texts = [str(scaled_cboxes[0].get("text_vi") or txt)]
+                    else:
+                        row_texts = [
+                            str(cb.get("text_vi") or rtxt)
+                            for cb, rtxt in zip(scaled_cboxes, _split_text_across_rows(txt, scaled_cboxes))
+                        ]
+                    for cb, rtxt in zip(scaled_cboxes, row_texts):
+                        cue_canvas = _draw_rounded_textbox_on_image(cue_canvas, cb, rtxt, ocr_style)
+                    active_ocr_boxes.extend(scaled_cboxes)
+                    drew_any = True
+                    ocr_printed_text = bool(any(r.strip() for r in row_texts))
 
             if sub_enabled and txt and not (avoid_dup and ocr_printed_text):
                 cue_canvas = _draw_subtitle_pill(cue_canvas, txt, sub_cfg, avoid_boxes=active_ocr_boxes)
@@ -1270,6 +1525,7 @@ def render_studio_video(
             "voice_mode": voice_mode,
             "cues_rendered": len(voices_used),
             "voices_used": voices_used,
+            "voice_warnings": voice_warnings,
             "ocr_boxes_applied": len(scaled_static_ocr) + (len(per_cue_ocr) if use_per_cue_ocr else 0),
             "audio_ducking": duck_on,
             "extra_bgm": str(extra_bgm_path.name) if extra_bgm_path else None,

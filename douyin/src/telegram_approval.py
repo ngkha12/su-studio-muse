@@ -69,130 +69,172 @@ def send_message(
     return data
 
 
+def _format_pub_date(raw: Any) -> str:
+    """Định dạng ngày đăng gọn (dd/mm/yyyy) theo giờ Việt Nam."""
+    if not raw:
+        return "?"
+    s = str(raw).strip()
+    try:
+        from datetime import datetime, timedelta, timezone
+
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(timezone(timedelta(hours=7)))
+        return dt.strftime("%d/%m/%Y")
+    except Exception:
+        return s[:10] if len(s) >= 10 else s
+
+
+def _format_duration_short(dur: Any) -> str:
+    if dur is None or dur == "":
+        return "?"
+    sec = max(0, int(round(float(dur))))
+    if sec >= 60:
+        return f"{sec // 60}:{sec % 60:02d}"
+    return f"{sec}s"
+
+
+def _probe_mp4_dims(video_path: Path) -> tuple[int, int, float]:
+    """Đọc chính xác width, height (kể cả rotation) và duration của MP4 bằng ffprobe để Telegram giữ nguyên ratio 9:16."""
+    try:
+        proc = subprocess.run(
+            [
+                "ffprobe", "-v", "error",
+                "-select_streams", "v:0",
+                "-show_entries", "stream=width,height:stream_tags=rotate:stream_side_data=rotation:format=duration",
+                "-of", "json",
+                str(video_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        data = json.loads(proc.stdout or "{}")
+        st = (data.get("streams") or [{}])[0]
+        w = int(st.get("width") or 0)
+        h = int(st.get("height") or 0)
+        rot = 0
+        tags = st.get("tags") or {}
+        if tags.get("rotate"):
+            rot = abs(int(float(tags["rotate"]))) % 360
+        for sd in st.get("side_data_list") or []:
+            if isinstance(sd, dict) and sd.get("rotation") is not None:
+                rot = abs(int(float(sd["rotation"]))) % 360
+        if rot in (90, 270) and w and h:
+            w, h = h, w
+        dur = float((data.get("format") or {}).get("duration") or 0.0)
+        return w, h, dur
+    except Exception:
+        return 0, 0, 0.0
+
+
 def format_video_review_caption(v: dict[str, Any], *, index: int = 1, total: int = 1, trimmed_preview: bool = False) -> str:
-    """Tạo caption ngắn gọn cho từng thẻ video preview trên Telegram (dưới ngưỡng 1024 ký tự)."""
+    """Thông báo Telegram siêu gọn: Kênh · Nội dung (tiếng Việt) · Ngày đăng · Thời lượng · Mã."""
     code = str(v.get("short_code") or v.get("aweme_id"))
-    title_vi = _short(v.get("summary_vi") or v.get("title") or "Không có tiêu đề", 150)
-    author = _short(v.get("author_name") or "creator", 28)
-    followers = int(v.get("author_followers") or 0)
-    digg = int(v.get("latest_digg_count") or 0)
-    share = int(v.get("latest_share_count") or 0)
-    comment = int(v.get("latest_comment_count") or 0)
-    lfr = float(v.get("low_fan_ratio") or 0.0)
-    dur = v.get("duration_seconds")
-    dur_label = f"{dur}s" if dur else "?"
+    title_vi = _short(v.get("summary_vi") or v.get("title") or "Không có tiêu đề", 140)
+    author = _short(v.get("author_name") or "creator", 32)
+    pub_date = _format_pub_date(v.get("published_at"))
+    dur_label = _format_duration_short(v.get("duration_seconds"))
     url = str(v.get("share_url") or "")
 
-    badges: list[str] = []
-    if v.get("_breakout"):
-        badges.append("🚀 Bùng nổ lại")
-    if lfr >= 0.5:
-        badges.append("🔥 Low-Fan")
-    if float(v.get("deep_engage_ratio") or 0) >= 0.12:
-        badges.append("💎 Share cao")
-    if float(v.get("velocity_1h") or 0) >= 500:
-        badges.append("⚡ Vọt 1h")
-    badge_line = f" {' · '.join(badges)}" if badges else ""
-
     lines = [
-        f"<b>[{index}/{total}] <code>{html.escape(code)}</code></b> · {dur_label} · Điểm <b>{float(v.get('viral_score') or 0):.0f}</b>{badge_line}",
-        html.escape(title_vi),
-        f"👤 {html.escape(author)} ({followers:,} flw) · ❤️ {digg:,} · 💬 {comment:,} · 🔁 {share:,} · LFR {lfr:.2f}",
+        f"<b>[{index}/{total}] <code>{html.escape(code)}</code></b> · {dur_label} · 📅 {html.escape(pub_date)}",
+        f"👤 <b>{html.escape(author)}</b>",
+        f"📝 {html.escape(title_vi)}",
     ]
     if trimmed_preview:
-        lines.append("<i>ℹ️ Bản preview 60s đầu (video gốc đầy đủ đã lưu trên VM).</i>")
+        lines.append("<i>ℹ️ Bản xem nhanh 60s (video gốc đầy đủ đã lưu trên VM).</i>")
     if url:
-        lines.append(f'<a href="{html.escape(url)}">Link gốc Douyin</a>')
+        lines.append(f'<a href="{html.escape(url)}">Xem gốc</a>')
     return "\n".join(lines)
 
 
 def format_quick_review_message(videos: list[dict[str, Any]], *, window: str = "morning") -> str:
-    """Tạo tin nhắn dạng chữ gọn (chế độ preview_mode='text' hoặc tin mở đầu đợt)."""
-    label_map = {
-        "morning": "ĐỢT SÁNG (24H)",
-        "noon": "ĐỢT TRƯA (1H)",
-        "afternoon": "ĐỢT CHIỀU (1H + 72H)",
-        "hourly": "1 GIỜ QUA",
-        "daily": "24 GIỜ QUA",
-        "weekly": "TUẦN QUA",
-    }
-    label = label_map.get(window, window.upper())
+    """Tin nhắn danh sách duyệt siêu gọn (chế độ text): Kênh · Nội dung · Ngày đăng."""
     lines = [
-        f"🔥 <b>DOUYIN HOT LIST · {html.escape(label)}</b> ({len(videos)} kèo)",
-        "<i>Bấm nút ✅ Duyệt làm dưới video hoặc reply lệnh tay:</i>",
+        f"📋 <b>DOUYIN · {len(videos)} video mới</b>",
         "",
     ]
     for idx, v in enumerate(videos, start=1):
         code = str(v.get("short_code") or v.get("aweme_id"))
-        title = _short(v.get("summary_vi") or v.get("title") or "Không có tiêu đề", 85)
-        author = _short(v.get("author_name") or "creator", 24)
-        followers = int(v.get("author_followers") or 0)
-        digg = int(v.get("latest_digg_count") or 0)
-        share = int(v.get("latest_share_count") or 0)
-        lfr = float(v.get("low_fan_ratio") or 0.0)
-        dur = v.get("duration_seconds") or "?"
+        title = _short(v.get("summary_vi") or v.get("title") or "Không có tiêu đề", 90)
+        author = _short(v.get("author_name") or "creator", 28)
+        pub_date = _format_pub_date(v.get("published_at"))
+        dur_label = _format_duration_short(v.get("duration_seconds"))
         url = str(v.get("share_url") or "")
-        badges = []
-        if v.get("_breakout"):
-            badges.append("🚀Bùng nổ lại")
-        if lfr >= 0.5:
-            badges.append("🔥Low-Fan")
-        if float(v.get("deep_engage_ratio") or 0) >= 0.12:
-            badges.append("💎Share cao")
-        badge_str = f" {' '.join(badges)}" if badges else ""
 
-        lines.append(
-            f"<b>{idx}. <code>{html.escape(code)}</code></b> · {dur}s · Điểm <b>{float(v.get('viral_score') or 0):.0f}</b>{badge_str}"
-        )
+        lines.append(f"<b>{idx}. <code>{html.escape(code)}</code></b> · {dur_label} · 📅 {html.escape(pub_date)} · 👤 {html.escape(author)}")
         lines.append(f"   {html.escape(title)}")
-        lines.append(
-            f"   👤 {html.escape(author)} ({followers:,} flw) · ❤️ {digg:,} · 🔁 {share:,} · LFR {lfr:.2f}"
-        )
         if url:
-            lines.append(f'   <a href="{html.escape(url)}">Xem gốc Douyin</a>')
-        lines.append("")
+            lines.append(f'   <a href="{html.escape(url)}">Xem gốc</a>')
 
     codes_sample = " ".join(str(v.get("short_code")) for v in videos[:2])
-    lines.append(f"✅ Duyệt nhanh: <code>/ok {html.escape(codes_sample)}</code> hoặc <code>/ok all</code>")
-    lines.append(f"⏭️ Bỏ qua: <code>/skip {html.escape(str(videos[0].get('short_code')))}</code>")
+    lines.append("")
+    lines.append(f"✅ Duyệt: <code>/ok {html.escape(codes_sample)}</code> · <code>/ok all</code> | ⏭️ <code>/skip {html.escape(str(videos[0].get('short_code')))}</code>")
     return "\n".join(lines).strip()
 
 
-def _prepare_telegram_mp4(video_path: Path) -> tuple[Path, Optional[Path], bool]:
-    """Đảm bảo video nằm dưới 49MB để gửi Telegram: nén nhẹ trước, nếu clip quá dài thì cắt 60s preview (không sửa file gốc)."""
-    if video_path.stat().st_size <= 47 * 1024 * 1024:
-        return video_path, None, False
+def _prepare_telegram_mp4(
+    video_path: Path,
+    *,
+    force_compress_preview: bool = False,
+) -> tuple[Path, Optional[Path], bool, int, int, float]:
+    """Nén mạnh bản preview gửi Telegram NHƯNG giữ chuẩn tuyệt đối tỷ lệ gốc (9:16, setsar=1) và không đụng file gốc."""
+    orig_w, orig_h, orig_dur = _probe_mp4_dims(video_path)
+    is_portrait = (orig_h > orig_w) if (orig_w and orig_h) else True
 
-    cand = video_path.with_name(f"{video_path.stem}_tg.mp4")
-    res = subprocess.run(
-        [
-            "ffmpeg", "-y", "-i", str(video_path),
-            "-vf", "scale='min(720,iw)':-2",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
-            "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart",
-            str(cand),
-        ],
-        capture_output=True,
-        timeout=240,
-    )
-    if res.returncode == 0 and cand.exists() and cand.stat().st_size <= 49 * 1024 * 1024:
-        return cand, cand, False
+    if not force_compress_preview and video_path.stat().st_size <= 20 * 1024 * 1024 and orig_w and orig_h:
+        return video_path, None, False, orig_w, orig_h, orig_dur
 
-    # Nếu video cực dài (> 10 phút) vẫn vượt 49MB -> cắt 60s đầu làm bản xem thử Telegram
-    res_trim = subprocess.run(
-        [
-            "ffmpeg", "-y", "-i", str(video_path),
-            "-t", "60", "-vf", "scale='min(720,iw)':-2",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
-            "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart",
-            str(cand),
-        ],
-        capture_output=True,
-        timeout=180,
-    )
-    if res_trim.returncode == 0 and cand.exists() and cand.stat().st_size <= 49 * 1024 * 1024:
-        return cand, cand, True
-    return video_path, None, False
+    cand = video_path.with_name(f"{video_path.stem}_tg_preview.mp4")
+
+    def _encode(target_short_side: int, crf: int, audio_br: str, trim_sec: Optional[int] = None) -> bool:
+        if orig_w and orig_h:
+            if is_portrait:
+                tw = min(orig_w, target_short_side)
+                tw = max(2, tw - (tw % 2))
+                th = max(2, int(round(tw * orig_h / orig_w)))
+                th = th - (th % 2)
+            else:
+                th = min(orig_h, target_short_side)
+                th = max(2, th - (th % 2))
+                tw = max(2, int(round(th * orig_w / orig_h)))
+                tw = tw - (tw % 2)
+            vf = f"scale={tw}:{th}:flags=lanczos,setsar=1,format=yuv420p"
+        else:
+            vf = f"scale='min({target_short_side},iw)':-2,setsar=1,format=yuv420p"
+
+        cmd = ["ffmpeg", "-y", "-i", str(video_path)]
+        if trim_sec:
+            cmd.extend(["-t", str(trim_sec)])
+        cmd.extend(
+            [
+                "-vf", vf,
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf),
+                "-c:a", "aac", "-b:a", audio_br,
+                "-movflags", "+faststart",
+                str(cand),
+            ]
+        )
+        res = subprocess.run(cmd, capture_output=True, timeout=300)
+        return res.returncode == 0 and cand.exists() and cand.stat().st_size <= 48 * 1024 * 1024
+
+    # Lượt 1: Nén mạnh 540x960 (giữ nguyên ratio 9:16, ~4-8MB cho clip 3 phút, xem cực nét trên điện thoại!)
+    if _encode(540, crf=30, audio_br="64k"):
+        w, h, d = _probe_mp4_dims(cand)
+        return cand, cand, False, w or orig_w, h or orig_h, d or orig_dur
+
+    # Lượt 2: Nếu video quá dài (>10p) vẫn >48MB -> hạ xuống 360x640 giữ nguyên ratio 9:16
+    if _encode(360, crf=32, audio_br="48k"):
+        w, h, d = _probe_mp4_dims(cand)
+        return cand, cand, False, w or orig_w, h or orig_h, d or orig_dur
+
+    # Lượt 3: Video cực dài -> giữ nguyên ratio 9:16, cắt 60s preview
+    if _encode(540, crf=30, audio_br="64k", trim_sec=60):
+        w, h, d = _probe_mp4_dims(cand)
+        return cand, cand, True, w or orig_w, h or orig_h, d or orig_dur
+
+    return video_path, None, False, orig_w, orig_h, orig_dur
 
 
 def _send_single_review_item(
@@ -207,24 +249,30 @@ def _send_single_review_item(
     code = str(v.get("short_code") or v.get("aweme_id"))
     kb = _review_keyboard(code)
 
-    # Chế độ Video: phát trực tiếp MP4 trong Telegram kèm 2 nút bấm
+    # Chế độ Video: phát trực tiếp MP4 trong Telegram kèm 2 nút bấm (giữ nguyên ratio gốc 9:16!)
     if mode == "video" and v.get("local_dir"):
         mp4 = Path(str(v["local_dir"])) / "source.mp4"
         if mp4.exists() and mp4.stat().st_size > 50_000:
-            upload_path, tmp_file, trimmed = _prepare_telegram_mp4(mp4)
+            upload_path, tmp_file, trimmed, up_w, up_h, up_dur = _prepare_telegram_mp4(mp4, force_compress_preview=True)
             caption = format_video_review_caption(v, index=index, total=total, trimmed_preview=trimmed)
             try:
                 if upload_path.stat().st_size <= 49 * 1024 * 1024:
+                    form_data: dict[str, str] = {
+                        "chat_id": cid,
+                        "caption": caption,
+                        "parse_mode": "HTML",
+                        "supports_streaming": "true",
+                        "reply_markup": json.dumps(kb),
+                    }
+                    if up_w > 0 and up_h > 0:
+                        form_data["width"] = str(up_w)
+                        form_data["height"] = str(up_h)
+                    if up_dur > 0:
+                        form_data["duration"] = str(max(1, int(round(up_dur))))
                     with upload_path.open("rb") as fh, httpx.Client(timeout=180.0) as client:
                         resp = client.post(
                             f"{TELEGRAM_API_BASE}/bot{tok}/sendVideo",
-                            data={
-                                "chat_id": cid,
-                                "caption": caption,
-                                "parse_mode": "HTML",
-                                "supports_streaming": "true",
-                                "reply_markup": json.dumps(kb),
-                            },
+                            data=form_data,
                             files={"video": (upload_path.name, fh, "video/mp4")},
                         )
                         data = resp.json()
@@ -287,17 +335,8 @@ def send_quick_review_list(
             store.update_video_fields(str(v["aweme_id"]), patch)
         return {"sent": len(videos), "mode": "text", "message_ids": msg_ids}
 
-    # Gửi 1 dòng tiêu đề gọn mở đầu đợt
-    label_map = {
-        "morning": "ĐỢT SÁNG · 08:00 (24h + Rising)",
-        "noon": "ĐỢT TRƯA · 13:00 (1h + Rising)",
-        "afternoon": "ĐỢT CHIỀU · 17:00 (1h + 72h)",
-        "weekly": "TỔNG KẾT TUẦN (168h)",
-    }
-    header = (
-        f"🔥 <b>DOUYIN HOT LIST · {html.escape(label_map.get(window, window.upper()))}</b>\n"
-        f"Gửi <b>{len(videos)}</b> kèo ngon nhất — bấm <b>✅ Duyệt làm</b> dưới clip ưng ý để Muse AI tự chạy Tầng 4 → Tầng 5."
-    )
+    # Gửi 1 dòng tiêu đề siêu gọn mở đầu đợt
+    header = f"📋 <b>DOUYIN · {len(videos)} video mới</b>"
     send_message(header, settings, disable_preview=True)
 
     for idx, v in enumerate(videos, start=1):
@@ -532,35 +571,54 @@ def send_preview_video(
     *,
     note: str = "",
 ) -> dict[str, Any]:
-    """Tầng 5: Gửi video thành phẩm sau khi Muse AI biên tập dubbing lên Telegram cho chủ kênh preview."""
+    """Tầng 5: Nén mạnh bản preview giữ nguyên chuẩn ratio gốc 9:16 (kèm width/height/duration) rồi gửi Telegram duyệt."""
     tok, cid = _require_tg(settings)
     if not video_path.exists():
         raise FileNotFoundError(f"Không tìm thấy video: {video_path}")
 
     code = str(video_record.get("short_code") or video_record.get("aweme_id") or "")
-    title = _short(video_record.get("hook_vi") or video_record.get("summary_vi") or video_record.get("title"), 90)
+    author = _short(video_record.get("author_name") or "", 28)
+    pub_date = _format_pub_date(video_record.get("published_at")) if video_record.get("published_at") else ""
+    title = _short(video_record.get("hook_vi") or video_record.get("summary_vi") or video_record.get("title"), 100)
+
+    head_parts = [f"🎬 <b><code>{html.escape(code)}</code></b>"]
+    if author:
+        head_parts.append(f"👤 {html.escape(author)}")
+    if pub_date:
+        head_parts.append(f"📅 {html.escape(pub_date)}")
+
     caption = "\n".join(
         filter(
             None,
             [
-                f"🎬 <b>Thành phẩm Dubbing · <code>{html.escape(code)}</code></b>",
-                html.escape(title) if title else "",
-                html.escape(_short(note, 180)) if note else "",
+                " · ".join(head_parts),
+                f"📝 {html.escape(title)}" if title else "",
+                f"<i>{html.escape(_short(note, 160))}</i>" if note else "",
             ],
         )
     )
 
-    upload_path, tmp_compressed, _ = _prepare_telegram_mp4(video_path)
+    upload_path, tmp_compressed, _, up_w, up_h, up_dur = _prepare_telegram_mp4(
+        video_path,
+        force_compress_preview=True,
+    )
+    form_data: dict[str, str] = {
+        "chat_id": cid,
+        "caption": caption,
+        "parse_mode": "HTML",
+        "supports_streaming": "true",
+    }
+    if up_w > 0 and up_h > 0:
+        form_data["width"] = str(up_w)
+        form_data["height"] = str(up_h)
+    if up_dur > 0:
+        form_data["duration"] = str(max(1, int(round(up_dur))))
+
     try:
         with upload_path.open("rb") as fh, httpx.Client(timeout=180.0) as client:
             resp = client.post(
                 f"{TELEGRAM_API_BASE}/bot{tok}/sendVideo",
-                data={
-                    "chat_id": cid,
-                    "caption": caption,
-                    "parse_mode": "HTML",
-                    "supports_streaming": "true",
-                },
+                data=form_data,
                 files={"video": (upload_path.name, fh, "video/mp4")},
             )
             data = resp.json()

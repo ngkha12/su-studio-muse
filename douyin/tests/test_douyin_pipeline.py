@@ -217,26 +217,22 @@ class DouyinPipelineTest(unittest.TestCase):
             "short_code": "DY-99ABCD",
             "summary_vi": "Mẹo dựng video <cực cuốn>",
             "author_name": "CreatorA",
-            "author_followers": 1500,
-            "latest_digg_count": 4000,
-            "latest_comment_count": 120,
-            "latest_share_count": 700,
-            "low_fan_ratio": 2.66,
-            "deep_engage_ratio": 0.25,
-            "velocity_1h": 950.0,
-            "viral_score": 512.0,
-            "duration_seconds": 35,
+            "published_at": "2026-12-26T09:00:00+07:00",
+            "duration_seconds": 95,
             "share_url": "https://www.douyin.com/video/7450000000000000099",
-            "_breakout": True,
         }
         cap = format_video_review_caption(sample, index=1, total=5)
         self.assertIn("DY-99ABCD", cap)
-        self.assertIn("🚀 Bùng nổ lại", cap)
-        self.assertIn("🔥 Low-Fan", cap)
+        self.assertIn("CreatorA", cap)
+        self.assertIn("26/12/2026", cap)
+        self.assertIn("1:35", cap)
+        self.assertNotIn("LFR", cap)
+        self.assertNotIn("Điểm", cap)
         self.assertNotIn("<cực cuốn>", cap)
 
         msg = format_quick_review_message([sample], window="morning")
-        self.assertIn("ĐỢT SÁNG", msg)
+        self.assertIn("DOUYIN · 1 video mới", msg)
+        self.assertIn("26/12/2026", msg)
         self.assertIn("/ok DY-99ABCD", msg)
 
     def test_srt_writer_and_timestamps(self) -> None:
@@ -545,8 +541,8 @@ class DouyinPipelineTest(unittest.TestCase):
         )
         self.assertTrue(preview_out.exists())
         self.assertEqual(len(red_covers), 1)
-        self.assertEqual(red_covers[0]["x"], 232)
-        self.assertEqual(red_covers[0]["x2"], 848)
+        self.assertEqual(red_covers[0]["x"], 240 - DEFAULT_TEXTBOX_STYLE["pad_x"])
+        self.assertEqual(red_covers[0]["x2"], 840 + DEFAULT_TEXTBOX_STYLE["pad_x"])
 
     def test_ocr_overlap_resolution_spatial_temporal_and_wrapping(self) -> None:
         from PIL import Image
@@ -622,8 +618,12 @@ class DouyinPipelineTest(unittest.TestCase):
         self.assertLess(clean_cues[0]["end"], clean_cues[1]["start"])
         self.assertLess(clean_cues[1]["end"], clean_cues[2]["start"])
 
-        # 6. Hộp nhỏ hẹp (như nhãn cạnh 评论1576) tự co chữ xuống tới 8px để giữ gọn 1 dòng, KHÔNG xén chữ trên/dưới!
-        tiny_box = {"x": 240, "y": 1540, "x2": 360, "y2": 1585, "w": 120, "h": 45, "line_count": 1}
+        # 6. Hộp cố định kích thước (auto_expand_width=False) giữ gọn 1 dòng bên trong khung, KHÔNG tràn pixel;
+        # còn hộp mặc định (auto_expand_width=True, font_size=36) tự mở rộng ngang giữ cố định cỡ chữ!
+        tiny_box = {
+            "x": 240, "y": 1540, "x2": 360, "y2": 1585, "w": 120, "h": 45,
+            "line_count": 1, "auto_expand_width": False, "font_size": None,
+        }
         self.assertEqual(_build_proportional_placeholder(tiny_box, 2), "Nhãn")
         tiny_rendered = _draw_rounded_textbox_on_image(
             Image.new("RGBA", (1080, 1920), (0, 0, 0, 255)),
@@ -792,7 +792,23 @@ class DouyinPipelineTest(unittest.TestCase):
                 },
                 "header_banner": {"enabled": True, "title": "Cơm bò kho thị trấn", "badge": "PHẦN 1"},
                 "cues": [
-                    {"id": 1, "start": 0.2, "end": 1.8, "text_vi": "Phụ đề tiếng Việt kiểm thử phòng dựng"},
+                    {
+                        "id": 1,
+                        "start": 0.2,
+                        "end": 1.8,
+                        "text_vi": "Phụ đề tiếng Việt kiểm thử phòng dựng 1 dòng cố định",
+                        "box": {
+                            "enabled": True,
+                            "coord_space": "output",
+                            "x": 120,
+                            "y": 1440,
+                            "w": 840,
+                            "h": 72,
+                            "font_size": 36,
+                            "wrap": False,
+                            "auto_expand_width": True,
+                        },
+                    },
                 ],
             },
         )
@@ -807,7 +823,28 @@ class DouyinPipelineTest(unittest.TestCase):
         self.assertTrue(Path(manifest["manifest_path"]).exists())
         self.assertTrue(manifest["preview_jpg"] and Path(manifest["preview_jpg"]).exists())
 
-        # 3. Kiểm tra assemble_pcm_timeline tạo WAV đúng độ dài
+        # 3. Kiểm tra nén mạnh preview gửi Telegram GIỮ NGUYÊN CHUẨN RATIO 9:16 (540x960)!
+        from douyin.src.telegram_approval import _prepare_telegram_mp4
+
+        up_path, tmp_tg, trimmed, up_w, up_h, up_dur = _prepare_telegram_mp4(out_mp4, force_compress_preview=True)
+        try:
+            self.assertFalse(trimmed)
+            self.assertEqual(up_w, 540)
+            self.assertEqual(up_h, 960)
+            self.assertAlmostEqual(up_w / up_h, 9.0 / 16.0, places=3)
+            self.assertGreater(up_dur, 1.5)
+        finally:
+            if tmp_tg and tmp_tg.exists():
+                tmp_tg.unlink(missing_ok=True)
+
+        # 4. Kiểm tra SSLContext cho Edge-TTS (nạp CA hệ thống, giữ TLS verification) + assemble_pcm_timeline
+        import ssl
+        from douyin.src.studio_editor import _build_edge_tts_ssl_context
+
+        ctx = _build_edge_tts_ssl_context()
+        self.assertIsInstance(ctx, ssl.SSLContext)
+        self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
+
         pcm_out = bundle_dir / "pcm_test.wav"
         assemble_pcm_timeline([], total_duration=1.5, out_wav=pcm_out)
         self.assertTrue(pcm_out.exists())

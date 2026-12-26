@@ -179,13 +179,14 @@ Chạy tự động trong `predub` / `studio-render`, hoặc gọi riêng để 
 | `text_color` | `"#111827"` | Màu chữ tiếng Việt bên trong hộp |
 | `border_radius_px` | `12` | Độ bo tròn góc hộp (px) |
 | `border_color` / `border_width` | `null` / `0` | Viền hộp tùy chọn (vd `"#E2E8F0"`, `2`) |
-| `pad_x` / `pad_y` | `8` / `4` | Lề ngang & dọc ôm sát khung đỏ OCR (đảm bảo `area_textbox >= area_chữ_cháy`) |
+| `pad_x` / `pad_y` | `16` / `8` | Lề ngang & dọc an toàn che kín hoàn toàn viền chữ Trung hai bên (không bị hở mép) |
 | `min_gap_px` | `2` | Khe hở tối thiểu giữa 2 hộp dòng kế nhau để thuật toán chống chồng lấn gọt lề sạch 0px đè |
 | `max_merge_height_pct` | `0.22` | Trần chiều cao tối đa (22% khung hình) nếu dùng `layout_mode: "block"` |
 | `min_cue_gap_sec` | `0.02` | Khoảng hở thời gian tối thiểu giữa 2 câu SRT tránh chồng chữ ở frame chuyển tiếp |
 | `text_align` | `"auto"` | `"auto"` (1 dòng căn giữa; khối nhiều dòng căn trái) · `"center"` · `"left"` |
+| `wrap` / `auto_expand_width` | `false` / `true` | `wrap: false` giữ gọn **1 dòng duy nhất** (không tự dàn 2 dòng thừa); `auto_expand_width: true` tự mở rộng ngang hộp bo tròn để giữ **cố định 1 cỡ chữ** xuyên suốt mọi câu |
 | `translate_preview` | `true` | Tự dịch chữ Trung OCR theo ngữ cảnh cả đoạn rồi trả đúng từng dòng lên ảnh preview |
-| `font_family` / `font_size` | `"BeVietnamPro-ExtraBold"` / `null` | Font chữ (`assets/fonts/`) · `null` = tự co từ cỡ dòng gốc xuống tối thiểu `8px` để không bao giờ bị xén chữ |
+| `font_family` / `font_size` | `"BeVietnamPro-ExtraBold"` / `36` | **Cỡ chữ cố định (`36px`)** đồng đều giữa tất cả các câu — biên tập chỉnh được riêng trên từng hộp hoặc từng câu trong `edit_spec.json` |
 | `min_line_height_pct` | `0.022` | Chặn chữ giao diện điện thoại nhỏ (< 2.2% chiều cao màn hình) |
 
 ---
@@ -339,8 +340,11 @@ Phòng Studio Edit nhận 1 file **`edit_spec.json`** duy nhất và xuất ra *
   - `ducking_enabled: true`: tự nén nhạc nền & tiếng hiện trường khi giọng Việt cất lên (`ducking_ratio: 6.0`).
   - `bgm_track`: chọn tên từ `studio-catalog` (gợi ý: `wii_shop_chill_story` cho vlog đời sống/nấu ăn, `fluffing_a_duck` / `monkeys_spinning_monkeys` cho clip chó mèo hài, `sneaky_snitch` cho dọn nhà/unbox bất ngờ).
   - `sfx_events`: chèn SFX theo giây từ `assets/sfx/` (ví dụ `[{"at": 0.2, "sfx": "transitions/whoosh", "volume": 0.5}]`), hoặc gắn trực tiếp `sfx` vào từng phần tử trong `cues[]`.
-- **`ocr_mask`**:
-  - `mode: "auto"` tự lấy hộp row-by-row từ `ocr_mask.json`; đổi sang `"custom"` nếu Muse muốn tự tay sửa tọa độ/chữ trong `static_boxes[]`; đổi `"off"` (hoặc `--no-ocr`) nếu video gốc không có chữ cháy.
+- **`ocr_mask` & chỉnh tay từng textbox trong `cues[i].box` (OCR chỉ là gợi ý ban đầu!):**
+  - Khi chạy `studio-init`, toàn bộ tọa độ gợi ý từ `ocr_mask.json` được quy đổi sẵn sang tọa độ đầu ra **`1080×1920` (`coord_space: "output"`)** và điền sẵn vào từng `cues[i].box` (hoặc `ocr_mask.static_boxes[]`).
+  - Muse AI / biên tập **toàn quyền chỉnh tay từng hộp**: vị trí (`x`, `y` hoặc `x_pct`, `y_pct`), kích thước (`w`, `h` hoặc `w_pct`, `h_pct`), **cỡ chữ cố định (`font_size: 36`)**, **bật/tắt xuống dòng (`wrap: false` / `true`)**, tự mở rộng ngang (`auto_expand_width: true`), màu nền/chữ, hoặc tắt riêng hộp của câu đó (`"hide_box": true` hoặc `"enabled": false`).
+  - Mỗi lần sửa xong chỉ cần chạy lại `studio-render` trực tiếp từ `source.mp4` + `bgm.wav` đã tải sẵn (**0 req TikHub, không cần tải hay chạy lại Tầng 4**).
+  - Bản gửi Telegram (`--send-telegram` / `preview-send`) tự nén mạnh sang `540×960` (`setsar=1`, truyền đủ `width`, `height`, `duration`) để **giữ chuẩn 100% khung hình 9:16** (file full HD `1080×1920` vẫn giữ nguyên vẹn trên đĩa).
 - **`subtitles`**:
   - `style`: `"pill"` (bo tròn nền trắng chữ đen đồng bộ với hộp OCR) · `"stroke"` (chữ trắng viền đen TikTok) · `"box_dark"` (nền tối chữ trắng).
   - `avoid_duplicate_when_ocr_active: true`: nếu câu đó đã hiển thị chữ Việt trong hộp OCR che chữ cháy thì tự không vẽ lặp phụ đề lần 2; đồng thời tự né lên/xuống nếu gặp hộp OCR tĩnh.

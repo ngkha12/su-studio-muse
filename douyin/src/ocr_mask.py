@@ -16,24 +16,26 @@ from PIL import Image, ImageColor, ImageDraw, ImageFont
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_FONT_PATH = REPO_ROOT / "assets" / "fonts" / "BeVietnamPro-ExtraBold.ttf"
 
-# Style mặc định của Textbox (biên tập viên / Muse AI chỉnh thoải mái qua JSON override)
+# Style mặc định của Textbox (biên tập viên / Muse AI chỉnh thoải mái toàn cục hoặc từng hộp trong edit_spec.json)
 DEFAULT_TEXTBOX_STYLE: dict[str, Any] = {
-    "layout_mode": "row_by_row", # "row_by_row" (mỗi dòng chữ cháy 1 hộp riêng bám sát từng dòng) | "block"
+    "layout_mode": "row_by_row", # "row_by_row" (mỗi dòng chữ cháy 1 hộp riêng) | "block"
     "bg_color": "#FFFFFF",       # Nền trắng mặc định
     "bg_opacity": 1.0,           # 0.0 -> 1.0 (1.0 = che kín tuyệt đối chữ cháy bên dưới)
     "text_color": "#111827",     # Chữ đen mặc định
-    "border_radius_px": 12,      # Bo tròn góc gọn tự nhiên cho từng dòng
+    "border_radius_px": 14,      # Bo tròn góc gọn tự nhiên cho từng dòng
     "border_color": None,        # Tùy chọn màu viền (vd "#E2E8F0"), None = không viền
     "border_width": 0,
-    "pad_x": 8,                  # Lề ngang sát vách khung đỏ OCR (px)
-    "pad_y": 4,                  # Lề dọc sát vách từng dòng OCR (px)
+    "pad_x": 16,                 # Lề ngang rộng an toàn (16px mỗi bên) tránh lộ viền chữ Trung hai bên
+    "pad_y": 8,                  # Lề dọc an toàn (8px mỗi bên)
     "min_gap_px": 2,             # Khe hở tối thiểu giữa 2 hộp dòng kế nhau để không bao giờ chồng đè
     "max_merge_height_pct": 0.22,  # Trần chiều cao tối đa khi dùng layout_mode="block"
     "min_cue_gap_sec": 0.02,     # Khoảng nghỉ tối thiểu (giây) giữa 2 câu SRT liên tiếp tránh chồng chữ theo thời gian
-    "text_align": "auto",        # "auto" (từng dòng căn giữa/trái tự nhiên) | "center" | "left"
+    "text_align": "auto",        # "auto" | "center" | "left"
+    "wrap": False,               # False = giữ gọn 1 dòng (không tự dàn 2 dòng thừa); True = cho phép xuống dòng
+    "auto_expand_width": True,   # Tự mở rộng ngang hộp bo tròn (vẫn che kín 100% chữ gốc) để giữ CỐ ĐỊNH cỡ chữ giữa các câu
     "translate_preview": True,   # Tự dịch chữ Trung OCR -> Việt theo ngữ cảnh liền mạch trên ảnh preview
     "font_family": "BeVietnamPro-ExtraBold",
-    "font_size": None,           # None = tự tính vừa khít chiều cao từng dòng
+    "font_size": 36,             # Cỡ chữ cố định đồng đều giữa mọi câu (đặt null nếu muốn tự tính theo chiều cao dòng)
     "min_line_height_pct": 0.022,  # Chặn chữ UI nhỏ (< 2.2% chiều cao khung hình, ~42px trên 1920p)
 }
 
@@ -914,17 +916,81 @@ def _draw_rounded_textbox_on_image(
     *,
     debug_outer_raw: bool = False,
 ) -> Image.Image:
-    """Vẽ hộp bo tròn nền trắng chữ đen đè SÁT VÁCH từng dòng: ưu tiên 1 dòng gọn sắc nét (row_by_row), co mịn xuống 8px."""
-    x1, y1, x2, y2 = int(box["x"]), int(box["y"]), int(box["x2"]), int(box["y2"])
-    bw, bh = max(1, x2 - x1), max(1, y2 - y1)
-    radius = min(int(style.get("border_radius_px", 12)), bh // 2, bw // 2)
+    """Vẽ hộp bo tròn nền trắng chữ đen hỗ trợ chỉnh tay từng hộp (x, y, w, h, font_size cố định, wrap bật/tắt, mở rộng ngang)."""
+    frame_w, frame_h = base_rgba.size
+    eff = dict(style or {})
+    # Cho phép biên tập ghi đè trực tiếp ngay trên từng object box!
+    for key in (
+        "bg_color",
+        "bg_opacity",
+        "text_color",
+        "border_radius_px",
+        "border_color",
+        "border_width",
+        "font_family",
+        "font_size",
+        "wrap",
+        "auto_expand_width",
+        "text_align",
+    ):
+        if key in box and box[key] is not None:
+            eff[key] = box[key]
 
-    fill_rgba = _parse_rgba(str(style.get("bg_color") or "#FFFFFF"), float(style.get("bg_opacity", 1.0)))
-    border_col = style.get("border_color")
-    border_w = int(style.get("border_width") or 0)
+    x1 = int(box["x"])
+    y1 = int(box["y"])
+    x2 = int(box["x2"]) if "x2" in box else x1 + int(box.get("w", 100))
+    y2 = int(box["y2"]) if "y2" in box else y1 + int(box.get("h", 48))
+    bw, bh = max(1, x2 - x1), max(1, y2 - y1)
+
+    raw_str = str(text or "").strip()
+    line_count = max(1, int(box.get("line_count", 1)))
+    allow_wrap = bool(eff.get("wrap", False)) or (line_count >= 2) or ("\n" in raw_str)
+    auto_expand_w = bool(eff.get("auto_expand_width", True))
+    fixed_sz_raw = eff.get("font_size")
+    per_line_h = float(bh) / line_count
+    target_font_size = int(fixed_sz_raw) if fixed_sz_raw is not None else max(12, min(72, int(round(per_line_h * 0.66))))
+    font_family = str(eff.get("font_family") or "BeVietnamPro-ExtraBold")
+
+    # Nếu giữ cố định cỡ chữ & không xuống dòng -> tự mở rộng bề rộng hộp (vẫn ôm kín 100% chữ Trung gốc!)
+    probe_draw = ImageDraw.Draw(Image.new("RGBA", (16, 16), (0, 0, 0, 0)))
+    if raw_str and not allow_wrap and auto_expand_w:
+        single_probe = " ".join(raw_str.split())
+        probe_font = _load_font(font_family, target_font_size)
+        ptb = probe_draw.textbbox((0, 0), single_probe, font=probe_font)
+        need_w = int(math.ceil((ptb[2] - ptb[0]) + max(28, target_font_size)))
+        need_h = int(math.ceil((ptb[3] - ptb[1]) + max(16, int(target_font_size * 0.42))))
+        max_w_cap = int(round(frame_w * 0.92))
+        if need_w > bw:
+            new_bw = min(max_w_cap, need_w)
+            cx = (x1 + x2) / 2.0
+            nx1 = int(round(cx - new_bw / 2.0))
+            nx2 = nx1 + new_bw
+            margin = max(16, int(round(frame_w * 0.04)))
+            if nx1 < margin:
+                nx1 = margin
+                nx2 = min(frame_w - margin, nx1 + new_bw)
+            elif nx2 > frame_w - margin:
+                nx2 = frame_w - margin
+                nx1 = max(margin, nx2 - new_bw)
+            # Đảm bảo không bao giờ thu hẹp hơn khung chữ gốc ban đầu
+            x1 = min(x1, nx1)
+            x2 = max(x2, nx2)
+            bw = max(1, x2 - x1)
+        if need_h > bh and fixed_sz_raw is not None:
+            cy = (y1 + y2) / 2.0
+            ny1 = max(0, int(round(cy - need_h / 2.0)))
+            ny2 = min(frame_h, ny1 + need_h)
+            y1 = min(y1, ny1)
+            y2 = max(y2, ny2)
+            bh = max(1, y2 - y1)
+
+    radius = min(int(eff.get("border_radius_px", 14)), bh // 2, bw // 2)
+    fill_rgba = _parse_rgba(str(eff.get("bg_color") or "#FFFFFF"), float(eff.get("bg_opacity", 1.0)))
+    border_col = eff.get("border_color")
+    border_w = int(eff.get("border_width") or 0)
     outline_rgba = _parse_rgba(str(border_col), 1.0) if border_col and border_w > 0 else None
 
-    # Vẽ trên canvas riêng đúng kích thước hộp (bw x bh) để chữ TUYỆT ĐỐI không tràn ra ngoài đè lên dòng kế bên
+    # Vẽ trên canvas riêng đúng kích thước hộp (bw x bh) để chữ TUYỆT ĐỐI không tràn ra ngoài
     box_canvas = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
     draw = ImageDraw.Draw(box_canvas)
 
@@ -940,41 +1006,31 @@ def _draw_rounded_textbox_on_image(
         if rx2 > rx1 and ry2 > ry1:
             draw.rectangle([rx1, ry1, rx2, ry2], outline=(239, 68, 68, 175), width=2)
 
-    raw_str = str(text or "").strip()
     if raw_str:
-        line_count = max(1, int(box.get("line_count", 1)))
-        inner_pad_x = max(4, min(12, bw // 12))
-        inner_pad_y = max(2, min(8, bh // 12))
+        inner_pad_x = max(6, min(18, bw // 14))
+        inner_pad_y = max(3, min(10, bh // 12))
         inner_w = max(10, bw - 2 * inner_pad_x)
         inner_h = max(8, bh - 2 * inner_pad_y)
 
-        per_line_h = float(bh) / line_count
-        auto_start = max(10, min(72, int(round(per_line_h * 0.68))))
-        font_size = int(style.get("font_size") or auto_start)
-        font_family = str(style.get("font_family") or "BeVietnamPro-ExtraBold")
-
-        chosen_font = _load_font(font_family, font_size)
+        chosen_font = _load_font(font_family, target_font_size)
         chosen_lines = [raw_str]
-        chosen_spacing = max(2, int(font_size * 0.20))
-        fitted = False
+        chosen_spacing = max(2, int(target_font_size * 0.20))
 
-        # Ưu tiên giữ ĐÚNG 1 DÒNG SẮC NÉT cho hộp row-by-row (line_count == 1) để nhìn tự nhiên như thay chữ gốc
-        if line_count == 1 and "\n" not in raw_str:
+        if not allow_wrap:
+            # BẮT BUỘC 1 DÒNG (wrap=False): giữ đúng target_font_size, chỉ co nhẹ nếu chạm trần 92% chiều rộng khung
             single_txt = " ".join(raw_str.split())
-            cur_size = font_size
+            cur_size = target_font_size
             while cur_size >= 8:
                 font = _load_font(font_family, cur_size)
                 tb = draw.textbbox((0, 0), single_txt, font=font)
                 lw, lh = tb[2] - tb[0], tb[3] - tb[1]
                 chosen_font, chosen_lines, chosen_spacing = font, [single_txt], 2
                 if lw <= inner_w and lh <= inner_h:
-                    fitted = True
                     break
                 cur_size -= 2 if cur_size > 16 else 1
-
-        # Nếu là khối nhiều dòng hoặc 1 dòng quá dài kể cả ở 8px -> ngắt dòng vừa khít bên trong hộp
-        if not fitted:
-            cur_size = font_size
+        else:
+            # Cho phép xuống dòng (wrap=True): giữ cỡ chữ cố định trước, chỉ giảm nếu vượt chiều cao hộp
+            cur_size = target_font_size
             while cur_size >= 8:
                 font = _load_font(font_family, cur_size)
                 lines = _wrap_text_lines(draw, raw_str, font, inner_w)
@@ -995,9 +1051,9 @@ def _draw_rounded_textbox_on_image(
         line_heights = [tb[3] - tb[1] for tb in line_bboxes]
         total_h = sum(line_heights) + chosen_spacing * max(0, len(chosen_lines) - 1)
         cur_y = max(float(inner_pad_y), (bh - total_h) / 2.0)
-        txt_rgba = _parse_rgba(str(style.get("text_color") or "#111827"), 1.0)
+        txt_rgba = _parse_rgba(str(eff.get("text_color") or "#111827"), 1.0)
 
-        align_mode = str(style.get("text_align") or "auto").lower()
+        align_mode = str(eff.get("text_align") or "auto").lower()
         if align_mode == "auto":
             use_left = (len(chosen_lines) >= 2 and bw >= 240 and line_count >= 2)
         else:
