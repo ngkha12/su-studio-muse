@@ -9,6 +9,7 @@ import {
   CurrencyDollarIcon,
   FolderOpenIcon,
   FunnelIcon,
+  PulseIcon,
   SparkleIcon,
   TagIcon,
   TelevisionIcon,
@@ -20,6 +21,18 @@ function fmtDate(raw) {
   const d = new Date(raw);
   if (Number.isNaN(d.getTime())) return String(raw).slice(0, 10);
   return d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: '2-digit' });
+}
+
+function fmtDateTime(raw) {
+  if (!raw) return '—';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return String(raw).slice(0, 16);
+  return d.toLocaleString('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 function fmtDur(sec) {
@@ -45,11 +58,128 @@ const CLUSTER_SHORT = {
   pets: 'Thú cưng',
 };
 
+// Dùng chung 1 cấu trúc bảng duy nhất cho cả "Đề xuất dựng tiếp" và "Bài đăng"
+function VideoTable({ videos, emptyText, updatingId, onCopyCode, onToggleReject }) {
+  if (!videos.length) {
+    return (
+      <div className="dy-table-scroll">
+        <div className="dy-empty">{emptyText}</div>
+      </div>
+    );
+  }
+  return (
+    <div className="dy-table-scroll">
+      <table className="dy-table">
+        <colgroup>
+          <col style={{ width: 118 }} />
+          <col style={{ width: 118 }} />
+          <col style={{ width: 175 }} />
+          <col />
+          <col style={{ width: 88 }} />
+          <col style={{ width: 78 }} />
+          <col style={{ width: 186 }} />
+        </colgroup>
+        <thead>
+          <tr>
+            <th>Mã</th>
+            <th>Nhánh</th>
+            <th>Kênh</th>
+            <th>Tiêu đề</th>
+            <th>Ngày đăng</th>
+            <th>Thời lượng</th>
+            <th>Thao tác</th>
+          </tr>
+        </thead>
+        <tbody>
+          {videos.map((v) => {
+            const cap = cleanCaption(v.summary_vi);
+            return (
+              <tr key={v.aweme_id}>
+                <td>
+                  <button
+                    type="button"
+                    className="dy-code-btn"
+                    onClick={() => onCopyCode(v.short_code)}
+                    title="Bấm để sao chép mã video"
+                  >
+                    <CopyIcon size={12} weight="bold" />
+                    {v.short_code}
+                  </button>
+                </td>
+                <td>
+                  <span className="dy-meta-tag" title={v.sub_niche_label}>
+                    {v.cluster_emoji || '🎬'} {v.sub_niche_label}
+                  </span>
+                </td>
+                <td>
+                  <div className="dy-cell-clip" style={{ fontWeight: 800 }} title={v.channel_name_vi}>
+                    {v.channel_name_vi}
+                  </div>
+                </td>
+                <td>
+                  <div className="dy-cell-clip" title={v.summary_vi}>
+                    {cap}
+                  </div>
+                </td>
+                <td className="dy-cell-nowrap">{fmtDate(v.published_at)}</td>
+                <td className="dy-cell-nowrap" style={{ fontWeight: 800 }}>
+                  {fmtDur(v.duration_seconds)}
+                </td>
+                <td>
+                  <div className="dy-row-actions">
+                    {v.share_url && (
+                      <a
+                        className="dy-btn-sm blue"
+                        href={v.share_url}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Douyin <ArrowSquareOutIcon />
+                      </a>
+                    )}
+                    {v.tiktok_url && (
+                      <a
+                        className="dy-btn-sm lime"
+                        href={v.tiktok_url}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        TikTok <ArrowSquareOutIcon />
+                      </a>
+                    )}
+                    {v.bucket !== 'rendered' && (
+                      <button
+                        type="button"
+                        className={`dy-btn-sm${v.bucket === 'rejected' ? ' lime' : ' coral'}`}
+                        disabled={updatingId === v.aweme_id}
+                        onClick={() => onToggleReject(v)}
+                        title={
+                          v.bucket === 'rejected'
+                            ? 'Khôi phục lại vào hàng đề xuất và trong kho'
+                            : 'Chuyển sang Đã loại để ẩn khỏi danh sách đề xuất'
+                        }
+                      >
+                        <TagIcon weight="bold" />
+                        {v.bucket === 'rejected' ? 'Khôi phục' : 'Loại'}
+                      </button>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function Douyin({ request }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [expanded, setExpanded] = useState(() => new Set(['food']));
+  const [tikhubOpen, setTikhubOpen] = useState(false);
   const [proposedTab, setProposedTab] = useState('balanced'); // balanced | food | life_aff | pets
   const [proposedSub, setProposedSub] = useState('all');
   const [activeBucket, setActiveBucket] = useState('inbox'); // inbox | rendered | rejected
@@ -101,8 +231,8 @@ export default function Douyin({ request }) {
       await load(true);
       showToast(
         nextStatus === 'rejected'
-          ? `Đã chuyển ${video.short_code} sang mục Tạm loại`
-          : `Đã đưa ${video.short_code} về lại mục Chờ dựng`,
+          ? `Đã chuyển ${video.short_code} sang mục Đã loại`
+          : `Đã khôi phục ${video.short_code} về lại Trong kho`,
       );
     } catch (err) {
       showToast(err.message || 'Không cập nhật được trạng thái.');
@@ -129,8 +259,22 @@ export default function Douyin({ request }) {
 
   const allVideos = data?.videos || [];
   const clusters = data?.clusters || [];
+  const tikhubRuns = data?.tikhub_runs || [];
   const kpis = data?.kpis || {};
   const proposed = data?.proposed_posts || { summary_note: '', balanced: [], by_cluster: [] };
+
+  // Danh sách kênh hiển thị trong dropdown lọc kênh (tự lọc theo Chủ đề đang chọn)
+  const channelOptions = useMemo(() => {
+    return clusters
+      .filter((cl) => filterCluster === 'all' || cl.id === filterCluster)
+      .flatMap((cl) =>
+        (cl.channels || []).map((ch) => ({
+          id: ch.id,
+          label: `${cl.emoji} ${ch.name_vi}`,
+          cluster: cl.id,
+        })),
+      );
+  }, [clusters, filterCluster]);
 
   const selectedProposedCluster = useMemo(
     () => (proposed.by_cluster || []).find((c) => c.id === proposedTab) || null,
@@ -173,15 +317,6 @@ export default function Douyin({ request }) {
     [filteredBase, activeBucket],
   );
 
-  const selectedChannelLabel = useMemo(() => {
-    if (filterChannel === 'all') return '';
-    for (const cl of clusters) {
-      const found = cl.channels.find((c) => c.id === filterChannel);
-      if (found) return found.name_vi;
-    }
-    return filterChannel;
-  }, [clusters, filterChannel]);
-
   if (loading && !data) {
     return (
       <div className="dy-wrap">
@@ -198,7 +333,7 @@ export default function Douyin({ request }) {
         <div>
           <h1>Kho nội dung Douyin</h1>
           <p>
-            Quản lý {kpis.total_channels || 0} kênh nguồn, đề xuất sản xuất và kho video chờ dựng
+            Quản lý {kpis.total_channels || 0} kênh nguồn, đề xuất sản xuất và danh sách bài đăng
             {kpis.last_crawl_at ? ` · Quét gần nhất ${fmtDate(kpis.last_crawl_at)}` : ''}
           </p>
         </div>
@@ -232,24 +367,27 @@ export default function Douyin({ request }) {
             <span>Chủ đề chính</span>
             <SparkleIcon weight="bold" />
           </div>
-          <div className="dy-kpi-value">{kpis.total_clusters ?? 0}</div>
-          <div className="dy-kpi-sub">Ẩm thực · Đời sống & Sản phẩm · Thú cưng</div>
+          <ul className="dy-kpi-bullets">
+            <li>🍜 Ẩm thực</li>
+            <li>🧹 Đời sống & Sản phẩm</li>
+            <li>🐶 Thú cưng</li>
+          </ul>
         </div>
 
         <div className="dy-kpi kpi-lime">
           <div className="dy-kpi-label">
-            <span>Video đã dựng</span>
+            <span>Đã dựng</span>
             <CheckCircleIcon weight="bold" />
           </div>
           <div className="dy-kpi-value">{kpis.rendered_videos ?? 0}</div>
           <div className="dy-kpi-sub">
-            Muse chủ động cập nhật · Kho chờ {kpis.inbox_videos ?? 0} video
+            Muse chủ động cập nhật · Trong kho {kpis.inbox_videos ?? 0}
           </div>
         </div>
 
         <div className="dy-kpi kpi-coral">
           <div className="dy-kpi-label">
-            <span>Chi phí thu thập</span>
+            <span>Chi phí</span>
             <CurrencyDollarIcon weight="bold" />
           </div>
           <div className="dy-kpi-value">${Number(kpis.estimated_cost_usd || 0).toFixed(3)}</div>
@@ -259,22 +397,10 @@ export default function Douyin({ request }) {
         </div>
       </section>
 
-      {/* KHỐI 2+3 GỘP GỌN: DANH SÁCH KÊNH THEO CHỦ ĐỀ (NHÃN PHẲNG - NÚT CÓ VIỀN BÓNG RÕ RÀNG) */}
+      {/* KHỐI 2+3 GỘP GỌN: DANH SÁCH KÊNH THEO CHỦ ĐỀ */}
       <section>
         <div className="dy-section-head" style={{ marginBottom: 12 }}>
           <h2>Danh sách kênh theo chủ đề</h2>
-          <div className="actions">
-            <button
-              type="button"
-              className="dy-btn-sm"
-              onClick={() => setExpanded(new Set(clusters.map((c) => c.id)))}
-            >
-              Mở tất cả
-            </button>
-            <button type="button" className="dy-btn-sm" onClick={() => setExpanded(new Set())}>
-              Thu gọn
-            </button>
-          </div>
         </div>
 
         <div className="dy-clusters">
@@ -301,8 +427,8 @@ export default function Douyin({ request }) {
                   </div>
                   <div className="dy-cluster-stats">
                     <span className="dy-meta-tag t-done">Đã dựng: {cl.rendered_count}</span>
-                    <span className="dy-meta-tag t-wait">Chờ dựng: {cl.inbox_count}</span>
-                    <span className="dy-meta-tag t-muted">Tạm loại: {cl.rejected_count}</span>
+                    <span className="dy-meta-tag t-wait">Trong kho: {cl.inbox_count}</span>
+                    <span className="dy-meta-tag t-muted">Đã loại: {cl.rejected_count}</span>
                     <span className="dy-caret-icon">
                       {isOpen ? <CaretDownIcon weight="bold" /> : <CaretRightIcon weight="bold" />}
                     </span>
@@ -338,14 +464,13 @@ export default function Douyin({ request }) {
                           <p className="dy-ch-summary">{ch.content_summary_vi}</p>
                         )}
 
-                        {/* Nhãn thông tin tĩnh (phẳng, không bóng -> không nhầm với nút bấm) */}
                         <div className="dy-ch-meta">
                           <span className="dy-meta-tag">{ch.sub_niche_label}</span>
                           <span className="dy-meta-tag t-done">Đã dựng: {ch.rendered_count}</span>
-                          <span className="dy-meta-tag t-wait">Chờ dựng: {ch.inbox_count}</span>
+                          <span className="dy-meta-tag t-wait">Trong kho: {ch.inbox_count}</span>
+                          <span className="dy-meta-tag t-muted">Đã loại: {ch.rejected_count}</span>
                         </div>
 
-                        {/* Nút chức năng duy nhất rõ ràng */}
                         <div className="dy-ch-actions">
                           <button
                             type="button"
@@ -366,9 +491,100 @@ export default function Douyin({ request }) {
         </div>
       </section>
 
-      {/* KHỐI 4: KHO VIDEO — gồm Hộp Đề xuất dựng tiếp (dạng bảng) + Bảng Kho chi tiết 3 trạng thái */}
-      <section className="dy-vault-stack" aria-label="Kho video Douyin">
-        {/* HỘP RIÊNG BIỆT: ĐỀ XUẤT DỰNG TIẾP (DẠNG BẢNG, MỚI NHẤT + ĐA DẠNG) */}
+      {/* KHỐI THEO DÕI TIKHUB (DẠNG BẢNG CÓ EXPAND / THU GỌN) */}
+      <section className={`dy-cluster dy-tikhub-box${tikhubOpen ? ' open' : ''}`} aria-label="Theo dõi TikHub">
+        <button
+          type="button"
+          className="dy-cluster-bar"
+          onClick={() => setTikhubOpen((v) => !v)}
+          aria-expanded={tikhubOpen}
+        >
+          <div className="dy-cluster-title">
+            <span className="dy-cluster-dot" style={{ background: 'var(--neo-coral)' }}>
+              <PulseIcon weight="bold" />
+            </span>
+            <div>
+              <div className="dy-cluster-name">Theo dõi TikHub ({tikhubRuns.length} đợt gần nhất)</div>
+              <div className="dy-cluster-desc">
+                Nhật ký gọi API thu thập dữ liệu, số video kéo về và chi phí theo từng đợt
+              </div>
+            </div>
+          </div>
+          <div className="dy-cluster-stats">
+            <span className="dy-meta-tag t-wait">Tổng: {kpis.requests_total ?? 0} lượt</span>
+            <span className="dy-meta-tag t-done">
+              Hôm nay: {kpis.requests_today ?? 0}/{kpis.daily_max_requests ?? 30}
+            </span>
+            <span className="dy-meta-tag t-muted">${Number(kpis.estimated_cost_usd || 0).toFixed(3)}</span>
+            <span className="dy-caret-icon">
+              {tikhubOpen ? <CaretDownIcon weight="bold" /> : <CaretRightIcon weight="bold" />}
+            </span>
+          </div>
+        </button>
+
+        {tikhubOpen && (
+          <div className="dy-tikhub-body">
+            <div className="dy-table-scroll">
+              {tikhubRuns.length === 0 ? (
+                <div className="dy-empty">Chưa có lịch sử gọi TikHub.</div>
+              ) : (
+                <table className="dy-table">
+                  <colgroup>
+                    <col style={{ width: 135 }} />
+                    <col />
+                    <col style={{ width: 120 }} />
+                    <col style={{ width: 105 }} />
+                    <col style={{ width: 115 }} />
+                    <col style={{ width: 105 }} />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th>Thời gian</th>
+                      <th>Đợt quét</th>
+                      <th>Trạng thái</th>
+                      <th>Lượt gọi</th>
+                      <th>Video thu về</th>
+                      <th>Chi phí</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tikhubRuns.map((r) => (
+                      <tr key={r.id}>
+                        <td className="dy-cell-nowrap">{fmtDateTime(r.started_at)}</td>
+                        <td>
+                          <div className="dy-cell-clip" title={r.scope_vi}>
+                            {r.scope_vi}
+                          </div>
+                        </td>
+                        <td>
+                          <span
+                            className={`dy-meta-tag${
+                              r.status === 'ok' ? ' t-done' : r.status === 'partial' ? ' t-wait' : ' t-muted'
+                            }`}
+                          >
+                            {r.status_vi}
+                          </span>
+                        </td>
+                        <td className="dy-cell-nowrap" style={{ fontWeight: 800 }}>
+                          {r.requests} lượt
+                        </td>
+                        <td className="dy-cell-nowrap">{r.videos_seen} video</td>
+                        <td className="dy-cell-nowrap" style={{ fontWeight: 800 }}>
+                          ${Number(r.cost_usd || 0).toFixed(3)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* KHỐI 4: BÀI ĐĂNG — gồm Hộp Đề xuất dựng tiếp + Hộp Bài đăng 3 trạng thái (cấu trúc bảng hệt nhau) */}
+      <section className="dy-vault-stack" aria-label="Đề xuất và danh sách bài đăng">
+        {/* HỘP RIÊNG BIỆT: ĐỀ XUẤT DỰNG TIẾP */}
         <div className="dy-proposed-box" aria-label="Đề xuất dựng tiếp">
           <div className="dy-section-head">
             <div>
@@ -379,7 +595,6 @@ export default function Douyin({ request }) {
               {proposed.summary_note && <p className="dy-proposed-note">{proposed.summary_note}</p>}
             </div>
 
-            {/* Dùng đồng bộ cùng bộ tab gọn như phía dưới */}
             <div className="dy-tabs" role="tablist">
               <button
                 type="button"
@@ -417,10 +632,9 @@ export default function Douyin({ request }) {
             </div>
           </div>
 
-          {/* Thanh chọn nhánh nội dung con khi đang xem 1 trong 3 chủ đề */}
           {selectedProposedCluster && (selectedProposedCluster.sub_niches || []).length > 0 && (
             <div className="dy-sub-bar">
-              <span className="dy-sub-label">Nhánh nội dung:</span>
+              <span className="dy-sub-label">Nhánh:</span>
               <button
                 type="button"
                 className={`dy-sub-pill${proposedSub === 'all' ? ' active' : ''}`}
@@ -441,103 +655,19 @@ export default function Douyin({ request }) {
             </div>
           )}
 
-          <div className="dy-table-scroll">
-            {visibleProposed.length === 0 ? (
-              <div className="dy-empty">Chưa có video mới trong nhóm này.</div>
-            ) : (
-              <table className="dy-table">
-                <colgroup>
-                  <col style={{ width: 128 }} />
-                  <col style={{ width: 175 }} />
-                  <col style={{ width: 185 }} />
-                  <col />
-                  <col style={{ width: 92 }} />
-                  <col style={{ width: 82 }} />
-                  <col style={{ width: 178 }} />
-                </colgroup>
-                <thead>
-                  <tr>
-                    <th>Mã (bấm copy)</th>
-                    <th>Nhánh nội dung</th>
-                    <th>Kênh</th>
-                    <th>Tiêu đề rút gọn</th>
-                    <th>Ngày đăng</th>
-                    <th>Thời lượng</th>
-                    <th>Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleProposed.map((v) => {
-                    const cap = cleanCaption(v.summary_vi);
-                    return (
-                      <tr key={v.aweme_id}>
-                        <td>
-                          <button
-                            type="button"
-                            className="dy-code-btn"
-                            onClick={() => copyCode(v.short_code)}
-                            title="Bấm để sao chép mã gửi cho Muse"
-                          >
-                            <CopyIcon size={12} weight="bold" />
-                            {v.short_code}
-                          </button>
-                        </td>
-                        <td>
-                          <span className="dy-meta-tag">
-                            {v.cluster_emoji} {v.sub_niche_label}
-                          </span>
-                        </td>
-                        <td>
-                          <div className="dy-cell-clip" style={{ fontWeight: 800 }} title={v.channel_name_vi}>
-                            {v.channel_name_vi}
-                          </div>
-                        </td>
-                        <td>
-                          <div className="dy-cell-clip" title={v.summary_vi}>
-                            {cap}
-                          </div>
-                        </td>
-                        <td className="dy-cell-nowrap">{fmtDate(v.published_at)}</td>
-                        <td className="dy-cell-nowrap" style={{ fontWeight: 800 }}>
-                          {fmtDur(v.duration_seconds)}
-                        </td>
-                        <td>
-                          <div className="dy-row-actions">
-                            {v.share_url && (
-                              <a
-                                className="dy-btn-sm blue"
-                                href={v.share_url}
-                                target="_blank"
-                                rel="noreferrer"
-                              >
-                                Douyin <ArrowSquareOutIcon />
-                              </a>
-                            )}
-                            <button
-                              type="button"
-                              className="dy-btn-sm coral"
-                              disabled={updatingId === v.aweme_id}
-                              onClick={() => toggleReject(v)}
-                              title="Chuyển sang Tạm loại và đổi đề xuất khác"
-                            >
-                              <TagIcon weight="bold" />
-                              Loại
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-          </div>
+          <VideoTable
+            videos={visibleProposed}
+            emptyText="Chưa có video mới trong nhóm này."
+            updatingId={updatingId}
+            onCopyCode={copyCode}
+            onToggleReject={toggleReject}
+          />
         </div>
 
-        {/* BẢNG CHI TIẾT KHO VIDEO — 3 TRẠNG THÁI (Chờ dựng · Đã dựng · Tạm loại) */}
+        {/* HỘP BÀI ĐĂNG — 3 TRẠNG THÁI (Trong kho · Đã dựng · Đã loại), CẤU TRÚC BẢNG HỆT NHƯ ĐỀ XUẤT */}
         <div className="dy-vault" ref={vaultRef}>
           <div className="dy-section-head">
-            <h2>Danh sách video trong kho</h2>
+            <h2>Bài đăng</h2>
             <div className="dy-tabs" role="tablist">
               <button
                 type="button"
@@ -546,7 +676,7 @@ export default function Douyin({ request }) {
                 className={`dy-tab t-inbox${activeBucket === 'inbox' ? ' active' : ''}`}
                 onClick={() => setActiveBucket('inbox')}
               >
-                📦 Chờ dựng <span className="dy-tab-count">{bucketCounts.inbox}</span>
+                📦 Trong kho <span className="dy-tab-count">{bucketCounts.inbox}</span>
               </button>
               <button
                 type="button"
@@ -564,7 +694,7 @@ export default function Douyin({ request }) {
                 className={`dy-tab t-rejected${activeBucket === 'rejected' ? ' active' : ''}`}
                 onClick={() => setActiveBucket('rejected')}
               >
-                🏷️ Tạm loại <span className="dy-tab-count">{bucketCounts.rejected}</span>
+                🏷️ Đã loại <span className="dy-tab-count">{bucketCounts.rejected}</span>
               </button>
             </div>
           </div>
@@ -573,28 +703,46 @@ export default function Douyin({ request }) {
             <div className="actions" style={{ flexWrap: 'wrap' }}>
               <FunnelIcon weight="bold" />
               <select
+                aria-label="Lọc theo chủ đề"
                 value={filterCluster}
                 onChange={(e) => {
                   setFilterCluster(e.target.value);
                   setFilterChannel('all');
                 }}
-                style={{ padding: '7px 10px', background: 'var(--soft)', color: 'var(--text)', fontWeight: 800 }}
+                className="dy-select"
               >
                 <option value="all">Tất cả chủ đề</option>
                 {clusters.map((cl) => (
                   <option key={cl.id} value={cl.id}>
-                    {cl.emoji} {cl.label}
+                    {cl.emoji} {CLUSTER_SHORT[cl.id] || cl.label}
                   </option>
                 ))}
               </select>
 
-              {filterChannel !== 'all' && (
+              <select
+                aria-label="Lọc theo kênh"
+                value={filterChannel}
+                onChange={(e) => setFilterChannel(e.target.value)}
+                className="dy-select"
+              >
+                <option value="all">Tất cả kênh ({channelOptions.length})</option>
+                {channelOptions.map((ch) => (
+                  <option key={ch.id} value={ch.id}>
+                    {ch.label}
+                  </option>
+                ))}
+              </select>
+
+              {(filterCluster !== 'all' || filterChannel !== 'all') && (
                 <button
                   type="button"
                   className="dy-btn-sm accent"
-                  onClick={() => setFilterChannel('all')}
+                  onClick={() => {
+                    setFilterCluster('all');
+                    setFilterChannel('all');
+                  }}
                 >
-                  Đang lọc: {selectedChannelLabel} <XIcon weight="bold" />
+                  Xóa lọc <XIcon weight="bold" />
                 </button>
               )}
             </div>
@@ -610,107 +758,19 @@ export default function Douyin({ request }) {
 
           {activeBucket === 'rejected' && (
             <div className="dy-note-banner">
-              🏷️ <strong>Ghi chú:</strong> “Tạm loại” chỉ là nhãn phân loại — video vẫn giữ nguyên trong kho. Khi cần
-              dựng lại, chỉ cần bấm sao chép mã <strong>DY-…</strong> gửi cho Muse.
+              🏷️ <strong>Ghi chú:</strong> “Đã loại” chỉ ẩn video khỏi mục <strong>Đề xuất dựng tiếp</strong> — video
+              vẫn nằm trong kho và có thể gửi mã cho Muse dựng bất cứ lúc nào. Bấm <strong>Khôi phục</strong> để đưa
+              lại vào hàng đề xuất.
             </div>
           )}
 
-          <div className="dy-table-scroll">
-            {visibleVideos.length === 0 ? (
-              <div className="dy-empty">Không có video nào trong mục này theo bộ lọc hiện tại.</div>
-            ) : (
-              <table className="dy-table">
-                <colgroup>
-                  <col style={{ width: 128 }} />
-                  <col style={{ width: 195 }} />
-                  <col />
-                  <col style={{ width: 92 }} />
-                  <col style={{ width: 82 }} />
-                  <col style={{ width: 190 }} />
-                </colgroup>
-                <thead>
-                  <tr>
-                    <th>Mã (bấm copy)</th>
-                    <th>Kênh</th>
-                    <th>Tiêu đề rút gọn</th>
-                    <th>Ngày đăng</th>
-                    <th>Thời lượng</th>
-                    <th>Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleVideos.map((v) => {
-                    const cap = cleanCaption(v.summary_vi);
-                    return (
-                      <tr key={v.aweme_id}>
-                        <td>
-                          <button
-                            type="button"
-                            className="dy-code-btn"
-                            onClick={() => copyCode(v.short_code)}
-                            title="Bấm để sao chép mã video"
-                          >
-                            <CopyIcon size={12} weight="bold" />
-                            {v.short_code}
-                          </button>
-                        </td>
-                        <td>
-                          <div className="dy-cell-clip" style={{ fontWeight: 800 }} title={v.channel_name_vi}>
-                            {v.channel_name_vi}
-                          </div>
-                          <div className="dy-cell-sub">{v.sub_niche_label}</div>
-                        </td>
-                        <td>
-                          <div className="dy-cell-clip" title={v.summary_vi}>
-                            {cap}
-                          </div>
-                        </td>
-                        <td className="dy-cell-nowrap">{fmtDate(v.published_at)}</td>
-                        <td className="dy-cell-nowrap" style={{ fontWeight: 800 }}>
-                          {fmtDur(v.duration_seconds)}
-                        </td>
-                        <td>
-                          <div className="dy-row-actions">
-                            {v.share_url && (
-                              <a
-                                className="dy-btn-sm blue"
-                                href={v.share_url}
-                                target="_blank"
-                                rel="noreferrer"
-                              >
-                                Douyin <ArrowSquareOutIcon />
-                              </a>
-                            )}
-                            {v.tiktok_url && (
-                              <a
-                                className="dy-btn-sm lime"
-                                href={v.tiktok_url}
-                                target="_blank"
-                                rel="noreferrer"
-                              >
-                                TikTok <ArrowSquareOutIcon />
-                              </a>
-                            )}
-                            {v.bucket !== 'rendered' && (
-                              <button
-                                type="button"
-                                className={`dy-btn-sm${v.bucket === 'rejected' ? ' lime' : ' coral'}`}
-                                disabled={updatingId === v.aweme_id}
-                                onClick={() => toggleReject(v)}
-                              >
-                                <TagIcon weight="bold" />
-                                {v.bucket === 'rejected' ? 'Khôi phục' : 'Loại'}
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-          </div>
+          <VideoTable
+            videos={visibleVideos}
+            emptyText="Không có bài đăng nào trong mục này theo bộ lọc hiện tại."
+            updatingId={updatingId}
+            onCopyCode={copyCode}
+            onToggleReject={toggleReject}
+          />
         </div>
       </section>
 

@@ -8,27 +8,27 @@ clusters:
     color: "#FFDC58"
     description: "Bán đồ ăn mỗi ngày 1 món ở thị trấn, cổng trường, nấu ăn nông thôn & review quán ăn đường phố."
     sub_niches:
-      stall: "Bày sạp / Tự mở quán"
-      countryside_food: "Ẩm thực đồng quê"
-      street_review: "Review quán đường phố"
+      stall: "Bày sạp"
+      countryside_food: "Đồng quê"
+      street_review: "Quán phố"
   life_aff:
     label: "Dọn nhà · Review đồ & Đời sống Aff"
     emoji: "🧹"
     color: "#88AAEE"
     description: "Dọn nhà kinh khủng (đã mắt), test đồ thật–giả, unbox công nghệ, chế tạo hài & shipper khám phá."
     sub_niches:
-      extreme_clean: "Dọn nhà & Cải tạo"
-      review_unbox: "Test đồ & Unbox Aff"
-      creative_fun: "Chế tạo & Giải trí sáng tạo"
-      shipper_city: "Shipper & Khám phá phố"
+      extreme_clean: "Dọn nhà"
+      review_unbox: "Review/Unbox"
+      creative_fun: "Chế tạo/Hài"
+      shipper_city: "Shipper"
   pets:
     label: "Thú cưng & Chữa lành"
     emoji: "🐶"
     color: "#FF9F9F"
     description: "Chó mèo đồng quê hài hước, đời sống nhẹ nhàng dễ thương, giải trí chữa lành."
     sub_niches:
-      funny_pets: "Chó mèo tấu hài"
-      cozy_healing: "Đời sống chữa lành"
+      funny_pets: "Thú hài"
+      cozy_healing: "Chữa lành"
 
 channels:
   # === CỤM 1: ẨM THỰC · CHỢ QUÊ & CỔNG TRƯỜNG (food) ===

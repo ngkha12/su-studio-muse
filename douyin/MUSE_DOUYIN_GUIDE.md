@@ -8,7 +8,9 @@
 > - **Supabase:** chỉ dùng `SUPABASE_PUBLISHABLE_KEY` (`sb_publishable_…`) + credential Muse hiện có (`MUSE_CONNECTOR_KEY` hoặc `MUSE_EMAIL`/`MUSE_PASSWORD`). **Tuyệt đối không dùng `service_role`.**
 > - **Không commit** `.env`, `TIKHUB_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`, token Telegram, `douyin/state/` hay file `.mp4` lên GitHub.
 > - **KHÔNG dùng AI/Gemini chấm điểm hay lọc bỏ video** — Gemini chỉ dùng để **dịch tiêu đề/kịch bản** Trung → Việt.
-> - **Video từ 15 kênh chỉ định (`source_kind == "channel"`) bỏ toàn bộ tiêu chí lọc điểm gắt** — mọi tập mới (chưa từng `rejected`/`published`) đều được đưa thẳng vào danh sách duyệt.
+> - **Video từ 15 kênh chỉ định (`source_kind == "channel"`) bỏ toàn bộ tiêu chí lọc điểm gắt** — mọi tập mới (chưa từng `rejected`/`published`) đều được đưa thẳng vào kho.
+> - **Bắt buộc khai báo thủ công `Đã dựng`:** `studio-render` **KHÔNG tự cập nhật** trạng thái lên Dashboard (tránh sai lệch khi dựng thử/lỗi). Chỉ sau khi Muse tự kiểm tra video thành phẩm đạt chuẩn, Muse **chủ động chạy**:
+>   `.venv/bin/python -m douyin.src.cli mark-rendered <DY-XXXXXX>`
 
 ---
 

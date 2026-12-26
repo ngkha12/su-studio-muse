@@ -977,6 +977,8 @@ class DouyinPipelineTest(unittest.TestCase):
         self.assertEqual(prop["balanced"][0]["short_code"], "DY-FOOD01")
         self.assertEqual(prop["balanced"][0]["sub_niche"], "stall")
         self.assertTrue(any(len(c["sub_niches"]) >= 2 for c in prop["by_cluster"]))
+        self.assertEqual(len(payload["tikhub_runs"]), 1)
+        self.assertEqual(payload["tikhub_runs"][0]["requests"], 15)
 
 
 if __name__ == "__main__":

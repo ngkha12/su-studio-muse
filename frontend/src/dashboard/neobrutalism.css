@@ -308,6 +308,29 @@
     font-weight: 700;
     color: #111827;
   }
+  .dy-kpi-bullets {
+    list-style: none;
+    margin: 4px 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 13.5px;
+    font-weight: 900;
+    color: #000000;
+  }
+  .dy-tikhub-body {
+    padding: 16px 20px 20px;
+    background: var(--soft);
+  }
+  .dy-select {
+    padding: 7px 11px;
+    background: var(--soft);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 800;
+    max-width: 240px;
+  }
 
   /* Khối 2+3 gộp gọn: Accordion Cụm nội dung -> Expand ra kênh */
   .dy-section-head {

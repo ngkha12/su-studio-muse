@@ -34,9 +34,9 @@ DEFAULT_CLUSTERS: dict[str, dict[str, Any]] = {
         "color": "#FFDC58",
         "description": "Bán đồ ăn mỗi ngày 1 món ở thị trấn, cổng trường, nấu ăn nông thôn & review quán ăn.",
         "sub_niches": {
-            "stall": "Bày sạp / Tự mở quán",
-            "countryside_food": "Ẩm thực đồng quê",
-            "street_review": "Review quán đường phố",
+            "stall": "Bày sạp",
+            "countryside_food": "Đồng quê",
+            "street_review": "Quán phố",
         },
     },
     "life_aff": {
@@ -46,10 +46,10 @@ DEFAULT_CLUSTERS: dict[str, dict[str, Any]] = {
         "color": "#88AAEE",
         "description": "Dọn nhà kinh khủng, test đồ thật–giả, unbox công nghệ, chế tạo hài & shipper khám phá.",
         "sub_niches": {
-            "extreme_clean": "Dọn nhà & Cải tạo",
-            "review_unbox": "Test đồ & Unbox Aff",
-            "creative_fun": "Chế tạo & Giải trí sáng tạo",
-            "shipper_city": "Shipper & Khám phá phố",
+            "extreme_clean": "Dọn nhà",
+            "review_unbox": "Review/Unbox",
+            "creative_fun": "Chế tạo/Hài",
+            "shipper_city": "Shipper",
         },
     },
     "pets": {
@@ -59,8 +59,8 @@ DEFAULT_CLUSTERS: dict[str, dict[str, Any]] = {
         "color": "#FF9F9F",
         "description": "Chó mèo đồng quê hài hước, đời sống nhẹ nhàng dễ thương, giải trí chữa lành.",
         "sub_niches": {
-            "funny_pets": "Chó mèo tấu hài",
-            "cozy_healing": "Đời sống chữa lành",
+            "funny_pets": "Thú hài",
+            "cozy_healing": "Chữa lành",
         },
     },
 }
@@ -222,6 +222,27 @@ def _fetch_from_sqlite() -> tuple[list[dict[str, Any]], list[dict[str, Any]], st
         return videos, runs, "sqlite"
     except Exception:
         return [], [], "empty"
+
+
+def _format_run_scope_vi(run: dict[str, Any]) -> str:
+    """Chuyển ghi chú đợt quét TikHub sang nhãn tiếng Việt dễ đọc cho bảng theo dõi."""
+    notes = str(run.get("notes") or "")
+    m = re.search(r"slot=([^;]+)", notes)
+    raw_slot = m.group(1).strip() if m else str(run.get("run_kind") or "daily")
+    mapping = {
+        "all": "Quét toàn bộ 15 kênh",
+        "morning": "Quét nhóm Sáng (5 kênh)",
+        "noon": "Quét nhóm Trưa (5 kênh)",
+        "afternoon": "Quét nhóm Chiều (5 kênh)",
+        "weekly": "Quét định kỳ tuần",
+        "24h": "Quét bảng xếp hạng 24h",
+        "1h": "Quét bảng xếp hạng 1h",
+    }
+    if raw_slot in mapping:
+        return mapping[raw_slot]
+    if raw_slot.startswith("search:"):
+        return f"Tìm kiếm: {raw_slot[7:].strip()}"
+    return f"Đợt quét ({raw_slot})"
 
 
 def _estimate_run_requests(run: dict[str, Any]) -> int:
@@ -523,8 +544,10 @@ def build_douyin_dashboard_payload() -> dict[str, Any]:
                 "status": str(v.get("status") or "discovered"),
                 "channel_id": matched_ch["id"] if matched_ch else (uid or aname),
                 "channel_name": matched_ch["name"] if matched_ch else (aname or "Khác"),
-                "channel_name_vi": matched_ch["name_vi"] if matched_ch else (aname or "Nguồn ngoài manifest"),
+                "channel_name_vi": matched_ch["name_vi"] if matched_ch else (aname or "Nguồn ngoài danh sách"),
                 "cluster": matched_ch["cluster"] if matched_ch else "other",
+                "cluster_emoji": (clusters_meta.get(matched_ch["cluster"]) or {}).get("emoji", "🎬") if matched_ch else "🎬",
+                "cluster_color": (clusters_meta.get(matched_ch["cluster"]) or {}).get("color", "#E2E8F0") if matched_ch else "#E2E8F0",
                 "sub_niche": matched_ch["sub_niche"] if matched_ch else "other",
                 "sub_niche_label": matched_ch["sub_niche_label"] if matched_ch else "Khác",
                 "voice_hint": matched_ch["voice_hint"] if matched_ch else "nam_hong_bien",
@@ -572,6 +595,26 @@ def build_douyin_dashboard_payload() -> dict[str, Any]:
     today_cost_usd = round(today_used * TIKHUB_UNIT_COST_USD, 3)
     last_crawl_at = runs[0].get("started_at") if runs else None
 
+    # Danh sách lịch sử chạy TikHub phục vụ bảng Theo dõi TikHub (expand/collapse)
+    tikhub_runs: list[dict[str, Any]] = []
+    for idx, r in enumerate(runs[:40]):
+        req_n = _estimate_run_requests(r)
+        raw_st = str(r.get("status") or "ok").strip().lower()
+        st_vi = "Thành công" if raw_st == "ok" else ("Một phần" if raw_st == "partial" else "Lỗi")
+        tikhub_runs.append(
+            {
+                "id": str(r.get("id") or f"run-{idx}"),
+                "started_at": r.get("started_at"),
+                "scope_vi": _format_run_scope_vi(r),
+                "status": raw_st,
+                "status_vi": st_vi,
+                "requests": req_n,
+                "exact_req": bool(re.search(r"\breq=\d+\b", str(r.get("notes") or ""))),
+                "videos_seen": int(r.get("videos_seen") or 0),
+                "cost_usd": round(req_n * TIKHUB_UNIT_COST_USD, 3),
+            }
+        )
+
     proposed_posts = _build_proposed_posts(cluster_list, norm_videos)
 
     return {
@@ -594,6 +637,7 @@ def build_douyin_dashboard_payload() -> dict[str, Any]:
             "last_crawl_at": last_crawl_at,
         },
         "clusters": cluster_list,
+        "tikhub_runs": tikhub_runs,
         "proposed_posts": proposed_posts,
         "videos": norm_videos,
     }
