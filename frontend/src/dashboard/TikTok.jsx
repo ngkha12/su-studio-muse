@@ -122,7 +122,7 @@ function Chart({ items, lag, color, clay }) {
     high = Math.max(...values);
   const step = Math.max(1, Math.ceil((high - low) / 4));
   const bottom = Math.floor((high + low) / 2) - step * 2;
-  const x = (i) => (1000 * i) / (items.length - 1);
+  const x = (i) => (1000 * i) / Math.max(1, items.length - 1);
   const y = (n) => 220 - ((n - bottom) * 50) / step;
   const lines = [];
   items.forEach(({ value }, i) => {
@@ -133,7 +133,7 @@ function Chart({ items, lag, color, clay }) {
   const last = items.findLastIndex((d) => d.value != null);
   const chosen = hover ?? last;
   return (
-    <div className="graph" style={{ '--tone': color, '--clay': clay }}>
+    <div className="graph neo-chart" style={{ '--tone': color, '--clay': clay }}>
       {[0, 1, 2, 3, 4].map((i) => (
         <div key={i} className="guide" style={{ top: (20 + i * 50) / 2.4 + '%' }}>
           <span>{format(bottom + (4 - i) * step)}</span>
@@ -146,61 +146,49 @@ function Chart({ items, lag, color, clay }) {
         aria-label={'Từ ' + format(values[0]) + ' đến ' + format(values.at(-1))}
       >
         <defs>
-          <linearGradient id="clay-area" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={clay} stopOpacity="0.45" />
-            <stop offset="100%" stopColor={clay} stopOpacity="0.02" />
-          </linearGradient>
+          <pattern id="neo-hatch" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <rect width="12" height="12" fill={clay} fillOpacity="0.32" />
+            <line x1="0" y1="0" x2="0" y2="12" stroke="#000000" strokeOpacity="0.12" strokeWidth="2" />
+          </pattern>
         </defs>
         {lines.map((points, i) => {
-          const d = smoothPath(points);
+          const poly = points.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' L');
+          const d = `M${poly}`;
+          const area = `${d} L${points.at(-1)[0].toFixed(1)},240 L${points[0][0].toFixed(1)},240 Z`;
           return (
             <g key={i}>
-              <path
-                d={d + ' L' + points.at(-1)[0] + ',240 L' + points[0][0] + ',240 Z'}
-                fill="url(#clay-area)"
-              />
-              {/* Bóng đổ mềm phía dưới sợi đất sét */}
+              {/* Vùng nền phẳng kẻ chéo Neo-Brutalism */}
+              <path d={area} fill="url(#neo-hatch)" />
+              {/* Bóng cứng lệch phải-dưới đặc trưng Neo-Brutalism */}
               <path
                 d={d}
-                transform="translate(0, 4.5)"
+                transform="translate(3, 4)"
                 fill="none"
-                className="clay-line-shadow"
-                strokeWidth="6.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+                stroke="#000000"
+                strokeOpacity="0.28"
+                strokeWidth="4"
+                strokeLinecap="square"
+                strokeLinejoin="miter"
                 vectorEffect="non-scaling-stroke"
               />
-              {/* Gờ dày phía dưới của sợi đất sét */}
+              {/* Đường viền đen sắc nét 3.5px */}
               <path
                 d={d}
-                transform="translate(0, 1)"
                 fill="none"
-                stroke={color}
-                strokeWidth="5.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+                stroke="#000000"
+                strokeWidth="5"
+                strokeLinecap="square"
+                strokeLinejoin="miter"
                 vectorEffect="non-scaling-stroke"
               />
-              {/* Thân sợi đất sét pastel mảnh */}
+              {/* Lõi màu nhấn bên trong nét đen */}
               <path
                 d={d}
                 fill="none"
                 stroke={clay}
-                strokeWidth="4.4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                vectorEffect="non-scaling-stroke"
-              />
-              {/* Dải sáng bóng nhẹ dọc sống lưng trên */}
-              <path
-                d={d}
-                transform="translate(0, -1.2)"
-                fill="none"
-                stroke="#ffffff"
-                strokeOpacity="0.65"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+                strokeWidth="2.4"
+                strokeLinecap="square"
+                strokeLinejoin="miter"
                 vectorEffect="non-scaling-stroke"
               />
             </g>
@@ -211,7 +199,7 @@ function Chart({ items, lag, color, clay }) {
         <button
           key={day}
           className="point"
-          style={{ left: x(i) / 10 + '%', width: 100 / (items.length - 1) + '%' }}
+          style={{ left: x(i) / 10 + '%', width: 100 / Math.max(1, items.length - 1) + '%' }}
           aria-label={day + ' ' + format(value)}
           onPointerEnter={() => setHover(i)}
           onPointerLeave={() => setHover(null)}
@@ -224,7 +212,7 @@ function Chart({ items, lag, color, clay }) {
             <span
               className="hint"
               style={{
-                left: i / (items.length - 1) < 0.2 ? '100%' : i / (items.length - 1) > 0.8 ? '0%' : '50%',
+                left: i / Math.max(1, items.length - 1) < 0.2 ? '100%' : i / Math.max(1, items.length - 1) > 0.8 ? '0%' : '50%',
               }}
             >
               {shortDay(day)} · {value == null ? 'Chưa có' : lag ? signed(value) : format(value)}

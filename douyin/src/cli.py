@@ -953,20 +953,32 @@ def cmd_studio_render(args: argparse.Namespace, settings: DouyinSettings, overri
     )
     manifest["spec_path"] = str(spec_path)
 
-    # Tự động đánh dấu "Đã render" trên Supabase (status='preview_sent') để Dashboard tự cập nhật không cần Muse ghi tay!
-    if rec:
-        store = build_store(settings)
-        cur_status = str(rec.get("status") or "")
-        if cur_status != "published":
-            store.update_video_fields(str(rec["aweme_id"]), {"status": "preview_sent"})
-        manifest["supabase_status"] = "published" if cur_status == "published" else "preview_sent"
+    # KHÔNG tự động ép status='preview_sent' khi render (tránh sai lệch nếu bản dựng nháp/lỗi).
+    # Muse AI chủ động chạy `cli.py mark-rendered <DY-CODE>` sau khi kiểm tra thành phẩm đạt chuẩn!
+    manifest["supabase_status"] = str(rec.get("status") or "") if rec else None
+    manifest["next_step_hint"] = f"Nếu video đạt chuẩn, chạy: .venv/bin/python -m douyin.src.cli mark-rendered {label}"
 
     if args.send_telegram:
         tg_rec = rec or {"short_code": label, "title": (spec.get("header_banner") or {}).get("title") or label}
-        send_preview_video(out_mp4, tg_rec, settings, note=args.note or "Thành phẩm từ Phòng Studio Edit")
+        send_preview_video(out_mp4, tg_rec, settings, note=args.note or "Thành phẩm từ Phòng dựng")
         manifest["telegram_sent"] = True
 
     return manifest
+
+
+def cmd_mark_rendered(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
+    """Muse chủ động cập nhật video sang trạng thái 'Đã dựng' (preview_sent) trên Supabase sau khi kiểm tra thành phẩm."""
+    store = build_store(settings)
+    rec = _resolve_video(store, args.target)
+    cur_status = str(rec.get("status") or "")
+    target_status = "published" if cur_status == "published" else "preview_sent"
+    updated = store.update_video_fields(str(rec["aweme_id"]), {"status": target_status})
+    return {
+        "short_code": rec.get("short_code"),
+        "aweme_id": rec.get("aweme_id"),
+        "status": target_status,
+        "record": updated,
+    }
 
 
 def cmd_pick(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
@@ -1184,6 +1196,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_ps.add_argument("mp4")
     p_ps.add_argument("--note", default="")
 
+    p_mr = sub.add_parser("mark-rendered", help="Muse chủ động cập nhật video sang trạng thái Đã dựng trên Supabase & Dashboard")
+    p_mr.add_argument("target", help="Mã DY-XXXXXX hoặc aweme_id")
+
     p_mp = sub.add_parser("mark-published", help="Gắn TikTok video_id sau khi đã đăng thật")
     p_mp.add_argument("target")
     p_mp.add_argument("tiktok_video_id")
@@ -1254,6 +1269,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "split": cmd_split,
         "run-approved": cmd_run_approved,
         "preview-send": cmd_preview_send,
+        "mark-rendered": cmd_mark_rendered,
         "mark-published": cmd_mark_published,
         "clear-stale": cmd_clear_stale,
         "find-channel": cmd_find_channel,

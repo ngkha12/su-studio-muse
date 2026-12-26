@@ -303,12 +303,12 @@ def _build_proposed_posts(
 
         if max_rendered > min_rendered and cl_rendered < max_rendered and most_rendered_cluster:
             reason = (
-                f"Ưu tiên cân bằng · {cl['label'].split('·')[0].strip()} mới render {cl_rendered} "
+                f"Ưu tiên cân bằng · {cl['label'].split('·')[0].strip()} mới dựng {cl_rendered} "
                 f"({most_rendered_cluster['label'].split('·')[0].strip()} đã {max_rendered})"
             )
-            short_badge = f"⚖️ Ưu tiên cân bằng (render: {cl_rendered})"
+            short_badge = f"⚖️ Ưu tiên cân bằng (đã dựng: {cl_rendered})"
         else:
-            reason = "Mới nhất & trải đều từng sub-nội dung"
+            reason = "Mới nhất & trải đều từng nhánh nội dung"
             short_badge = "🆕 Mới nhất · Đa dạng"
 
         sub_meta: dict[str, str] = cl.get("sub_niches") or {}
@@ -404,12 +404,12 @@ def _build_proposed_posts(
     if max_rendered > min_rendered and top_priority and most_rendered_cluster:
         summary_note = (
             f"⚖️ Gợi ý ưu tiên {top_priority['emoji']} {top_priority['label'].split('·')[0].strip()} "
-            f"(mới render {top_priority['rendered_count']} bài) để cân bằng với "
+            f"(mới dựng {top_priority['rendered_count']} bài) để cân bằng với "
             f"{most_rendered_cluster['emoji']} {most_rendered_cluster['label'].split('·')[0].strip()} "
-            f"(đã render {most_rendered_cluster['rendered_count']} bài)."
+            f"(đã dựng {most_rendered_cluster['rendered_count']} bài)."
         )
     else:
-        summary_note = "⚖️ Cả 3 cụm nội dung đang cân bằng — đề xuất tập mới nhất trải đều từng sub-nội dung & kênh."
+        summary_note = "⚖️ Cả 3 chủ đề đang cân bằng — đề xuất tập mới nhất trải đều từng nhánh nội dung và kênh."
 
     return {
         "summary_note": summary_note,

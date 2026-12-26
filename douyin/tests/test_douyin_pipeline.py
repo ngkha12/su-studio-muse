@@ -920,8 +920,13 @@ class DouyinPipelineTest(unittest.TestCase):
             notes="slot=all; req=15; windows=[24]; hot=0; dl=0; mode=card",
         )
 
-        # 3. Kiểm tra lệnh `pick` theo cluster, theo tên tiếng Việt & include_rejected
+        # 3. Kiểm tra lệnh `pick` theo cluster, theo tên tiếng Việt & include_rejected + `mark-rendered`
+        from douyin.src.cli import cmd_mark_rendered
         with patch("douyin.src.cli.build_store", return_value=self.store):
+            res_mr = cmd_mark_rendered(argparse.Namespace(target="DY-FOOD01"), self.settings, {})
+            self.assertEqual(res_mr["status"], "preview_sent")
+            self.store.update_video_fields("7999000000000000101", {"status": "discovered"})
+
             res_food = cmd_pick(
                 argparse.Namespace(cluster="food", channel=None, limit=2, include_rejected=False, approve=False),
                 self.settings,

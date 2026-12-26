@@ -216,6 +216,46 @@
   }
 
   /* ======================================================================
+     BIỂU ĐỒ NEO-BRUTALISM CHO TAB TIKTOK (.neo-chart)
+     ====================================================================== */
+  .graph.neo-chart {
+    border-left: 2.5px solid var(--neo-border);
+    border-bottom: 2.5px solid var(--neo-border);
+    background: var(--soft);
+  }
+  .graph.neo-chart .guide {
+    border-top: 1.5px dashed rgba(0, 0, 0, 0.22);
+  }
+  &[data-theme='dark'] .graph.neo-chart .guide {
+    border-top-color: rgba(255, 255, 255, 0.22);
+  }
+  .graph.neo-chart .guide span,
+  .graph.neo-chart .tick {
+    font-weight: 800;
+    color: var(--text);
+  }
+  .graph.neo-chart .point i {
+    width: 12px;
+    height: 12px;
+    border-radius: 2px;
+    background: var(--neo-yellow);
+    border: 2.5px solid #000000;
+    box-shadow: 2px 2px 0 0 #000000;
+  }
+  .graph.neo-chart .point:has(.hint):before {
+    border-left: 2px dashed var(--neo-border);
+  }
+  .graph.neo-chart .point .hint {
+    background: var(--neo-yellow);
+    color: #000000;
+    border: 2px solid #000000;
+    border-radius: 4px;
+    font-weight: 900;
+    padding: 5px 10px;
+    box-shadow: 3px 3px 0 0 #000000;
+  }
+
+  /* ======================================================================
      TAB 4: DOUYIN STUDIO & MANIFEST (Neo-Brutalism Layout)
      ====================================================================== */
   .dy-wrap {
@@ -350,24 +390,59 @@
     flex-wrap: wrap;
   }
 
-  .dy-pill {
+  /* PHÂN BIỆT RÕ RÀNG: NHÃN THÔNG TIN TĨNH (phẳng, KHÔNG viền bóng) vs NÚT CHỨC NĂNG (viền đen + bóng cứng) */
+  .dy-meta-tag {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 4px 10px;
+    padding: 3px 8px;
+    border: 1px solid rgba(0, 0, 0, 0.2);
+    border-radius: 4px;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--secondary);
+    background: var(--soft);
+    white-space: nowrap;
+    cursor: default;
+    user-select: none;
+  }
+  &[data-theme='dark'] .dy-meta-tag {
+    border-color: rgba(255, 255, 255, 0.2);
+  }
+  .dy-meta-tag.t-done {
+    background: color-mix(in srgb, var(--neo-lime) 26%, var(--panel));
+    color: var(--text);
+  }
+  .dy-meta-tag.t-wait {
+    background: color-mix(in srgb, var(--neo-yellow) 30%, var(--panel));
+    color: var(--text);
+  }
+  .dy-meta-tag.t-muted {
+    background: var(--soft);
+    color: var(--muted);
+  }
+  .dy-caret-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
     border: 2px solid var(--neo-border);
     border-radius: 5px;
-    font-size: 12px;
-    font-weight: 800;
-    color: #000000;
-    background: #ffffff;
-    white-space: nowrap;
+    background: var(--soft);
+    color: var(--text);
   }
-  .dy-pill.p-rendered { background: var(--neo-lime); }
-  .dy-pill.p-inbox { background: var(--neo-yellow); }
-  .dy-pill.p-rejected { background: var(--neo-coral); }
-  .dy-pill.p-neutral { background: var(--neo-lavender); }
-  .dy-pill.p-blue { background: var(--neo-main); }
+  .dy-kicker {
+    display: inline-block;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 900;
+    letter-spacing: 0.06em;
+    background: var(--text);
+    color: var(--panel);
+    border-radius: 4px;
+    cursor: default;
+  }
 
   /* Grid kênh bên trong cụm đã expand */
   .dy-ch-grid {
@@ -684,6 +759,7 @@
     transform: translate(1.5px, 1.5px);
     box-shadow: 1.5px 1.5px 0 0 var(--neo-border);
   }
+  .dy-tab.active.t-balanced { background: var(--neo-lavender); color: #000000; }
   .dy-tab.active.t-inbox { background: var(--neo-yellow); color: #000000; }
   .dy-tab.active.t-rendered { background: var(--neo-lime); color: #000000; }
   .dy-tab.active.t-rejected { background: var(--neo-coral); color: #000000; }
@@ -714,7 +790,7 @@
   }
   .dy-note-banner {
     padding: 10px 14px;
-    border: 2px solid var(--neo-border);
+    border: 1.5px dashed var(--neo-border);
     border-radius: 6px;
     background: var(--soft);
     font-size: 12.5px;
@@ -722,29 +798,38 @@
     color: var(--secondary);
   }
 
+  /* BẢNG VIDEO CHUẨN: ghi đè toàn bộ rule text-align:right & white-space:nowrap từ dashboard.css */
   .dy-table-scroll {
     overflow-x: auto;
     border: 2px solid var(--neo-border);
     border-radius: 6px;
+    background: var(--panel);
   }
   .dy-table {
     width: 100%;
+    min-width: 780px;
+    table-layout: fixed;
     border-collapse: collapse;
     font-size: 13px;
+    text-align: left !important;
+    white-space: normal !important;
+  }
+  .dy-table th,
+  .dy-table td {
+    text-align: left !important;
+    white-space: normal !important;
+    padding: 10px 12px !important;
+    border-top: 0 !important;
+    border-bottom: 1.5px solid var(--neo-border);
+    vertical-align: middle;
   }
   .dy-table th {
     background: var(--soft);
     color: var(--text);
+    font-size: 12px;
     font-weight: 900;
-    text-align: left;
-    padding: 11px 12px;
     border-bottom: 2px solid var(--neo-border);
-    white-space: nowrap;
-  }
-  .dy-table td {
-    padding: 11px 12px;
-    border-bottom: 1.5px solid var(--neo-border);
-    vertical-align: middle;
+    white-space: nowrap !important;
   }
   .dy-table tr:last-child td {
     border-bottom: 0;
@@ -752,32 +837,59 @@
   .dy-table tbody tr:hover {
     background: var(--soft);
   }
-  .dy-code {
-    display: inline-block;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 12px;
-    font-weight: 900;
-    padding: 3px 7px;
-    background: var(--neo-lavender);
-    color: #000000;
-    border: 1.5px solid var(--neo-border);
-    border-radius: 4px;
-    white-space: nowrap;
-  }
-  .dy-vid-title {
-    font-weight: 800;
-    color: var(--text);
-    line-height: 1.35;
-    max-width: 420px;
-  }
-  .dy-vid-zh {
-    font-size: 11.5px;
-    color: var(--muted);
-    margin-top: 2px;
-    max-width: 420px;
+  .dy-cell-clip {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .dy-cell-sub {
+    font-size: 11.5px;
+    color: var(--muted);
+    margin-top: 2px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .dy-cell-nowrap {
+    white-space: nowrap !important;
+    font-weight: 700;
+    color: var(--secondary);
+  }
+  .dy-row-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+
+  /* NÚT BẤM COPY MÃ VIDEO DY-XXXXXX (rõ ràng là nút bấm, không nhầm với nhãn tĩnh) */
+  .dy-code-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    font-weight: 900;
+    padding: 4px 8px;
+    background: var(--neo-yellow);
+    color: #000000;
+    border: 2px solid var(--neo-border);
+    border-radius: 5px;
+    box-shadow: 2px 2px 0 0 var(--neo-border);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: transform 0.1s ease, box-shadow 0.1s ease, background 0.1s ease;
+  }
+  .dy-code-btn:hover {
+    background: var(--neo-lime);
+    transform: translate(1.5px, 1.5px);
+    box-shadow: 0.5px 0.5px 0 0 var(--neo-border);
+  }
+  .dy-code-btn:active {
+    transform: translate(2px, 2px);
+    box-shadow: 0 0 0 0 var(--neo-border);
   }
   .dy-empty {
     text-align: center;

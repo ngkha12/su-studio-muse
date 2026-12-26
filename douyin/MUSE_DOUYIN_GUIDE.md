@@ -20,7 +20,7 @@
 | **Tầng 2 · Kho & Dịch** | Lưu raw gốc + **dịch 100% tiêu đề tiếng Việt vào `summary_vi`** để đọc trên Dashboard & Telegram | `douyin/src/analyzer.py` | **Supabase** (`douyin_videos`, `douyin_snapshots`, `douyin_crawl_runs`, `douyin_viral_board`) |
 | **Tầng 3 · Kho & Điều phối (Phương án A)** | **Quét im lặng vào Supabase (`send_telegram_on_crawl: false`), KHÔNG spam thẻ Telegram.** Chủ kênh theo dõi tại **Tab Douyin** trên Su Studio Dashboard rồi gọi Muse bốc video theo chủ đề/kênh bằng `cli.py pick` (0 req TikHub); chỉ tải MP4 gốc sau khi có lệnh dựng | `cli.py pick` + `douyin_client.py` + Su Studio Tab Douyin | `douyin/workspace/inbox/` + Supabase |
 | **Tầng 4 · Tiền kỳ 0đ** | Tách nhạc nền `bgm.wav` (`Demucs` nếu có), bóc thoại (`Groq Whisper`), dịch 3 lượt nén câu (`Gemini`) → `script_vi.srt`, quét **OCR row-by-row** → `ocr_mask.json` & `ocr_mask_preview.jpg`, cắt tập dài (`split`) | `predub.py` + `ocr_mask.py` | `douyin/workspace/ready_for_dub/<DY-CODE>/` |
-| **Tầng 5 · Phòng Studio Edit** | **Phòng dựng chuyên biệt cho Muse AI**: giữ video gốc sạch không watermark, che chữ cháy OCR row-by-row (chỉnh tay từng hộp trong `cues[i].box`), **6 giọng đọc tiếng Việt giống Threads**, Auto-Ducking BGM + SFX + `-14 LUFS`, **tự động cập nhật `status=preview_sent` lên Supabase (đếm KPI Đã render)** và nén chuẩn `9:16` gửi Telegram | `studio_editor.py` (`studio-catalog`, `studio-init`, `studio-render`) | `douyin/workspace/done/<DY-CODE>_final.mp4` |
+| **Tầng 5 · Dựng & Xuất bản** | Giữ video gốc sạch không watermark, che chữ cháy OCR row-by-row (chỉnh tay từng hộp trong `cues[i].box`), **6 giọng đọc tiếng Việt giống Threads**, Auto-Ducking BGM + SFX + `-14 LUFS`, nén chuẩn `9:16` gửi Telegram. **Sau khi kiểm tra thành phẩm đạt chuẩn, Muse chủ động chạy `cli.py mark-rendered <DY-CODE>` để cập nhật mục "Video đã dựng" trên Dashboard** | `studio_editor.py` (`studio-init`, `studio-render`) + `mark-rendered` | `douyin/workspace/done/<DY-CODE>_final.mp4` |
 
 ---
 
@@ -379,13 +379,17 @@ Phòng Studio Edit nhận 1 file **`edit_spec.json`** duy nhất và xuất ra *
 
 ---
 
-## 7. Sau khi đăng video lên TikTok
+## 7. Sau khi dựng đạt chuẩn & đăng lên TikTok
 
-1. Gắn ID bài đăng thật vào bảng Douyin trên Supabase:
+1. **Chủ động đánh dấu `Đã dựng` trên Dashboard** (chỉ chạy sau khi Muse đã kiểm tra kỹ video thành phẩm, không còn lỗi âm thanh/phụ đề — hệ thống cố tình không tự cập nhật lúc render nháp để tránh sai số):
+   ```sh
+   .venv/bin/python -m douyin.src.cli mark-rendered DY-AB12CD
+   ```
+2. Sau khi đăng thật lên TikTok, gắn ID bài đăng vào bảng Douyin trên Supabase:
    ```sh
    .venv/bin/python -m douyin.src.cli mark-published DY-AB12CD "<TIKTOK_VIDEO_ID>"
    ```
-2. Ghi nhật ký chuẩn của Su Studio vào `public.video_logs` theo [VIDEO_LOGS.md](../integrations/muse/VIDEO_LOGS.md) (`content_type: "other"`, `source_url` lấy từ `meta.json`).
+3. Ghi nhật ký chuẩn của Su Studio vào `public.video_logs` theo [VIDEO_LOGS.md](../integrations/muse/VIDEO_LOGS.md) (`content_type: "other"`, `source_url` lấy từ `meta.json`).
 
 ---
 

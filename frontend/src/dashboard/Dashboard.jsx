@@ -450,7 +450,7 @@ function DashboardContent() {
             </a>
             <a href="#douyin" aria-current={douyin && 'page'}>
               <VideoCameraIcon weight="fill" />
-              Douyin
+              Kho Douyin
             </a>
           </nav>
           <div className="utilities">
