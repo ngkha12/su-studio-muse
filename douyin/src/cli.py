@@ -247,6 +247,7 @@ def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dic
         settings.apply_json_overrides({"preset": args.preset})
     store = build_store(settings)
     client = TikHubClient(settings)
+    _apply_client_run_cap(client, overrides)
     weights = settings.scoring_cfg.get("weights") or {}
     tk_cfg = settings.keywords_cfg.get("tikhub") or {}
     short_cfg = settings.scoring_cfg.get("shortlist") or {}
@@ -325,10 +326,11 @@ def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dic
             for v in vids:
                 seen_map[str(v["aweme_id"])] = v
 
-        # Chế độ CHANNEL-FIRST: kéo tập mới từ các kênh tủ trong seed_channels.yaml
+        # Chế độ CHANNEL-FIRST: kéo tập mới từ các kênh tủ trong seed_channels.yaml (có cầu chì dừng sớm tránh đốt budget)
         if "channels" in billboards:
             ch_slot = plan["channel_slot"]
             ch_filter_names = set(plan["channel_names"])
+            consecutive_misses = 0
             for ch in settings.channels_cfg.get("channels") or []:
                 if not ch.get("active"):
                     continue
@@ -341,7 +343,14 @@ def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dic
                 if not sec_uid:
                     sec_uid = client.resolve_channel_sec_uid(str(ch.get("query") or ch_name)) or ""
                 if not sec_uid:
+                    consecutive_misses += 1
+                    if consecutive_misses >= 2:
+                        client.last_api_diagnostics.append(
+                            {"abort": "circuit_breaker", "reason": "2 kênh liên tiếp không tra được sec_user_id — dừng để bảo vệ budget"}
+                        )
+                        break
                     continue
+                consecutive_misses = 0
                 vids = client.fetch_user_posts(
                     sec_uid,
                     count=int(ch.get("max_videos", 8)),
@@ -660,26 +669,43 @@ def cmd_preview_send(args: argparse.Namespace, settings: DouyinSettings, _overri
     }
 
 
-def cmd_find_channel(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
-    """Tìm kênh Douyin lấy `sec_user_id` (ưu tiên Billboard account search -> User search)."""
+def _apply_client_run_cap(client: TikHubClient, overrides: dict[str, Any]) -> None:
+    if overrides.get("run_max_requests") is not None:
+        client.run_max_requests = max(1, int(overrides["run_max_requests"]))
+
+
+def cmd_find_channel(args: argparse.Namespace, settings: DouyinSettings, overrides: dict[str, Any]) -> dict[str, Any]:
+    """Tìm kênh Douyin lấy `sec_user_id` — tốn ĐÚNG 1 request fetch_user_search & tự lưu cache nếu tìm thấy."""
     client = TikHubClient(settings)
+    _apply_client_run_cap(client, overrides)
     hits = client.find_channel(args.query)
+    cached = False
+    if hits:
+        cache = client._load_channel_cache()
+        cache[str(args.query).strip()] = hits[0]
+        client._save_channel_cache(cache)
+        cached = True
     return {
         "query": args.query,
         "count": len(hits),
+        "cached": cached,
+        "requests_used_this_run": client.run_requests_used,
         "channels": hits[:8],
         "api_diagnostics": client.last_api_diagnostics,
         "budget": client.budget.status(),
     }
 
 
-def cmd_resolve_channels(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
-    """Tra và lưu cache `sec_user_id` cho các kênh trong seed_channels.yaml."""
+def cmd_resolve_channels(args: argparse.Namespace, settings: DouyinSettings, overrides: dict[str, Any]) -> dict[str, Any]:
+    """Tra và lưu cache `sec_user_id` cho các kênh trong seed_channels.yaml (có cầu chì dừng ngay nếu 2 kênh liên tiếp miss)."""
     client = TikHubClient(settings)
+    _apply_client_run_cap(client, overrides)
     slot_filter = str(args.slot or "all").strip().lower()
     resolved: list[dict[str, Any]] = []
     missing: list[str] = []
     budget_hit = False
+    aborted_reason: Optional[str] = None
+    consecutive_misses = 0
 
     for ch in settings.channels_cfg.get("channels") or []:
         if not ch.get("active"):
@@ -697,15 +723,22 @@ def cmd_resolve_channels(args: argparse.Namespace, settings: DouyinSettings, _ov
             missing.append(name)
             break
         if sec_uid:
+            consecutive_misses = 0
             resolved.append({"name": name, "slot": ch.get("slot"), "niche": ch.get("niche"), "sec_user_id": sec_uid})
         else:
             missing.append(name)
+            consecutive_misses += 1
+            if consecutive_misses >= 2:
+                aborted_reason = "Dừng sớm sau 2 kênh liên tiếp không parse được sec_user_id để tránh đốt budget."
+                break
 
     return {
         "slot": slot_filter,
         "resolved_count": len(resolved),
         "missing": missing,
         "resolved": resolved,
+        "requests_used_this_run": client.run_requests_used,
+        "aborted_reason": aborted_reason,
         "api_diagnostics": client.last_api_diagnostics,
         "budget": client.budget.status(),
         "budget_hit": budget_hit,

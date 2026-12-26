@@ -1,9 +1,25 @@
-# Danh sách 13 kênh Douyin TỦ ĐÃ CHỐT (Chơi chết theo kênh — không quét từ khóa loãng nữa!)
+# Danh sách 18 kênh Douyin TỦ ĐÃ CHỐT (Chơi chết theo kênh — không quét từ khóa loãng nữa!)
 # Chạy `python -m douyin.src.cli resolve-channels` để tự động tra & cache `sec_user_id` (lưu vào douyin/state/channel_ids_cache.json).
-# Chia sẵn vào 3 đợt/ngày (morning / noon / afternoon) để mỗi đợt chỉ tốn 4-5 request TikHub!
+# Chia sẵn vào 3 đợt/ngày (morning / noon / afternoon) — có cầu chì dừng ngay nếu 2 kênh liên tiếp lỗi để không đốt budget!
 
 channels:
-  # === ĐỢT SÁNG (morning · 08:00): Dọn căn nhà kinh khủng khiếp + Shipper chạy vòng vòng ===
+  # === ĐỢT SÁNG (morning · 08:00): Dọn căn nhà kinh khủng + Shipper + Đời sống/Giải trí ===
+  - name: "乡野小狗狗"
+    query: "乡野小狗狗"
+    niche: "countryside_pet_vlog"
+    slot: "morning"
+    sec_user_id: ""
+    max_videos: 8
+    active: true
+
+  - name: "周大签"
+    query: "周大签"
+    niche: "entertainment_series"
+    slot: "morning"
+    sec_user_id: ""
+    max_videos: 8
+    active: true
+
   - name: "马俐管家"
     query: "马俐管家"
     niche: "extreme_cleaning"
@@ -36,7 +52,23 @@ channels:
     max_videos: 8
     active: true
 
-  # === ĐỢT TRƯA (noon · 13:00): Tự mở sạp / Ẩm thực đường phố / Chợ quê ===
+  # === ĐỢT TRƯA (noon · 13:00): Tự mở sạp / Ẩm thực / Vlog đời sống ===
+  - name: "金子闪电大明叔"
+    query: "金子闪电大明叔"
+    niche: "countryside_vlog"
+    slot: "noon"
+    sec_user_id: ""
+    max_videos: 8
+    active: true
+
+  - name: "酸奶味的团子"
+    query: "酸奶味的团子"
+    niche: "life_vlog"
+    slot: "noon"
+    sec_user_id: ""
+    max_videos: 8
+    active: true
+
   - name: "李想要理想"
     query: "李想要理想"
     niche: "street_food_stall"
@@ -77,7 +109,15 @@ channels:
     max_videos: 8
     active: true
 
-  # === ĐỢT CHIỀU (afternoon · 17:00): Unbox / Chế tạo / Test đồ thật-giả (siêu hợp Affiliate) ===
+  # === ĐỢT CHIỀU (afternoon · 17:00): Unbox / Chế tạo / Giải trí sáng tạo / Test đồ thật-giả (Aff) ===
+  - name: "八爪鱼先生"
+    query: "八爪鱼先生"
+    niche: "entertainment_series"
+    slot: "afternoon"
+    sec_user_id: ""
+    max_videos: 8
+    active: true
+
   - name: "影视飓风"
     query: "影视飓风"
     niche: "tech_unbox"

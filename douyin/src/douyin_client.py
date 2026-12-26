@@ -398,6 +398,8 @@ class TikHubClient:
         self.tags_cache_path = settings.state_dir / "douyin_tags_cache.json"
         self.channels_cache_path = settings.state_dir / "channel_ids_cache.json"
         self.last_api_diagnostics: list[dict[str, Any]] = []
+        self.run_requests_used: int = 0
+        self.run_max_requests: Optional[int] = None
         self.budget = RequestBudgetGuard(
             settings.state_dir / "tikhub_budget.json",
             daily_max=settings.daily_max_requests,
@@ -424,6 +426,10 @@ class TikHubClient:
         billable: bool = True,
     ) -> dict[str, Any]:
         if billable:
+            if self.run_max_requests is not None and self.run_requests_used >= self.run_max_requests:
+                raise BudgetExceededError(
+                    f"Đã chạm trần request cho lượt chạy này: {self.run_requests_used}/{self.run_max_requests} request."
+                )
             self.budget.ensure_available(1)
         url = f"{self.base_url}{path}"
         with httpx.Client(timeout=35.0, follow_redirects=True) as client:
@@ -437,6 +443,7 @@ class TikHubClient:
             resp.raise_for_status()
             payload = resp.json()
         if billable:
+            self.run_requests_used += 1
             self.budget.record(path, cost=1)
         return payload if isinstance(payload, dict) else {"data": payload}
 
@@ -709,61 +716,167 @@ class TikHubClient:
                                 videos.append(cnorm)
         return hot_terms, videos
 
+    @staticmethod
+    def _summarize_payload_shape(payload: Any) -> dict[str, Any]:
+        """Tóm tắt cấu trúc key JSON (không lộ key nhạy cảm) để chẩn đoán ngay trong 1 request nếu TikHub đổi schema."""
+        if not isinstance(payload, dict):
+            return {"root_type": type(payload).__name__}
+        data = payload.get("data")
+        summary: dict[str, Any] = {
+            "top_code": payload.get("code"),
+            "top_msg": payload.get("message") or payload.get("msg"),
+            "top_keys": list(payload.keys())[:10],
+            "data_type": type(data).__name__,
+        }
+        if isinstance(data, dict):
+            summary["data_keys"] = list(data.keys())[:12]
+            for k in ("business_data", "user_list", "data", "list", "items", "cards"):
+                v = data.get(k)
+                if isinstance(v, list):
+                    summary[f"len_{k}"] = len(v)
+                    if v and isinstance(v[0], dict):
+                        summary[f"sample_{k}_keys"] = list(v[0].keys())[:10]
+                    break
+                if isinstance(v, dict):
+                    summary[f"keys_{k}"] = list(v.keys())[:10]
+        elif isinstance(data, list):
+            summary["len_data"] = len(data)
+            if data and isinstance(data[0], dict):
+                summary["sample_data_keys"] = list(data[0].keys())[:10]
+        return summary
+
+    def _collect_user_records(self, node: Any, *, depth: int = 0, out: Optional[list[dict[str, Any]]] = None) -> list[dict[str, Any]]:
+        """Duyệt đệ quy sâu (mọi schema TikHub: user_list, business_data, data[].user_list, JSON string...) để trích sec_uid."""
+        if out is None:
+            out = []
+        if depth > 10 or node is None:
+            return out
+        if isinstance(node, str):
+            s = node.strip()
+            if len(s) >= 2 and s[0] in ("{", "[") and ("sec_uid" in s or "sec_user_id" in s or "user_info" in s):
+                try:
+                    parsed_str = json.loads(s)
+                    self._collect_user_records(parsed_str, depth=depth + 1, out=out)
+                except Exception:
+                    pass
+            return out
+        if isinstance(node, list):
+            for el in node:
+                self._collect_user_records(el, depth=depth + 1, out=out)
+            return out
+        if isinstance(node, dict):
+            # Nếu node hiện tại là object user (có sec_uid / sec_user_id) và KHÔNG phải object video aweme trần
+            sec_uid = str(node.get("sec_uid") or node.get("sec_user_id") or "").strip()
+            if sec_uid and "aweme_id" not in node:
+                out.append(node)
+            # Tiếp tục duyệt sâu vào mọi nhánh con (user_info, user_list, business_data, data, author, account_info...)
+            for k, v in node.items():
+                if k in ("avatar_thumb", "avatar_medium", "avatar_larger", "avatar_168x168", "avatar_300x300", "video", "music"):
+                    continue
+                if isinstance(v, (dict, list, str)):
+                    self._collect_user_records(v, depth=depth + 1, out=out)
+        return out
+
+    def _parse_users_from_payload(self, payload: Any, keyword: str, source_endpoint: str) -> list[dict[str, Any]]:
+        """Chuẩn hóa & khử trùng danh sách kênh theo sec_user_id từ bất kỳ cấu trúc JSON nào của TikHub."""
+        raw_nodes = self._collect_user_records(payload)
+        by_uid: dict[str, dict[str, Any]] = {}
+        for info in raw_nodes:
+            sec_uid = str(info.get("sec_uid") or info.get("sec_user_id") or "").strip()
+            if not sec_uid:
+                continue
+            nick = str(
+                info.get("nickname")
+                or info.get("nick_name")
+                or info.get("name")
+                or info.get("author_name")
+                or ""
+            ).strip()
+            uid_str = str(info.get("unique_id") or info.get("short_id") or info.get("douyin_id") or "").strip()
+            followers = _first_nonzero(
+                info.get("follower_count"),
+                info.get("mplatform_followers_count"),
+                info.get("fans_cnt"),
+                info.get("fans_count"),
+            )
+            sig = str(info.get("signature") or "")[:120]
+            cand = {
+                "nickname": nick,
+                "unique_id": uid_str,
+                "sec_user_id": sec_uid,
+                "follower_count": followers,
+                "signature": sig,
+                "source_endpoint": source_endpoint,
+            }
+            prev = by_uid.get(sec_uid)
+            if prev is None or (bool(nick) and not prev["nickname"]) or followers > prev["follower_count"]:
+                by_uid[sec_uid] = cand
+
+        parsed = list(by_uid.values())
+        kw_l = keyword.lower()
+        parsed.sort(
+            key=lambda x: (
+                2 if x["nickname"].lower() == kw_l else (1 if kw_l in x["nickname"].lower() else 0),
+                x["follower_count"],
+            ),
+            reverse=True,
+        )
+        return parsed
+
     def find_channel(self, keyword: str) -> list[dict[str, Any]]:
-        """Tìm kênh Douyin lấy `sec_user_id` (ưu tiên Billboard account search — chạy được trên free credit -> Search user)."""
+        """Tìm kênh Douyin lấy `sec_user_id` — gọi ĐÚNG 1 request `fetch_user_search` (chỉ fallback Billboard nếu bị 402)."""
         kw = str(keyword or "").strip()
         if not kw:
             return []
-        attempts = (
-            ("GET", "/api/v1/douyin/billboard/fetch_hot_account_search_list", {"keyword": kw, "cursor": 0}, None),
-            (
-                "POST",
-                "/api/v1/douyin/search/fetch_user_search",
-                None,
-                {"keyword": kw, "cursor": 0, "douyin_user_fans": "", "douyin_user_type": "", "search_id": ""},
-            ),
-        )
-        for method, path, params, jbody in attempts:
+
+        search_path = "/api/v1/douyin/search/fetch_user_search"
+        search_body = {
+            "keyword": kw,
+            "cursor": 0,
+            "douyin_user_fans": "",
+            "douyin_user_type": "",
+            "search_id": "",
+        }
+        need_billboard_fallback = False
+        try:
+            payload = self._request_json("POST", search_path, json_body=search_body)
+            parsed = self._parse_users_from_payload(payload, kw, search_path)
+            if parsed:
+                return parsed
+            diag = self._summarize_payload_shape(payload)
+            diag.update({"endpoint": search_path, "keyword": kw})
+            self.last_api_diagnostics.append(diag)
+            # Không đốt thêm request thứ 2 trên Billboard nếu search đã trả 200 mà rỗng!
+            return []
+        except BudgetExceededError:
+            raise
+        except httpx.HTTPStatusError as exc:
+            status_code = exc.response.status_code if exc.response is not None else 0
+            self.last_api_diagnostics.append(
+                {"endpoint": search_path, "keyword": kw, "http_status": status_code, "error": str(exc)[:220]}
+            )
+            if status_code == 402:
+                need_billboard_fallback = True
+            else:
+                return []
+        except Exception as exc:
+            self.last_api_diagnostics.append({"endpoint": search_path, "keyword": kw, "error": str(exc)[:220]})
+            return []
+
+        if need_billboard_fallback:
+            bb_path = "/api/v1/douyin/billboard/fetch_hot_account_search_list"
             try:
-                payload = self._request_json(method, path, params=params, json_body=jbody)
-                raw_users = self._extract_user_items(payload)
-                if raw_users:
-                    parsed: list[dict[str, Any]] = []
-                    for u in raw_users:
-                        info = u.get("user_info") if isinstance(u.get("user_info"), dict) else u
-                        sec_uid = str(
-                            info.get("sec_uid") or info.get("sec_user_id") or u.get("sec_uid") or ""
-                        ).strip()
-                        nick = str(info.get("nickname") or info.get("nick_name") or info.get("name") or "").strip()
-                        if not sec_uid:
-                            continue
-                        parsed.append(
-                            {
-                                "nickname": nick,
-                                "unique_id": str(info.get("unique_id") or info.get("short_id") or "").strip(),
-                                "sec_user_id": sec_uid,
-                                "follower_count": _first_nonzero(
-                                    info.get("follower_count"), info.get("fans_cnt"), info.get("fans_count")
-                                ),
-                                "signature": str(info.get("signature") or "")[:120],
-                                "source_endpoint": path,
-                            }
-                        )
-                    if parsed:
-                        # Ưu tiên khớp đúng tên kênh trước, sau đó theo lượng follow cao nhất
-                        parsed.sort(
-                            key=lambda x: (1 if x["nickname"].lower() == kw.lower() else 0, x["follower_count"]),
-                            reverse=True,
-                        )
-                        return parsed
-                self.last_api_diagnostics.append(
-                    {"endpoint": path, "keyword": kw, "top_code": payload.get("code"), "top_msg": payload.get("message")}
-                )
+                payload = self._request_json("GET", bb_path, params={"keyword": kw, "cursor": 0})
+                parsed = self._parse_users_from_payload(payload, kw, bb_path)
+                if parsed:
+                    return parsed
+                diag = self._summarize_payload_shape(payload)
+                diag.update({"endpoint": bb_path, "keyword": kw})
+                self.last_api_diagnostics.append(diag)
             except BudgetExceededError:
                 raise
             except Exception as exc:
-                self.last_api_diagnostics.append({"endpoint": path, "keyword": kw, "error": str(exc)[:220]})
-                continue
+                self.last_api_diagnostics.append({"endpoint": bb_path, "keyword": kw, "error": str(exc)[:220]})
         return []
 
     def _load_channel_cache(self) -> dict[str, dict[str, Any]]:
@@ -797,19 +910,7 @@ class TikHubClient:
         return str(best["sec_user_id"])
 
     def _extract_user_items(self, payload: Any) -> list[dict[str, Any]]:
-        if not isinstance(payload, dict):
-            return []
-        data = payload.get("data")
-        if isinstance(data, list):
-            return [x for x in data if isinstance(x, dict)]
-        if isinstance(data, dict):
-            nested = data.get("data") if isinstance(data.get("data"), dict) else data
-            for container in (nested, data):
-                for key in ("user_list", "list", "objs", "items", "accounts", "data"):
-                    val = container.get(key)
-                    if isinstance(val, list):
-                        return [x for x in val if isinstance(x, dict)]
-        return []
+        return self._collect_user_records(payload)
 
     def fetch_user_posts(
         self,

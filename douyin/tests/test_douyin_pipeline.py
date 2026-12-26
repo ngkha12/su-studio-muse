@@ -634,9 +634,77 @@ class DouyinPipelineTest(unittest.TestCase):
         self.assertEqual(tiny_rendered.getpixel((280, 1538))[:3], (0, 0, 0))
         self.assertEqual(tiny_rendered.getpixel((280, 1587))[:3], (0, 0, 0))
 
-        # 5. Đủ 13 kênh tủ active trong seed_channels.yaml
+    def test_recursive_user_search_parser_and_18_channel_manifest(self) -> None:
+        from douyin.src.douyin_client import TikHubClient
+
+        # 1. Đủ 18 kênh trong manifest gồm 5 kênh mới chốt
+        names = [c["name"] for c in self.settings.channels_cfg["channels"]]
+        self.assertEqual(len(names), 18)
+        for new_ch in ("乡野小狗狗", "金子闪电大明叔", "酸奶味的团子", "八爪鱼先生", "周大签"):
+            self.assertIn(new_ch, names)
+
+        # 2. Parse được mọi cấu trúc lồng sâu của TikHub fetch_user_search (business_data, data[].user_list, JSON string)
+        client = TikHubClient(self.settings)
+
+        p_business = {
+            "code": 200,
+            "data": {
+                "business_data": [
+                    {
+                        "type": 4,
+                        "data": {
+                            "user_list": [
+                                {
+                                    "user_info": {
+                                        "sec_uid": "MS4wLjABAAAA_TEST_DOG_123",
+                                        "nickname": "乡野小狗狗",
+                                        "unique_id": "dog999",
+                                        "follower_count": 450000,
+                                    }
+                                }
+                            ]
+                        },
+                    }
+                ]
+            },
+        }
+        hits1 = client._parse_users_from_payload(p_business, "乡野小狗狗", "/fetch_user_search")
+        self.assertEqual(len(hits1), 1)
+        self.assertEqual(hits1[0]["sec_user_id"], "MS4wLjABAAAA_TEST_DOG_123")
+        self.assertEqual(hits1[0]["follower_count"], 450000)
+
+        p_nested_str = {
+            "code": 200,
+            "data": {
+                "data": [
+                    {
+                        "raw_data": json.dumps(
+                            {
+                                "user_info": {
+                                    "sec_uid": "MS4wLjABAAAA_TEST_OCTO_456",
+                                    "nickname": "八爪鱼先生",
+                                    "follower_count": 880000,
+                                }
+                            },
+                            ensure_ascii=False,
+                        )
+                    }
+                ]
+            },
+        }
+        hits2 = client._parse_users_from_payload(p_nested_str, "八爪鱼先生", "/fetch_user_search")
+        self.assertEqual(len(hits2), 1)
+        self.assertEqual(hits2[0]["sec_user_id"], "MS4wLjABAAAA_TEST_OCTO_456")
+
+        # 3. Khóa trần run_max_requests=1 chặn tuyệt đối request thứ 2
+        client.run_max_requests = 1
+        client.run_requests_used = 1
+        with self.assertRaises(BudgetExceededError):
+            client._request_json("GET", "/api/v1/douyin/billboard/fetch_content_tag", billable=True)
+
+        # 4. Đủ 18 kênh tủ active trong seed_channels.yaml (6 sáng / 6 trưa / 6 chiều)
         active_channels = [c for c in (self.settings.channels_cfg.get("channels") or []) if c.get("active")]
-        self.assertEqual(len(active_channels), 13)
+        self.assertEqual(len(active_channels), 18)
 
 
 if __name__ == "__main__":
