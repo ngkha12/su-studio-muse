@@ -1,6 +1,6 @@
-# Danh sách 12 kênh Douyin TỦ ĐÃ LỌC SẠCH (đã loại bỏ kênh nhàm / trang dịch vụ Blue-V / kênh luật)
-# Chạy `python -m douyin.src.cli resolve-channels` để tự động tra & cache `sec_user_id` (lưu vào douyin/state/channel_ids_cache.json).
-# Chia đều vào 3 đợt/ngày (morning / noon / afternoon — mỗi đợt chỉ 4 kênh = 4 request!).
+# Danh sách 15 kênh Douyin TỦ ĐÃ LỌC SẠCH (đã loại bỏ kênh nhàm / trang dịch vụ Blue-V / kênh luật)
+# Chạy `python -m douyin.src.cli resolve-channels` để tự động tra & cache `sec_user_id` cho các kênh chưa ghim.
+# Chia đều vào 3 đợt/ngày (morning / noon / afternoon — mỗi đợt chỉ 5 kênh = 5 request!).
 
 channels:
   # === ĐỢT SÁNG (morning · 08:00): Vlog đời sống + Dọn nhà kinh khủng + Shipper ===
@@ -36,7 +36,23 @@ channels:
     max_videos: 10
     active: true
 
-  # === ĐỢT TRƯA (noon · 13:00): Bán đồ ăn cổng trường / Vlog đồng quê / Ẩm thực đường phố ===
+  - name: "酸奶味的团子"
+    query: "酸奶味的团子"
+    niche: "life_vlog"
+    slot: "morning"
+    sec_user_id: ""
+    max_videos: 10
+    active: true
+
+  # === ĐỢT TRƯA (noon · 13:00): Bán đồ ăn thị trấn / Cổng trường / Vlog đồng quê / Ẩm thực ===
+  - name: "小李26号早上9点家乡红薯粉条年货节"
+    query: "小李26号早上9点家乡红薯粉条年货节"
+    niche: "town_market_stall"
+    slot: "noon"
+    sec_user_id: "MS4wLjABAAAApy23ILptIoMAxohEQHXfXqNfQfpACWw77BwB5xAu6X0"
+    max_videos: 10
+    active: true
+
   - name: "小罗下班再挣二百元"
     query: "小罗下班再挣二百元"
     niche: "school_gate_stall"
@@ -61,14 +77,6 @@ channels:
     max_videos: 10
     active: true
 
-  - name: "酸奶味的团子"
-    query: "酸奶味的团子"
-    niche: "life_vlog"
-    slot: "noon"
-    sec_user_id: ""
-    max_videos: 10
-    active: true
-
   - name: "特别乌啦啦"
     query: "特别乌啦啦"
     niche: "food_vlog"
@@ -77,15 +85,15 @@ channels:
     max_videos: 10
     active: true
 
+  # === ĐỢT CHIỀU (afternoon · 17:00): Giải trí sáng tạo / Ẩm thực / Unbox / Chế tạo / Test đồ Aff ===
   - name: "盗月社食遇记"
     query: "盗月社食遇记"
     niche: "food_vlog"
-    slot: "noon"
+    slot: "afternoon"
     sec_user_id: ""
     max_videos: 10
     active: true
 
-  # === ĐỢT CHIỀU (afternoon · 17:00): Giải trí sáng tạo / Unbox / Chế tạo / Test đồ Aff ===
   - name: "八爪鱼先生"
     query: "八爪鱼先生"
     niche: "entertainment_series"
