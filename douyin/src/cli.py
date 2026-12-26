@@ -1045,8 +1045,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_tg = sub.add_parser("tags", help="Lấy & cache danh sách mã ngành hàng (tags) của Douyin Billboard")
     p_tg.add_argument("--refresh", action="store_true", help="Bỏ qua cache, gọi lại TikHub lấy bảng tags mới")
 
-    p_cr = sub.add_parser("crawl", help="Tầng 1 & 2: Kéo TikHub Billboard, lưu Supabase, chấm điểm & gửi duyệt")
-    p_cr.add_argument("--slot", choices=["morning", "noon", "afternoon", "weekly"], default=None)
+    p_cr = sub.add_parser("crawl", help="Tầng 1 & 2: Kéo video từ các kênh tủ (hoặc search/billboard), lưu Supabase & gửi duyệt")
+    p_cr.add_argument("--slot", choices=["all", "morning", "noon", "afternoon", "weekly"], default=None)
     p_cr.add_argument(
         "--preset",
         default=None,
@@ -1060,8 +1060,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_cr.add_argument("--download-shortlist", action="store_true", help="Ép tải MP4 trước khi gửi duyệt")
     p_cr.add_argument("--send-review", action="store_true", help="Gửi thẻ/video duyệt nhanh lên Telegram")
 
-    p_sl = sub.add_parser("run-slot", help="Chạy trọn 1 đợt trong lịch 3 video/ngày (morning/noon/afternoon/weekly)")
-    p_sl.add_argument("slot", choices=["morning", "noon", "afternoon", "weekly"])
+    p_sl = sub.add_parser("run-slot", help="Chạy trọn 1 đợt: xử lý video đã duyệt (run-approved) + kéo video kênh tủ theo slot")
+    p_sl.add_argument("slot", choices=["all", "morning", "noon", "afternoon", "weekly"])
     p_sl.add_argument("--no-telegram", action="store_true")
     p_sl.add_argument("--no-draft-tts", action="store_true")
 

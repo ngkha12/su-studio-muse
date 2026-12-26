@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Cài đặt siêu nhẹ Pipeline Douyin (TikHub-first — KHÔNG Docker, KHÔNG server nền, tự sống lại sau reboot VM).
+# Cài đặt siêu nhẹ Pipeline Douyin + Phòng Studio Edit (TikHub-first — KHÔNG Docker, KHÔNG server nền).
+# Lưu ý: Script này KHÔNG tự ghi cứng lịch crontab — lịch chạy do chủ kênh & scheduler nội bộ của Muse AI quản lý.
 # Cách chạy từ thư mục gốc repo:
 #   bash douyin/scripts/setup_vm.sh
 
@@ -13,7 +14,7 @@ VENV_DIR="${REPO_ROOT}/.venv"
 
 mkdir -p "${STATE_DIR}"
 
-# 1. Chọn Python 3 và cài dependencies gọn nhẹ
+# 1. Chọn Python 3 và cài dependencies gọn nhẹ (kèm gTTS, edge-tts, rapidocr-onnxruntime, yt-dlp)
 PY_BIN=""
 for cand in python3.12 python3.11 python3.10 python3 python; do
   if command -v "${cand}" >/dev/null 2>&1; then
@@ -33,38 +34,26 @@ fi
 "${VENV_DIR}/bin/python" -m pip install --upgrade --quiet pip
 "${VENV_DIR}/bin/pip" install --quiet -r "${DOUYIN_DIR}/requirements.txt"
 
-# 2. Cài lịch crontab 3 đợt/ngày (08:00 · 13:00 · 17:00 giờ VN + Chủ nhật 21:00 + poll duyệt mỗi 10 phút)
-# Tự dọn luôn block cron bản v4 cũ nếu từng cài trước đó.
-echo "==> [2/3] Cài lịch cron tự chạy sau restart VM..."
-CRON_STATUS="skipped (không có crontab)"
+# 2. Dọn các block cron cũ nếu từng cài (không tự ghi cứng lịch cố định)
+echo "==> [2/3] Dọn block cron Douyin cũ (nếu có)..."
 if command -v crontab >/dev/null 2>&1; then
   EXISTING_CRON="$(crontab -l 2>/dev/null || true)"
-  CLEAN_CRON="$(printf '%s\n' "${EXISTING_CRON}" | awk '
-    /# BEGIN MUSE_DOUYIN_NATIVE/ {skip=1; next}
-    /# END MUSE_DOUYIN_NATIVE/ {skip=0; next}
-    /# BEGIN MUSE_DOUYIN_TIKHUB/ {skip=1; next}
-    /# END MUSE_DOUYIN_TIKHUB/ {skip=0; next}
-    !skip {print}
-  ')"
-
-  NEW_BLOCK="$(cat <<EOF
-# BEGIN MUSE_DOUYIN_TIKHUB
-CRON_TZ=Asia/Ho_Chi_Minh
-*/10 8-23 * * * cd ${REPO_ROOT} && ${VENV_DIR}/bin/python -m douyin.src.cli run-approved >> ${STATE_DIR}/cron.log 2>&1
-0 8 * * * cd ${REPO_ROOT} && git pull --ff-only >> ${STATE_DIR}/cron.log 2>&1; ${VENV_DIR}/bin/python -m douyin.src.cli run-slot morning >> ${STATE_DIR}/cron.log 2>&1
-0 13 * * * cd ${REPO_ROOT} && ${VENV_DIR}/bin/python -m douyin.src.cli run-slot noon >> ${STATE_DIR}/cron.log 2>&1
-0 17 * * * cd ${REPO_ROOT} && ${VENV_DIR}/bin/python -m douyin.src.cli run-slot afternoon >> ${STATE_DIR}/cron.log 2>&1
-0 21 * * 0 cd ${REPO_ROOT} && ${VENV_DIR}/bin/python -m douyin.src.cli run-slot weekly >> ${STATE_DIR}/cron.log 2>&1
-# END MUSE_DOUYIN_TIKHUB
-EOF
-)"
-  printf '%s\n%s\n' "${CLEAN_CRON}" "${NEW_BLOCK}" | sed '/^[[:space:]]*$/N;/^\n$/D' | crontab -
-  CRON_STATUS="installed (08:00 / 13:00 / 17:00 / Sun 21:00 VN + poll 10m)"
+  if printf '%s\n' "${EXISTING_CRON}" | grep -qE "# BEGIN MUSE_DOUYIN_(NATIVE|TIKHUB)"; then
+    CLEAN_CRON="$(printf '%s\n' "${EXISTING_CRON}" | awk '
+      /# BEGIN MUSE_DOUYIN_NATIVE/ {skip=1; next}
+      /# END MUSE_DOUYIN_NATIVE/ {skip=0; next}
+      /# BEGIN MUSE_DOUYIN_TIKHUB/ {skip=1; next}
+      /# END MUSE_DOUYIN_TIKHUB/ {skip=0; next}
+      !skip {print}
+    ')"
+    printf '%s\n' "${CLEAN_CRON}" | crontab -
+    echo "    Đã dọn block cron cũ; lịch chạy hiện do Muse AI tự quản."
+  fi
 fi
-echo "    Crontab: ${CRON_STATUS}"
 
-# 3. Kiểm tra kết nối TikHub, ngân sách ngày và biến môi trường
-echo "==> [3/3] Kiểm tra cấu hình (healthcheck)..."
+# 3. Kiểm tra kết nối TikHub, Supabase, biến môi trường và Phòng Studio Edit
+echo "==> [3/3] Kiểm tra healthcheck & Studio Catalog..."
 cd "${REPO_ROOT}"
 "${VENV_DIR}/bin/python" -m douyin.src.cli healthcheck
-echo "==> HOÀN TẤT! Pipeline Douyin (TikHub-first) đã sẵn sàng."
+"${VENV_DIR}/bin/python" -m douyin.src.cli studio-catalog | head -n 25
+echo "==> HOÀN TẤT! Pipeline Douyin + Phòng Studio Edit đã sẵn sàng."

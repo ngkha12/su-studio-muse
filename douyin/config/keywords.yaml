@@ -1,6 +1,6 @@
-# Cấu hình CHANNEL-FIRST: CHỈ lấy video từ danh sách kênh tủ đã chốt trong seed_channels.yaml!
-# Không quét từ khóa hay Billboard đại trà nữa để tránh nội dung loãng.
-# Muse AI vẫn có thể override tạm bằng --config-json nếu muốn chạy 1 lượt đặc biệt.
+# Cấu hình CHANNEL-FIRST: CHỈ lấy video từ danh sách 15 kênh tủ đã ghim cứng `sec_user_id` trong seed_channels.yaml!
+# Lịch chạy không cố định ở đây — do chủ kênh & scheduler của Muse AI tự quyết định linh hoạt.
+# Muse AI có thể override mọi tham số từng lượt bằng --config-json hoặc --config-file.
 
 default_niche: "curated_channels"
 
@@ -13,17 +13,20 @@ tikhub:
   publish_time: "7"
   tags: []
 
-# Lịch 3 đợt/ngày — CHỈ kéo tập mới từ các kênh tủ trong seed_channels.yaml (4–5 kênh/đợt)
+# Nhóm kênh (slots) để Muse AI gọi linh hoạt (--slot all / morning / noon / afternoon / weekly)
 slots:
-  morning:               # 08:00 VN -> 4 kênh Dọn nhà kinh khủng + Shipper
+  all:                   # Toàn bộ 15 kênh tủ (15 req — tối đa 20 video/kênh = tới 300 video/lần)
+    billboards: ["channels"]
+    channel_slot: "all"
+  morning:               # Nhóm 1 (5 kênh): Chó quê + Giải trí + Dọn nhà kinh khủng + Shipper + Đời sống
     billboards: ["channels"]
     channel_slot: "morning"
-  noon:                  # 13:00 VN -> 5 kênh Bày sạp / Ẩm thực / Chợ quê / Dã ngoại
+  noon:                  # Nhóm 2 (5 kênh): Bán đồ ăn thị trấn + Cổng trường + Đồng quê + Ẩm thực
     billboards: ["channels"]
     channel_slot: "noon"
-  afternoon:             # 17:00 VN -> 4 kênh Unbox / Chế tạo / Test đồ thật-giả (Aff)
+  afternoon:             # Nhóm 3 (5 kênh): Ẩm thực đường phố + Giải trí sáng tạo + Unbox + Chế tạo + Test đồ Aff
     billboards: ["channels"]
     channel_slot: "afternoon"
-  weekly:                # Chủ nhật 21:00 VN -> Quét tổng toàn bộ 13 kênh & xuất báo cáo tuần
+  weekly:                # Quét toàn bộ 15 kênh + xuất báo cáo tổng kết tuần
     billboards: ["channels"]
     channel_slot: "all"

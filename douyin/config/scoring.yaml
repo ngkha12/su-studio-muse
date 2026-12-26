@@ -54,12 +54,12 @@ thresholds:
 
 # Cấu hình danh sách duyệt & hiển thị Telegram
 shortlist:
-  top_n: 5
-  only_current_batch: true      # Chỉ chọn Top từ mẻ mới kéo trong đợt này (không để rác đợt cũ trồi lên)
-  preview_mode: "video"
-  translate_titles: true        # CHỈ dịch nghĩa tiêu đề sang tiếng Việt vào summary_vi (KHÔNG lọc)
+  top_n: 8
+  only_current_batch: true      # Chỉ chọn từ mẻ mới kéo trong đợt này (không để đợt cũ trồi lên)
+  preview_mode: "card"          # Gửi ảnh bìa + tiêu đề tiếng Việt + nút 1 chạm (0 req tải thừa trước khi duyệt!)
+  translate_titles: true        # CHỈ dịch nghĩa tiêu đề sang tiếng Việt vào summary_vi (KHÔNG dùng AI lọc)
   translate_all_crawled: true
-  lazy_download_after_approval: false
+  lazy_download_after_approval: true  # Chỉ tải MP4 gốc sau khi chủ kênh bấm ✅ Duyệt làm
 
 budget:
-  daily_max_requests: 25
+  daily_max_requests: 30

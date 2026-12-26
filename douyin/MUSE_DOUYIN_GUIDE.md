@@ -1,150 +1,391 @@
-# Douyin · Hướng dẫn vận hành cho Muse AI (TikHub-First)
+# Douyin · Sổ Tay Vận Hành & Phòng Studio Edit Cho Muse AI
 
-[Hướng dẫn chung Su Studio](../MUSE_AI_GUIDE.md) · [Nhật ký TikTok](../integrations/muse/VIDEO_LOGS.md) · [Cài đặt kỹ thuật](README.md)
+[Hướng dẫn chung Su Studio](../MUSE_AI_GUIDE.md) · [Nhật ký TikTok](../integrations/muse/VIDEO_LOGS.md) · [Cài đặt kỹ thuật](README.md) · [Danh sách 15 kênh tủ](config/seed_channels.yaml)
 
-Mục tiêu: **Chủ kênh không cần tạo nick Douyin, không cần quét QR, không phải tự đi săn video.** Muse AI dùng **TikHub Douyin Billboard API** để kéo bảng xếp hạng chuẩn thuật toán toàn sàn → lưu lịch sử trên **Supabase** → đẩy thẳng **Top video preview kèm nút bấm 1 chạm (`✅ Duyệt làm` / `⏭️ Bỏ qua`)** lên Telegram → hễ chủ kênh bấm duyệt thì tự chạy Pre-Dubbing (Tầng 4) → Muse AI biên tập dubbing round cuối (Tầng 5) → đẩy video thành phẩm lên Telegram.
+> **Lưu ý quan trọng về lịch chạy:** Tài liệu này **KHÔNG quy định cứng lịch chạy**. Tần suất và giờ chạy cron hoàn toàn do **chủ kênh chỉ định trực tiếp cho Muse AI** (có thể thay đổi bất cứ lúc nào).
 
-> **Nguyên tắc bảo mật bắt buộc:**
-> - Supabase chỉ dùng `SUPABASE_PUBLISHABLE_KEY` (`sb_publishable_…`) + credential Muse hiện có (`MUSE_CONNECTOR_KEY` hoặc `MUSE_EMAIL`/`MUSE_PASSWORD`). Không dùng `service_role`.
-> - Không commit `TIKHUB_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`, token Telegram hay file `.mp4` lên GitHub.
+> **Nguyên tắc bảo mật & chất lượng bắt buộc:**
+> - **Supabase:** chỉ dùng `SUPABASE_PUBLISHABLE_KEY` (`sb_publishable_…`) + credential Muse hiện có (`MUSE_CONNECTOR_KEY` hoặc `MUSE_EMAIL`/`MUSE_PASSWORD`). **Tuyệt đối không dùng `service_role`.**
+> - **Không commit** `.env`, `TIKHUB_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`, token Telegram, `douyin/state/` hay file `.mp4` lên GitHub.
+> - **KHÔNG dùng AI/Gemini chấm điểm hay lọc bỏ video** — Gemini chỉ dùng để **dịch tiêu đề/kịch bản** Trung → Việt.
+> - **Video từ 15 kênh chỉ định (`source_kind == "channel"`) bỏ toàn bộ tiêu chí lọc điểm gắt** — mọi tập mới (chưa từng `rejected`/`published`) đều được đưa thẳng vào danh sách duyệt.
 
 ---
 
-## 1. Kiến trúc 5 tầng (siêu nhẹ — không Docker, không server nền)
+## 1. Kiến trúc 5 tầng (TikHub Channel-First + Phòng Studio Edit)
 
-| Tầng | Chức năng | Công cụ | Đích lưu |
+| Tầng | Chức năng | Công cụ chính | Đích lưu |
 |---|---|---|---|
-| **Tầng 1** | Kéo bảng **Tăng Follow (`1004`)**, **Xem Hết Cao (`1003`)** & **Rising Hot** lọc đúng **3 ngách Aff (1·3·5)** | `TikHubClient` (`https://api.tikhub.io`) + cache tags + trần ngân sách ngày | Memory / API |
-| **Tầng 2** | Lưu raw gốc + **dịch 100% tiêu đề tiếng Việt (`summary_vi`)**, chấm điểm thuần toán học (KHÔNG dùng AI lọc) | `douyin/src/analyzer.py` | **Supabase** (`douyin_videos`, `douyin_snapshots`, `douyin_hot_terms`, `douyin_crawl_runs`) |
-| **Tầng 3** | Tải MP4 không logo & đẩy thẳng **video preview + nút bấm 1 chạm** lên Telegram | `douyin_client.py` + `telegram_approval.py` | `douyin/workspace/inbox/` + Telegram |
-| **Tầng 4** | Pre-Dubbing 0đ: tách BGM (`Demucs`), bóc thoại (`Groq Whisper`), dịch nén câu (`Gemini`), xuất `script_vi.srt` + `dub_draft.mp3` | `douyin/src/predub.py` | `douyin/workspace/ready_for_dub/<DY-CODE>/` |
-| **Tầng 5** | **Muse AI biên tập dubbing round cuối** và gửi video thành phẩm lên Telegram preview | Muse AI + `cli.py preview-send` | `douyin/workspace/done/` + Telegram |
+| **Tầng 1 · Thu thập** | Kéo tập mới hoặc đào tập cũ (`--older`) / tập hot nhất (`--sort-hot`) từ **15 kênh tủ đã ghim sẵn `sec_user_id`** (1 req/kênh = tối đa **20 video**) | `TikHubClient` (`api.tikhub.io`) + `channel_cursors.json` + cầu chì chống đốt budget | Memory / API |
+| **Tầng 2 · Kho & Dịch** | Lưu raw gốc + **dịch 100% tiêu đề tiếng Việt vào `summary_vi`** để đọc trên Dashboard & Telegram | `douyin/src/analyzer.py` | **Supabase** (`douyin_videos`, `douyin_snapshots`, `douyin_crawl_runs`, `douyin_viral_board`) |
+| **Tầng 3 · Duyệt 1 chạm** | Đẩy thẻ xem nhanh kèm nút **`✅ Duyệt làm` / `⏭️ Bỏ qua`** lên Telegram; chỉ tải MP4 gốc không watermark sau khi được duyệt (`lazy_download_after_approval: true`) | `telegram_approval.py` + `douyin_client.py` | `douyin/workspace/inbox/` + Telegram |
+| **Tầng 4 · Tiền kỳ 0đ** | Tách nhạc nền `bgm.wav` (`Demucs` nếu có), bóc thoại (`Groq Whisper`), dịch 3 lượt nén câu (`Gemini`) → `script_vi.srt`, quét **OCR row-by-row** → `ocr_mask.json` & `ocr_mask_preview.jpg`, cắt tập dài (`split`) | `predub.py` + `ocr_mask.py` | `douyin/workspace/ready_for_dub/<DY-CODE>/` |
+| **Tầng 5 · Phòng Studio Edit** | **Phòng dựng chuyên biệt cho Muse AI**: giữ video gốc sạch không watermark, che chữ cháy OCR row-by-row, **6 giọng đọc tiếng Việt giống Threads**, đồng bộ thoại khớp từng câu, Auto-Ducking BGM + SFX + `-14 LUFS`, xuất MP4 `1080×1920` gửi Telegram | `studio_editor.py` (`studio-catalog`, `studio-init`, `studio-render`) | `douyin/workspace/done/<DY-CODE>_final.mp4` |
 
 ---
 
-## 2. Cài đặt 1 lệnh & Lịch chạy 3 video/ngày (UTC+7)
+## 2. Cài đặt & Kiểm tra môi trường
 
-Chạy 1 lệnh duy nhất từ thư mục gốc repo (tự cài `.venv` và lịch `crontab` sống lại sau restart VM):
+Chạy 1 lệnh duy nhất từ thư mục gốc repo (cài đủ `httpx`, `PyYAML`, `Pillow`, `yt-dlp`, `edge-tts`, `gTTS`, `rapidocr-onnxruntime`, không ghi cứng crontab):
 
 ```sh
 bash douyin/scripts/setup_vm.sh
 ```
 
-| Đợt | Giờ chạy (VN) | Lệnh chạy | Nguồn TikHub | Mục đích |
-|---|---|---|---|---|
-| **Đợt sáng** | `08:00` | `run-slot morning` | **5 kênh tủ (`channels`)**: `乡野小狗狗`, `周大签`, `马俐管家·成都总部`, `外卖小哥葛较瘦`, `酸奶味的团子` | Chọn tập cho khung **12:00 trưa** |
-| **Đợt trưa** | `13:00` | `run-slot noon` | **5 kênh tủ (`channels`)**: `小李26号早上9点家乡红薯粉条年货节`, `小罗下班再挣二百元`, `邻家雨妹子`, `金子闪电大明叔`, `特别乌啦啦` | Chọn tập cho khung **18:00 chiều** |
-| **Đợt chiều** | `17:00` | `run-slot afternoon` | **5 kênh tủ (`channels`)**: `盗月社食遇记`, `八爪鱼先生`, `影视飓风`, `手工耿`, `老爸评测` | Chọn tập cho khung **21:00 tối** |
-| **Đào tập cũ / hot nhất** | Khi muốn | `crawl --older` hoặc `crawl --sort-hot` | Tự động dùng `max_cursor` đã lưu trong `douyin/state/channel_cursors.json` đào tiếp tập #9–#16, #17–#24… (hoặc `sort_type=1` lấy tập hot nhất mọi thời đại) | **Bỏ hoàn toàn bộ lọc điểm gắt** với kênh chỉ định |
-| **Báo cáo tuần** | `CN 21:00` | `run-slot weekly` | Tổng hợp toàn bộ **13 kênh tủ** & báo cáo tuần | Tổng kết tập nào bứt phá nhất tuần |
-| **Poll nút duyệt** | `Mỗi 10 phút` *(08:00–23:00)* | `run-approved` | **0 req TikHub** khi rảnh | Nhận bấm nút `✅ Duyệt làm` / `⏭️ Bỏ qua` → chạy Tầng 4 + OCR mask |
-
-*(Nếu VM không hỗ trợ crontab hệ thống, Muse AI tự chạy đúng các lệnh trên bằng scheduler nội bộ của Muse).*
-
-*(Nếu muốn phản hồi bấm nút gần như tức thì 1–2 giây, Muse có thể chạy song song `python -m douyin.src.cli approval-poll --watch`).*
-
----
-
-## 3. Tham số mặc định & Ghi đè bằng JSON cho Muse AI
-
-Nếu Muse **không truyền JSON**, pipeline tự dùng bộ mặc định thuần giải trí & series (đã ghim cứng mã sub-tag thật của TikHub, tuyệt đối không lọt bảo hiểm/pháp luật):
-- **Preset dòng series có sẵn** (truyền `--preset <tên>` hoặc `{"preset":"..."}` trong JSON):
-  - `hoarder_clean` (dọn nhà kinh khủng `61902` & cải tạo phòng `61904/61905`) · `extreme_clean` (từ khóa `深度保洁`)
-  - `street_food_stall` (tự mở quán / lên thị trấn bán `摆摊` + `628/61403`) · `food_vlog` (khám phá đồ ăn)
-  - `shipper_explore` (shipper / nghề chạy vòng vòng `63603` + khám phá khu vực `63602/62910/63401`)
-  - `tech_unbox` (unbox & DIY công nghệ `61501/61507/61508`) · `beauty_style` (làm đẹp/phối đồ `63101/63109/63110/63105`)
-- `page_size: 50`, `sub_types: [1004, 1003]`, `top_n: 5`, `preview_mode: "video"`, `only_current_batch: true`
-- `min_digg_count: 500`, **`min_duration_sec: 30`**, **`require_duration: true`**, **`max_duration_sec: null`**
-- `exclude_title_keywords`: chặn cứng từ khóa bảo hiểm/pháp luật/chính sách (`社保`, `医保`, `保险`, `法律`, `普法`…)
-- `translate_titles: true` + `translate_all_crawled: true`: **CHỈ dịch tiêu đề sang tiếng Việt vào `summary_vi` trên Supabase**, tuyệt đối không dùng Gemini chấm điểm hay lọc video!
-- `breakout_multiplier: 2.5` · `daily_max_requests: 25`
-
-Khi Muse muốn tùy biến cho riêng 1 lượt chạy (ví dụ kéo **Top 10**, lọc theo từ khóa hoặc đổi sang chế độ card), truyền `--config-json` hoặc `--config-file`:
+Kiểm tra nhanh trạng thái kết nối, số dư TikHub và ngân sách hôm nay (**0 request TikHub**):
 
 ```sh
-# Ví dụ: Kéo Top 10 video khung 24h & 72h, không giới hạn trần thời lượng, gửi thẳng video lên Telegram
-.venv/bin/python -m douyin.src.cli \
-  --config-json '{"windows":["24h","72h"],"billboards":["low_fan"],"page_size":30,"top_n":10,"max_duration_sec":null,"preview_mode":"video","send_telegram":true}' \
-  crawl
+.venv/bin/python -m douyin.src.cli healthcheck
+.venv/bin/python -m douyin.src.cli budget
 ```
 
-| Trường JSON | Ý nghĩa | Mặc định |
+---
+
+## 3. Danh sách 15 kênh tủ đã ghim cứng `sec_user_id` ([seed_channels.yaml](config/seed_channels.yaml))
+
+Toàn bộ 15 kênh đã ghim sẵn `sec_user_id` trong file cấu hình — **tốn 0 request dò kênh**, mỗi kênh chỉ tốn đúng **1 request = tối đa 20 video**.
+
+| Nhóm (`--slot`) | Kênh | Ngách (`niche`) | Ghi chú biên tập |
+|---|---|---|---|
+| `morning` (5 kênh) | `乡野小狗狗` · `周大签` · `马俐管家·成都总部` · `外卖小哥葛较瘦` · `酸奶味的团子` | Chó quê · Giải trí · Dọn nhà kinh khủng · Shipper · Đời sống | Nhịp nhanh, nhiều tình huống hài/giải tỏa stress |
+| `noon` (5 kênh) | `小李26号早上9点家乡红薯粉条年货节` · `小罗下班再挣二百元` · `邻家雨妹子` · `金子闪电大明叔` · `特别乌啦啦` | Bán đồ ăn thị trấn · Bán đồ ăn cổng trường · Ẩm thực nông thôn · Review ăn uống | Nhiều tập dài 5–10 phút → nên dùng `split` chia Phần 1/2/3 |
+| `afternoon` (5 kênh) | `盗月社食遇记` · `八爪鱼先生` · `影视飓风` · `手工耿` · `老爸评测` | Ẩm thực đường phố · Giải trí sáng tạo · Unbox công nghệ · Chế tạo · Test đồ Aff | Rất hợp gắn giỏ hàng Affiliate về sau |
+
+- **Thêm kênh mới không tốn request:** chủ kênh gửi link chia sẻ `v.douyin.com/...` → chuyển hướng sang URL chứa `sec_uid=MS4wLjABAAAA...`, dán thẳng vào `seed_channels.yaml`. Hoặc dùng `find-channel "<tên kênh>"` (đúng 1 request, tự lưu vào `douyin/state/channel_ids_cache.json`).
+
+---
+
+## 4. Toàn bộ lệnh CLI & Bảng tham số chi tiết
+
+### 4.1. Cờ toàn cục (dùng trước mọi subcommand)
+
+| Cờ | Ý nghĩa | Ví dụ |
 |---|---|---|
-| `slot` | Preset đợt chạy: `"morning"`, `"noon"`, `"afternoon"`, `"weekly"` | — |
-| `windows` / `date_window` | Khung giờ TikHub: `"1h"`, `"24h"`, `"72h"`, `"168h"` (hỗ trợ mảng) | Theo `slot` hoặc `["24h"]` |
-| `billboards` | Nguồn kéo: `["search"]` *(mặc định)*, `["video_list"]`, `["low_fan"]`, `["rising"]` | `["search"]` |
-| `search_keywords` / `keyword` | Mảng từ khóa tiếng Trung (vd `["深度保洁","摆摊"]`) | Theo `slot` / `preset` |
-| `filter_duration` | Lọc thời lượng gốc từ Douyin: `"0"`, `"0-1"`, `"1-5"` *(1–5p)*, `"5-10000"` *(>5p)* | `"1-5"` |
-| `sort_type` / `publish_time` | Sắp xếp (`"0"` tổng hợp, `"1"` nhiều tim, `"2"` mới) · Thời gian (`"1"`, `"7"`, `"180"`, `"0"`) | `"1"` / `"7"` |
-| `page_size` | Số video lấy mỗi request TikHub (`1..50`) | `20` |
-| `top_n` | Số video lọc gửi duyệt lên Telegram | `5` |
-| `tags` | Mảng mã ngành hàng Douyin (tra bằng `cli.py tags`) | `[]` (toàn sàn) |
-| `keyword` | Lọc thêm từ khóa trên Billboard | `""` |
-| `min_digg_count` | Lượt tim tối thiểu | `500` |
-| `min_duration_sec` / `max_duration_sec` | Lọc thời lượng giây (`null` = không chặn trần) | `10` / `null` |
-| `max_video_age_hours` | Tuổi video tối đa (`null` = không chặn) | `168` |
-| `low_fan_ratio_min` | Lọc cứng tỷ lệ `Like / max(Follower, 1000)` | `0.0` |
-| `breakout_multiplier` | Ngưỡng nhân tương tác để gắn `🚀 Bùng nổ lại` | `2.5` |
-| `preview_mode` | `"video"` (MP4 + nút bấm), `"card"` (ảnh bìa + nút), `"text"` | `"video"` |
-| `translate_titles` | Dịch nhanh tiêu đề Trung → Việt bằng Gemini free | `true` |
-| `send_telegram` | Gửi lên Telegram (`false` khi Muse chạy nháp) | `true` |
-| `daily_max_requests` | Trần bảo vệ request TikHub trong ngày | `25` |
-| `weights` / `composite_weights` | Ghi đè trọng số thuật toán (`share`, `comment`, `collect`, `digg`…) | Theo `scoring.yaml` |
+| `--config-json '<JSON>'` | Ghi đè mọi tham số mặc định cho riêng lượt chạy này | `--config-json '{"run_max_requests":5,"top_n":10}'` |
+| `--config-file <path>` | Đọc file JSON ghi đè tham số | `--config-file custom_run.json` |
 
 ---
 
-## 4. Cơ chế Trigger Muse AI ở Tầng 5 (Biên tập Dubbing Round Cuối)
+### 4.2. Kéo video từ kênh tủ (`crawl` & `run-slot`)
 
-1. Chủ kênh bấm nút **`✅ Duyệt làm`** dưới video trên Telegram (hoặc gõ `/ok DY-XXXXXX`, `/ok all` — kể cả mã tự chọn từ bảng `douyin_viral_board` trên Supabase).
-2. `run-approved` cập nhật `status = 'approved'` → tải MP4 (nếu chưa có) → chạy Tầng 4 (kèm **OCR nhận diện vùng chữ cháy**) đóng gói vào `douyin/workspace/ready_for_dub/<DY-CODE>/` gồm:
-   - `source.mp4` (bản gốc đầy đủ), `bgm.wav`, `script_vi.srt`, `script_zh.srt`, `dub_draft.mp3`, `meta.json`.
-   - `ocr_mask.json` & `ocr_mask_preview.jpg`: siết lọc chữ UI điện thoại nhỏ, lấy **đúng khung đỏ OCR**, mặc định render **từng dòng riêng biệt (`layout_mode: "row_by_row"`)** — mỗi dòng chữ cháy 1 hộp bo tròn bám sát đúng chiều rộng dòng đó (không gộp nhiều dòng thành khối to), tự gọt/chia ranh giới chống chồng lấn (`min_gap_px: 2`), dịch ngữ cảnh liền mạch sang từng dòng, co chữ mịn xuống `8px` không xén chữ, khử chồng thời gian SRT (`min_cue_gap_sec: 0.02`), nền trắng (`#FFFFFF`), chữ đen (`#111827`). Biên tập viên / Muse AI chỉnh thoải mái màu nền, màu chữ, bo góc, padding, `layout_mode` (`"row_by_row"` / `"block"`) qua `--config-json`:
-     ```sh
-     # Mặc định (bo tròn nền trắng chữ đen ôm sát khung đỏ):
-     .venv/bin/python -m douyin.src.cli ocr-mask DY-AB12CD --render-masked rounded
+```sh
+# Kéo tối đa 20 video/kênh cho TẤT CẢ 15 kênh trong manifest (đúng 15 request):
+.venv/bin/python -m douyin.src.cli \
+  --config-json '{"daily_max_requests":30,"run_max_requests":15,"top_n":10,"preview_mode":"card","send_telegram":true}' \
+  crawl --slot all --count 20
 
-     # Ví dụ biên tập đổi sang nền đen chữ vàng bo góc 24px:
-     .venv/bin/python -m douyin.src.cli \
-       --config-json '{"bg_color":"#111827","text_color":"#FACC15","border_radius_px":24,"pad_x":10,"pad_y":8}' \
-       ocr-mask DY-AB12CD --render-masked rounded
-     ```
-3. Trạng thái trên Supabase đổi thành `predub_ready` (và nếu có `MUSE_TRIGGER_CMD` trong `.env` sẽ gọi hook đánh thức Muse ngay lập tức).
-4. **Muse AI làm Tầng 5:**
-   - Đọc `meta.json` + `script_vi.srt`, tinh chỉnh câu chữ tự nhiên, giữ hook 3 giây đầu thật gắt.
-   - **Nếu video dài và nên chia thành series (Phần 1, Phần 2, Phần 3…):** dùng mode **`split`** để tự cắt đồng bộ `source.mp4` + `bgm.wav` + `script_vi.srt` (đã tự dời mốc về `00:00:00,000` cho từng phần!) vào `ready_for_dub/<DY-CODE>/parts/`:
-     ```sh
-     # Cách A — Muse tự chỉ định mốc giây cắt biên tập chính xác theo ý đồ nội dung:
-     .venv/bin/python -m douyin.src.cli \
-       --config-json '{"parts":[{"label":"P1","start":0,"end":58.5,"title_vi":"Phần 1: Mở hộp"},{"label":"P2","start":58.5,"end":124,"title_vi":"Phần 2: Kết quả"}]}' \
-       split DY-AB12CD
+# Kéo riêng 1 nhóm (5 kênh = 5 request):
+.venv/bin/python -m douyin.src.cli crawl --slot noon --count 20 --send-review
 
-     # Cách B — Cắt tự động theo ranh giới câu thoại SRT (~60s/phần, không cắt ngang câu nói):
-     .venv/bin/python -m douyin.src.cli split DY-AB12CD --auto --target-sec 60
-     ```
-   - **Phòng Studio Edit chuyên biệt (`studio-catalog` · `studio-init` · `studio-render`):**
-     - Giữ nguyên video gốc sạch không watermark, tự che chữ cháy gốc bằng **OCR row-by-row**, hỗ trợ đủ **6 giọng đọc tiếng Việt giống Threads** (`nam_hong_bien`, `nu_ke_chuyen`, `chi_google_speed`, `ba_hang_xom`, `khua_tau_hai`, `ong_chu_tram_cam`, `mix_rule`, `no_tts` + gán giọng riêng từng câu), đồng bộ thoại khớp mốc giây (`fit_window`), **Auto-Ducking BGM** + trộn nhạc `assets/bgm/` + SFX `assets/sfx/` + chuẩn `-14 LUFS`, phụ đề Việt động tự né hộp OCR, và tùy chọn cắt `clips` / `speed` / `header_banner`:
-     ```sh
-     # 1. Xem danh mục giọng, font, BGM & SFX sẵn có (0 req TikHub):
-     .venv/bin/python -m douyin.src.cli studio-catalog
+# Đào tập CŨ HƠN của 1 kênh bằng max_cursor đã lưu (1 request = 20 tập cũ tiếp theo!):
+.venv/bin/python -m douyin.src.cli \
+  --config-json '{"billboards":["channels"],"channel_names":["小李26号早上9点家乡红薯粉条年货节"],"run_max_requests":1,"top_n":8,"preview_mode":"card","send_telegram":true}' \
+  crawl --older --count 20
 
-     # 2. Tạo sẵn edit_spec.json từ bundle ready_for_dub (tự nạp SRT, OCR, BGM):
-     .venv/bin/python -m douyin.src.cli studio-init DY-AB12CD
+# Kéo 20 tập HOT NHẤT MỌI THỜI ĐẠI của 1 kênh (sort_type=1, 1 request):
+.venv/bin/python -m douyin.src.cli \
+  --config-json '{"billboards":["channels"],"channel_names":["小罗下班再挣二百元"],"run_max_requests":1,"top_n":8,"preview_mode":"card","send_telegram":true}' \
+  crawl --sort-hot --count 20
+```
 
-     # 3. Muse chỉnh edit_spec.json (hoặc truyền --voice / --bgm / --banner / --config-json) rồi dựng thành phẩm + gửi Telegram:
-     .venv/bin/python -m douyin.src.cli studio-render DY-AB12CD \
-       --voice nam_hong_bien --bgm wii_shop_chill_story --send-telegram
-     ```
-   - Đẩy video thành phẩm lên Telegram cho chủ kênh preview (nếu dựng thủ công không dùng `--send-telegram`):
-     ```sh
-     .venv/bin/python -m douyin.src.cli preview-send DY-AB12CD douyin/workspace/done/DY-AB12CD_final.mp4 --note "Sẵn sàng đăng khung 12:00"
-     ```
+#### Bảng tham số CLI của `crawl`
+
+| Cờ CLI | Giá trị | Ý nghĩa |
+|---|---|---|
+| `--slot` | `all` · `morning` · `noon` · `afternoon` · `weekly` | Chọn nhóm kênh trong `seed_channels.yaml` (`all` = cả 15 kênh) |
+| `--count` | `1..20` | Số video kéo mỗi kênh trong **1 request TikHub** (tối đa `20`) |
+| `--older` | *(flag)* | Tự đọc `next_max_cursor` trong `douyin/state/channel_cursors.json` để đào trang video cũ hơn (tập #21–#40, #41–#60…); hết kho (`has_more: false`) tự bỏ qua không đốt request |
+| `--sort-hot` | *(flag)* | Kéo theo thứ tự video nhiều tim nhất mọi thời đại của kênh (`sort_type=1`) |
+| `--limit` | số nguyên | Ghi đè `top_n` số video đẩy lên Telegram duyệt |
+| `--download-shortlist` | *(flag)* | Ép tải MP4 gốc trước khi gửi Telegram (mặc định không cần — chỉ tải sau khi chủ kênh bấm duyệt) |
+| `--send-review` | *(flag)* | Gửi thẻ xem nhanh kèm nút `✅ Duyệt làm` / `⏭️ Bỏ qua` lên Telegram |
+| `--preset` / `--window` | *(tùy chọn)* | Chỉ dùng nếu chủ động chuyển sang chế độ search/billboard |
+
+#### Bảng tham số JSON override (`--config-json`) cho `crawl`
+
+| Khóa JSON | Kiểu / Giá trị | Mặc định | Ý nghĩa |
+|---|---|---|---|
+| `billboards` | `["channels"]` · `["search"]` · `["video_list"]` · `["low_fan"]` · `["rising"]` | `["channels"]` | Nguồn kéo dữ liệu |
+| `channel_slot` | `"all"` · `"morning"` · `"noon"` · `"afternoon"` | Theo `--slot` | Lọc nhóm kênh |
+| `channel_names` | `["tên kênh 1", ...]` | `[]` | Kéo đích danh 1 hoặc vài kênh trong `seed_channels.yaml` |
+| `channel_mode` | `"latest"` · `"older"` | `"latest"` | `"latest"` (`max_cursor=0`) hoặc `"older"` (đào tập cũ hơn) |
+| `channel_sort` | `0` (`"latest"`) · `1` (`"hot"`) | `0` | Sắp theo mới nhất (`0`) hoặc hot nhất mọi thời đại (`1`) |
+| `channel_count` | `1..20` | `10` *(hoặc `--count`)* | Số video kéo mỗi kênh trong 1 request |
+| `max_cursor` | chuỗi số (vd `"1734512000000"`) | `null` | Ép mốc con trỏ phân trang thủ công |
+| `reset_cursor` | `true` / `false` | `false` | Đặt lại con trỏ đào tập cũ của kênh về đầu (`0`) |
+| `top_n` | số nguyên | `8` | Số video đẩy lên Telegram sau lượt quét |
+| `only_current_batch` | `true` / `false` | `true` | Chỉ gửi duyệt video mới kéo trong mẻ này |
+| `preview_mode` | `"card"` · `"video"` · `"text"` | `"card"` | `"card"` (ảnh bìa + tiếng Việt + nút bấm, **0 req tải thừa**), `"video"` (tải MP4 gửi thẳng) |
+| `lazy_download_after_approval` | `true` / `false` | `true` | Chỉ tải MP4 gốc khi chủ kênh đã bấm `✅ Duyệt làm` |
+| `translate_titles` / `translate_all_crawled` | `true` / `false` | `true` / `true` | Dịch tiêu đề Trung → Việt lưu vào `summary_vi` trên Supabase (không lọc) |
+| `send_telegram` | `true` / `false` | Theo `--send-review` | Bật/tắt gửi thẻ duyệt lên Telegram |
+| `daily_max_requests` | số nguyên | `30` | Trần bảo vệ tổng request TikHub trong ngày (giờ VN) |
+| `run_max_requests` | số nguyên | `null` | Khóa trần cứng số request tối đa cho riêng 1 lệnh chạy |
+| `search_keywords` | `["từ khóa"]` | `[]` | Chỉ dùng khi `billboards: ["search"]` để săn kênh mới |
+| `filter_duration` | `"0"` · `"0-1"` · `"1-5"` · `"5-10000"` | `"1-5"` | Lọc thời lượng gốc khi `billboards: ["search"]` (`"5-10000"` cho vlog >5 phút) |
+| `sort_type` / `publish_time` | `"0"/"1"/"2"` · `"0"/"1"/"7"/"30"/"180"` | `"1"` / `"7"` | Sắp xếp & khoảng thời gian đăng khi `billboards: ["search"]` |
+
+> **Cơ chế tự bảo vệ budget:** cả `crawl` lẫn `resolve-channels` đều có cầu chì dừng ngay nếu **2 kênh liên tiếp** không giải mã được `sec_user_id`, và `run_max_requests` khóa cứng không cho vượt trần trong 1 lệnh.
 
 ---
 
-## 5. Sau khi đăng video lên TikTok
+### 4.3. Duyệt Telegram, Tải MP4, Tiền kỳ & Cắt tập (`split`)
 
-1. Cập nhật trạng thái trên bảng Douyin:
+| Lệnh | Mục đích & Tham số chính |
+|---|---|
+| `approval-send [--limit N] [--preview-mode card\|video\|text] [--include-discovered] [--download-first]` | Đẩy video đang ở `shortlisted` (hoặc thêm `--include-discovered` để đẩy cả video kênh tủ đang ở `discovered`, **0 req TikHub**) lên Telegram kèm nút `✅ Duyệt làm` / `⏭️ Bỏ qua`. |
+| `approval-poll [--watch] [--no-notify]` | Đọc nút bấm 1 chạm và lệnh chat `/ok DY-XXXXXX`, `/ok all`, `/skip DY-XXXXXX`. Dùng `--watch` để lắng nghe tức thì 1–2 giây. |
+| `run-approved [--limit 5] [--skip-poll] [--no-draft-tts]` | Poll duyệt Telegram → tải MP4 gốc không watermark (`download_url` → `hybrid/video_data` → `fetch_one_video` → `yt-dlp`) → chạy Tầng 4 (`predub` + `ocr-mask`) vào `douyin/workspace/ready_for_dub/<DY-CODE>/` → đổi trạng thái Supabase thành `predub_ready`. **Tốn 0 req TikHub nếu không có video nào được duyệt.** |
+| `download <DY-CODE>` | Tải riêng MP4 gốc không logo cho 1 mã video. |
+| `predub <DY-CODE> [--no-draft-tts]` | Chạy riêng Tầng 4 (tách `bgm.wav`, Groq Whisper, dịch 3 lượt Gemini → `script_vi.srt`, `ocr_mask.json`). |
+| `split <DY-CODE\|dir> [--auto] [--target-sec 60] [--min-sec 20] [--no-draft-tts]` | **Cắt video dài thành nhiều phần độc lập** (`source.mp4` + `bgm.wav` + `script_vi.srt` đã tự dời mốc về `00:00:00,000`!) lưu vào `ready_for_dub/<DY-CODE>/parts/P1/`, `P2/`… |
+| `clear-stale [--include-awaiting]` | Đánh dấu `rejected` video cũ tồn đọng ở `discovered`/`shortlisted` (**0 req TikHub**). |
+| `find-channel "<tên>"` / `resolve-channels [--slot all\|morning\|noon\|afternoon] [--refresh]` | Dò & lưu cache `sec_user_id` cho kênh mới (đúng 1 req/kênh chưa có ID). |
+| `report [--window hourly\|daily\|weekly]` | Xuất báo cáo Markdown & JSON từ dữ liệu Supabase (**0 req TikHub**). |
+
+**Ví dụ cắt tập dài (`split`):**
+```sh
+# Cách A — Muse tự chỉ định mốc giây cắt theo diễn biến câu chuyện:
+.venv/bin/python -m douyin.src.cli \
+  --config-json '{"parts":[{"label":"P1","start":0,"end":72.5,"title_vi":"Phần 1: Chuẩn bị 500 tệ nguyên liệu"},{"label":"P2","start":72.5,"end":155,"title_vi":"Phần 2: Ra chợ thị trấn chốt lãi"}]}' \
+  split DY-AB12CD
+
+# Cách B — Tự chia theo ranh giới hết câu thoại SRT (~60s/phần, không cắt ngang câu nói):
+.venv/bin/python -m douyin.src.cli split DY-AB12CD --auto --target-sec 60 --min-sec 25
+```
+
+---
+
+### 4.4. OCR che chữ cháy gốc từng dòng (`ocr-mask`)
+
+Chạy tự động trong `predub` / `studio-render`, hoặc gọi riêng để kiểm tra `ocr_mask_preview.jpg`:
+
+```sh
+# Mặc định: row-by-row từng dòng, hộp bo tròn nền trắng chữ đen ôm sát khung đỏ:
+.venv/bin/python -m douyin.src.cli ocr-mask DY-AB12CD --fps 1.0 --render-masked rounded
+
+# Tùy biến màu sắc / padding / chế độ gộp khối qua JSON:
+.venv/bin/python -m douyin.src.cli \
+  --config-json '{"bg_color":"#111827","text_color":"#FACC15","border_radius_px":14,"pad_x":8,"pad_y":4,"layout_mode":"row_by_row"}' \
+  ocr-mask DY-AB12CD --render-masked rounded
+```
+
+#### Toàn bộ tham số `textbox_style` của OCR Mask
+
+| Tham số | Mặc định | Ý nghĩa |
+|---|---|---|
+| `layout_mode` | `"row_by_row"` | **`"row_by_row"`** (mỗi dòng chữ cháy 1 hộp riêng ôm đúng bề rộng dòng đó — tự nhiên như thay chữ gốc) · `"block"` (gộp nhiều dòng sát nhau thành 1 khối đoạn văn) |
+| `bg_color` / `bg_opacity` | `"#FFFFFF"` / `1.0` | Màu nền hộp & độ đục (`1.0` = che kín 100% chữ Trung bên dưới) |
+| `text_color` | `"#111827"` | Màu chữ tiếng Việt bên trong hộp |
+| `border_radius_px` | `12` | Độ bo tròn góc hộp (px) |
+| `border_color` / `border_width` | `null` / `0` | Viền hộp tùy chọn (vd `"#E2E8F0"`, `2`) |
+| `pad_x` / `pad_y` | `8` / `4` | Lề ngang & dọc ôm sát khung đỏ OCR (đảm bảo `area_textbox >= area_chữ_cháy`) |
+| `min_gap_px` | `2` | Khe hở tối thiểu giữa 2 hộp dòng kế nhau để thuật toán chống chồng lấn gọt lề sạch 0px đè |
+| `max_merge_height_pct` | `0.22` | Trần chiều cao tối đa (22% khung hình) nếu dùng `layout_mode: "block"` |
+| `min_cue_gap_sec` | `0.02` | Khoảng hở thời gian tối thiểu giữa 2 câu SRT tránh chồng chữ ở frame chuyển tiếp |
+| `text_align` | `"auto"` | `"auto"` (1 dòng căn giữa; khối nhiều dòng căn trái) · `"center"` · `"left"` |
+| `translate_preview` | `true` | Tự dịch chữ Trung OCR theo ngữ cảnh cả đoạn rồi trả đúng từng dòng lên ảnh preview |
+| `font_family` / `font_size` | `"BeVietnamPro-ExtraBold"` / `null` | Font chữ (`assets/fonts/`) · `null` = tự co từ cỡ dòng gốc xuống tối thiểu `8px` để không bao giờ bị xén chữ |
+| `min_line_height_pct` | `0.022` | Chặn chữ giao diện điện thoại nhỏ (< 2.2% chiều cao màn hình) |
+
+---
+
+## 5. Phòng Studio Edit chuyên biệt cho Muse AI (`studio-catalog` · `studio-init` · `studio-render`)
+
+Phòng Studio Edit nhận 1 file **`edit_spec.json`** duy nhất và xuất ra **MP4 dọc `1080×1920` thành phẩm** (kèm `_manifest.json` và `_preview.jpg`):
+- **Giữ video gốc sạch, không watermark gốc** (tự xóa metadata Douyin).
+- **Tự che chữ cháy gốc bằng OCR row-by-row** (đọc từ `ocr_mask.json` hoặc tự quét).
+- **6 Persona giọng đọc tiếng Việt giống hệt Su Studio Threads** + đồng bộ thoại khớp mốc giây + Auto-Ducking BGM + SFX + chuẩn âm lượng `-14 LUFS`.
+
+### 5.1. Quy trình biên tập 3 bước chuẩn cho Muse AI (0 req TikHub)
+
+```sh
+# Bước 1: Xem danh mục 6 giọng đọc, font, BGM & SFX sẵn có
+.venv/bin/python -m douyin.src.cli studio-catalog
+
+# Bước 2: Khởi tạo edit_spec.json từ bundle ready_for_dub/<DY-CODE> (hoặc ready_for_dub/<DY-CODE>/parts/P1)
+.venv/bin/python -m douyin.src.cli studio-init DY-AB12CD
+
+# Bước 3: Muse AI biên tập file edit_spec.json (chỉnh câu thoại, chọn giọng, thêm SFX/BGM/banner nếu cần)
+# rồi render thành phẩm 1080x1920 & đẩy thẳng lên Telegram cho chủ kênh duyệt:
+.venv/bin/python -m douyin.src.cli studio-render DY-AB12CD --send-telegram --note "Bản dựng chốt vòng 1"
+```
+
+> **Sửa nhanh theo feedback chủ kênh:** nếu chủ kênh xem trên Telegram bảo *"đổi giọng sang Khứa Tấu Hài, tăng tốc 1.08x, sửa câu 4, thêm banner tiêu đề"*, Muse chỉ sửa đúng vài dòng trong `edit_spec.json` (hoặc truyền cờ nhanh CLI) rồi chạy lại `studio-render` — không phải tải hay chạy lại Tầng 4!
+
+### 5.2. Danh sách 6 giọng đọc giống Threads & Gợi ý chọn giọng theo dòng content
+
+| `voice.mode` (ID) | Tên hiển thị | Engine | Nhịp / Sắc thái | Gợi ý dòng kênh phù hợp |
+|---|---|---|---|---|
+| `nam_hong_bien` | Thanh Niên Hóng Biến | Edge-TTS (`NamMinh`) | Tự nhiên, nhanh nhẹ (`+2%`) | **Mặc định đa năng**: bán đồ ăn thị trấn (`小李`), cổng trường (`小罗`), shipper (`外卖小哥葛较瘦`) |
+| `nu_ke_chuyen` | Chị Đẹp Kể Phốt | Edge-TTS (`HoaiMy`) | Mượt, dễ nghe (`+0%`) | Vlog đồng quê (`邻家雨妹子`), đời sống (`酸奶味的团子`), dọn nhà (`马俐管家`) |
+| `khua_tau_hai` | Khứa Tấu Hài Nhây | Edge-TTS (`NamMinh`) | Nhanh hài (`+6%`, `+3Hz`) | Chó quê hài (`乡野小狗狗`), giải trí (`周大签`, `八爪鱼先生`), chế tạo (`手工耿`) |
+| `ba_hang_xom` | Bà Hàng Xóm Xéo Xắt | Edge-TTS (`HoaiMy`) | Gắt, dí dỏm (`+4%`, `+3Hz`) | Chấm điểm / bóc phốt / test đồ thật giả (`老爸评测`) |
+| `ong_chu_tram_cam` | Ông Chú Bất Lực | Edge-TTS (`NamMinh`) | Trầm, châm biếm (`-4%`, `-3Hz`) | Dọn căn nhà rác siêu kinh dị (`马俐管家`), tình huống dở khóc dở cười |
+| `chi_google_speed` | Chị Google Vô Tri | `gTTS` | Hài kiểu meme vô tri | Clip ngắn brain-rot hài, chó mèo, caption ngắn |
+| `mix_rule` | Mix Random Có Quy Luật | Mix | Tự đổi giọng mượt giữa các câu | Video có nhiều nhân vật đối thoại (người bán + khách mua / học sinh) |
+| `no_tts` | Tắt giọng | — | Chỉ giữ tiếng gốc + BGM + SFX | Clip ASMR nấu ăn / dọn nhà chỉ cần phụ đề + che chữ cháy |
+
+> **Mẹo hay:** có thể gán giọng riêng cho **từng câu thoại** ngay trong `cues[i].voice` (ví dụ câu người kể dùng `nam_hong_bien`, câu khách hàng dùng `ba_hang_xom` hoặc `khua_tau_hai`)!
+
+### 5.3. Toàn bộ schema `edit_spec.json` (chi tiết từng tham số)
+
+```json
+{
+  "target": "DY-AB12CD",
+  "source_video": "douyin/workspace/ready_for_dub/DY-AB12CD/source.mp4",
+  "bgm_wav": "douyin/workspace/ready_for_dub/DY-AB12CD/bgm.wav",
+  "output": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "fit_mode": "preserve",
+    "zoom_factor": 1.0,
+    "speed": 1.0,
+    "strip_metadata": true,
+    "color_eq": null
+  },
+  "clips": [],
+  "voice": {
+    "mode": "nam_hong_bien",
+    "allowed_voices": [],
+    "speed": 1.15,
+    "max_fit_atempo": 1.45,
+    "volume": 1.0,
+    "sync_mode": "fit_window"
+  },
+  "audio": {
+    "use_demucs_bgm": true,
+    "original_volume": 0.35,
+    "ducking_enabled": true,
+    "ducking_ratio": 6.0,
+    "bgm_track": null,
+    "bgm_volume": 0.14,
+    "bgm_start_sec": 0.0,
+    "normalize_lufs": -14.0,
+    "sfx_events": []
+  },
+  "ocr_mask": {
+    "enabled": true,
+    "mode": "auto",
+    "style": {
+      "layout_mode": "row_by_row",
+      "bg_color": "#FFFFFF",
+      "bg_opacity": 1.0,
+      "text_color": "#111827",
+      "border_radius_px": 12,
+      "pad_x": 8,
+      "pad_y": 4,
+      "min_gap_px": 2,
+      "font_family": "BeVietnamPro-ExtraBold",
+      "font_size": null,
+      "text_align": "auto"
+    },
+    "static_boxes": [],
+    "per_cue_enabled": true,
+    "per_cue_boxes": []
+  },
+  "subtitles": {
+    "enabled": true,
+    "style": "pill",
+    "bg_color": "#FFFFFF",
+    "bg_opacity": 0.96,
+    "text_color": "#111827",
+    "border_radius_px": 16,
+    "font_family": "BeVietnamPro-ExtraBold",
+    "font_size": 44,
+    "y_pct": 0.78,
+    "max_width_pct": 0.86,
+    "avoid_duplicate_when_ocr_active": true
+  },
+  "header_banner": {
+    "enabled": false,
+    "title": "",
+    "badge": "",
+    "bg_color": "#FFFFFF",
+    "text_color": "#111827",
+    "badge_bg_color": "#EF4444",
+    "badge_text_color": "#FFFFFF",
+    "y_pct": 0.075,
+    "border_radius_px": 18,
+    "font_family": "BeVietnamPro-Black",
+    "font_size": 42
+  },
+  "watermark": {
+    "enabled": false,
+    "text": "",
+    "position": "top_right",
+    "opacity": 0.45
+  },
+  "cues": [
+    {"id": 1, "start": 0.0, "end": 3.2, "text_vi": "Bỏ 500 tệ nấu 66 phần cơm bò kho ra chợ bán!", "voice": null, "sfx": null}
+  ]
+}
+```
+
+#### Giải thích từng nhóm tham số trong `edit_spec.json`
+- **`output`**:
+  - `fit_mode`: `"preserve"` (giữ nguyên khung gốc 9:16 sạch) · `"cover"` (phóng đầy 1080×1920) · `"contain_blur"` (nền mờ cho video ngang 16:9).
+  - `zoom_factor`: `1.0` (nguyên gốc) đến `1.05` (zoom nhẹ 3–5% nếu muốn chống trùng lặp nhẹ).
+  - `speed`: `1.0` đến `1.25` (gợi ý `1.05–1.10` cho vlog dài đỡ chậm).
+  - `color_eq`: `null` hoặc `{"brightness": 0.02, "contrast": 1.04, "saturation": 1.06}`.
+- **`clips`**: `[]` (giữ trọn video gốc) hoặc mảng cắt ghép `[{"start": 2.0, "end": 30.0, "speed": 1.05}, {"start": 35.0, "end": 68.0, "speed": 1.1}]` để bỏ đoạn thừa/khoảng chết.
+- **`voice`**:
+  - `mode` / `allowed_voices`: 6 persona + `mix_rule` + `no_tts`.
+  - `speed`: tốc độ đọc nền (`1.10–1.20` là tự nhiên và cuốn nhất cho TikTok Việt).
+  - `sync_mode`: `"fit_window"` *(khuyên dùng — tự nén `atempo` tới `max_fit_atempo: 1.45` khi câu dài hơn khung hình gốc để không bao giờ trôi hình)* · `"sequential"` *(đọc nối tiếp tự nhiên không nén)*.
+- **`audio`**:
+  - `use_demucs_bgm: true`: ưu tiên dùng `bgm.wav` đã tách sạch tiếng Trung gốc; nếu máy chưa cài Demucs sẽ tự lấy tiếng gốc ở mức `original_volume` (`0.25–0.40`).
+  - `ducking_enabled: true`: tự nén nhạc nền & tiếng hiện trường khi giọng Việt cất lên (`ducking_ratio: 6.0`).
+  - `bgm_track`: chọn tên từ `studio-catalog` (gợi ý: `wii_shop_chill_story` cho vlog đời sống/nấu ăn, `fluffing_a_duck` / `monkeys_spinning_monkeys` cho clip chó mèo hài, `sneaky_snitch` cho dọn nhà/unbox bất ngờ).
+  - `sfx_events`: chèn SFX theo giây từ `assets/sfx/` (ví dụ `[{"at": 0.2, "sfx": "transitions/whoosh", "volume": 0.5}]`), hoặc gắn trực tiếp `sfx` vào từng phần tử trong `cues[]`.
+- **`ocr_mask`**:
+  - `mode: "auto"` tự lấy hộp row-by-row từ `ocr_mask.json`; đổi sang `"custom"` nếu Muse muốn tự tay sửa tọa độ/chữ trong `static_boxes[]`; đổi `"off"` (hoặc `--no-ocr`) nếu video gốc không có chữ cháy.
+- **`subtitles`**:
+  - `style`: `"pill"` (bo tròn nền trắng chữ đen đồng bộ với hộp OCR) · `"stroke"` (chữ trắng viền đen TikTok) · `"box_dark"` (nền tối chữ trắng).
+  - `avoid_duplicate_when_ocr_active: true`: nếu câu đó đã hiển thị chữ Việt trong hộp OCR che chữ cháy thì tự không vẽ lặp phụ đề lần 2; đồng thời tự né lên/xuống nếu gặp hộp OCR tĩnh.
+- **`header_banner`** *(mặc định tắt để giữ khung gốc sạch)*: bật `enabled: true` (hoặc truyền `--banner "..." --badge "PHẦN 1"`) khi muốn ghim tiêu đề cuốn hút trên đầu video series nhiều phần.
+- **`watermark`** *(mặc định tắt)*: tuyệt đối không thêm watermark gốc; chỉ bật nếu chủ kênh muốn gắn tên kênh TikTok của mình (`text: "@tenkenh"`).
+
+#### Cờ tắt nhanh cho `studio-render`
+| Cờ CLI | Tác dụng |
+|---|---|
+| `--spec <path>` | Chỉ định file `edit_spec.json` cụ thể |
+| `--out <path>` | Đường dẫn xuất file `_final.mp4` |
+| `--voice <id>` | Đổi nhanh giọng đọc (`nam_hong_bien`, `nu_ke_chuyen`, `khua_tau_hai`, `ba_hang_xom`, `ong_chu_tram_cam`, `chi_google_speed`, `mix_rule`, `no_tts`) |
+| `--bgm <track>` | Trộn thêm nhạc từ `assets/bgm/` |
+| `--speed <float>` | Chỉnh nhanh tốc độ video (vd `1.08`) |
+| `--banner "<tiêu đề>"` / `--badge "<nhãn>"` | Bật nhanh tiêu đề ghim trên đầu & nhãn tập (`PHẦN 1`) |
+| `--no-ocr` | Tắt lớp che chữ cháy OCR |
+| `--send-telegram` / `--note "..."` | Dựng xong đẩy thẳng video thành phẩm lên Telegram |
+
+---
+
+## 6. Mẹo biên tập thực chiến cho Muse AI
+
+1. **Hook 3 giây đầu thật gắt:** chỉnh lại câu `cues[0].text_vi` ngắn gọn, vào thẳng vấn đề (vd *"Bỏ 500 tệ nấu 66 hộp cơm bò kho ra chợ quê — liệu có gỡ vốn?"*) thay vì dịch dài dòng sát nghĩa.
+2. **Viết theo văn nói tiếng Việt, rút gọn 20%:** tiếng Việt đọc dài hơn tiếng Trung ~20%, nên cắt bớt từ thừa trong `cues[].text_vi` để `fit_window` không phải nén tốc độ quá `1.25×` — giọng sẽ tự nhiên như người thật!
+3. **Video dài > 2 phút (như `小李`, `盗月社`, `马俐管家`):** chạy `split --auto --target-sec 75` (hoặc cắt theo mốc kịch tính `parts[]`) → chạy `studio-init` & `studio-render` riêng từng phần `P1`, `P2` kèm `--badge "PHẦN 1"`, `--badge "PHẦN 2"`.
+4. **Hết tập mới giữa tuần:** dùng `crawl --older --count 20` trên 1–2 kênh tủ (chỉ 1–2 request = 20–40 tập cũ chất lượng cao).
+
+---
+
+## 7. Sau khi đăng video lên TikTok
+
+1. Gắn ID bài đăng thật vào bảng Douyin trên Supabase:
    ```sh
    .venv/bin/python -m douyin.src.cli mark-published DY-AB12CD "<TIKTOK_VIDEO_ID>"
    ```
-2. Ghi nhật ký chuẩn của Su Studio vào `public.video_logs` theo [VIDEO_LOGS.md](../integrations/muse/VIDEO_LOGS.md) (dùng `content_type: "other"`, `source_url` lấy từ `meta.json`).
+2. Ghi nhật ký chuẩn của Su Studio vào `public.video_logs` theo [VIDEO_LOGS.md](../integrations/muse/VIDEO_LOGS.md) (`content_type: "other"`, `source_url` lấy từ `meta.json`).
+
+---
+
+## 8. Xử lý sự cố nhanh
+
+| Hiện tượng | Nguyên nhân & Cách xử lý |
+|---|---|
+| `BudgetExceededError` | Chạm `daily_max_requests` hôm nay hoặc `run_max_requests` — kiểm tra bằng `cli.py budget`, chỉ nâng trần qua `--config-json` khi chủ kênh đồng ý. |
+| `crawl --older` trả `skipped_exhausted: true` | Kênh đã đào hết toàn bộ video trong kho (`has_more: false`); đổi sang kênh khác hoặc dùng `"reset_cursor": true`. |
+| Thiếu `gTTS` khi chọn `chi_google_speed` | Chạy `.venv/bin/pip install gTTS` (nếu chưa cài, studio tự fallback sang `Edge-TTS` để không gãy render). |
+| Video gốc không tải được MP4 | Kiểm tra `download <DY-CODE>` — pipeline đã tự thử 4 nguồn (`download_url` → `hybrid/video_data` → `fetch_one_video` app/web → `yt-dlp`). |
+| Hộp OCR che chữ cháy lọt chữ nhỏ UI | Tăng nhẹ `min_line_height_pct` (vd `0.028`) trong `ocr_mask.style` hoặc chỉnh trực tiếp `ocr_mask.static_boxes` trong `edit_spec.json`. |
