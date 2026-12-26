@@ -326,10 +326,23 @@ def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dic
             for v in vids:
                 seen_map[str(v["aweme_id"])] = v
 
-        # Chế độ CHANNEL-FIRST: kéo tập mới từ các kênh tủ trong seed_channels.yaml (có cầu chì dừng sớm tránh đốt budget)
+        # Chế độ CHANNEL-FIRST: kéo tập mới (hoặc đào tập cũ hơn qua --older / channel_mode="older") từ kênh tủ
         if "channels" in billboards:
             ch_slot = plan["channel_slot"]
             ch_filter_names = set(plan["channel_names"])
+            ch_mode = (
+                "older"
+                if getattr(args, "older", False)
+                else str(overrides.get("channel_mode") or "latest").strip().lower()
+            )
+            ch_sort = (
+                1
+                if getattr(args, "sort_hot", False)
+                else overrides.get("channel_sort", 0)
+            )
+            ch_count_ov = getattr(args, "count", None) or overrides.get("channel_count")
+            ch_cursor_ov = overrides.get("max_cursor")
+            ch_reset_cursor = bool(overrides.get("reset_cursor", False))
             consecutive_misses = 0
             for ch in settings.channels_cfg.get("channels") or []:
                 if not ch.get("active"):
@@ -353,8 +366,13 @@ def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dic
                 consecutive_misses = 0
                 vids = client.fetch_user_posts(
                     sec_uid,
-                    count=int(ch.get("max_videos", 8)),
+                    count=int(ch_count_ov or ch.get("max_videos", 8)),
                     niche=str(ch.get("niche") or niche),
+                    mode=ch_mode,
+                    sort_type=ch_sort,
+                    max_cursor=str(ch_cursor_ov) if ch_cursor_ov is not None else None,
+                    reset_cursor=ch_reset_cursor,
+                    channel_name=ch_name,
                 )
                 for v in vids:
                     seen_map[str(v["aweme_id"])] = v
@@ -456,6 +474,7 @@ def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dic
         "resolved_tags_count": len(resolved_tags),
         "hot_terms_saved": hot_saved,
         "videos_crawled": len(seen_map),
+        "channel_pagination": client.last_channel_pagination,
         "shortlisted": [str(v.get("short_code")) for v in shortlisted],
         "downloaded": downloaded_codes,
         "telegram_review": tg_result,
@@ -499,6 +518,24 @@ def cmd_approval_send(args: argparse.Namespace, settings: DouyinSettings, _overr
     preview_mode = args.preview_mode or str(short_cfg.get("preview_mode", "video"))
 
     videos = store.list_videos(statuses=["shortlisted"], limit=limit)
+    if not videos and getattr(args, "include_discovered", False):
+        # Đẩy luôn các video kênh tủ đã kéo nằm ở trạng thái discovered (0 req TikHub!)
+        discovered = [
+            v for v in store.list_videos(statuses=["discovered"], limit=60)
+            if str(v.get("source_kind") or "") == "channel"
+        ]
+        discovered.sort(key=lambda x: str(x.get("published_at") or ""), reverse=True)
+        selected = discovered[:limit]
+        if selected and bool(short_cfg.get("translate_titles", True)):
+            from .analyzer import translate_titles_batch
+            vi_map = translate_titles_batch(selected, settings)
+            for item in selected:
+                aid = str(item["aweme_id"])
+                if aid in vi_map:
+                    store.update_video_fields(aid, {"summary_vi": vi_map[aid]})
+                    item["summary_vi"] = vi_map[aid]
+        videos = [store.update_video_fields(str(v["aweme_id"]), {"status": "shortlisted"}) or v for v in selected]
+
     if (args.download_first or preview_mode == "video") and videos:
         refreshed = []
         for v in videos:
@@ -909,6 +946,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_cr.add_argument("--window", default=None, help="Khung giờ tùy chọn: 1h, 24h, 72h, 168h")
     p_cr.add_argument("--limit", type=int, default=None, help="Ghi đè top_n video gửi duyệt")
+    p_cr.add_argument("--count", type=int, default=None, help="Số video kéo mỗi kênh trong 1 request (1..20)")
+    p_cr.add_argument("--older", action="store_true", help="Đào video CŨ HƠN của kênh tủ bằng max_cursor đã lưu")
+    p_cr.add_argument("--sort-hot", action="store_true", help="Kéo theo video HOT NHẤT mọi thời đại của kênh (sort_type=1)")
     p_cr.add_argument("--download-shortlist", action="store_true", help="Ép tải MP4 trước khi gửi duyệt")
     p_cr.add_argument("--send-review", action="store_true", help="Gửi thẻ/video duyệt nhanh lên Telegram")
 
@@ -928,6 +968,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_as.add_argument("--limit", type=int, default=None)
     p_as.add_argument("--preview-mode", choices=["video", "card", "text"], default=None)
     p_as.add_argument("--download-first", action="store_true")
+    p_as.add_argument("--include-discovered", action="store_true", help="Đẩy luôn video kênh tủ ở trạng thái discovered (0 req TikHub)")
 
     p_ap = sub.add_parser("approval-poll", help="Đọc nút bấm 1 chạm & lệnh /ok, /skip từ Telegram")
     p_ap.add_argument("--no-notify", action="store_true")

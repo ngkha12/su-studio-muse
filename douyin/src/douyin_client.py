@@ -397,7 +397,9 @@ class TikHubClient:
         self.api_key = settings.tikhub_api_key
         self.tags_cache_path = settings.state_dir / "douyin_tags_cache.json"
         self.channels_cache_path = settings.state_dir / "channel_ids_cache.json"
+        self.channel_cursors_path = settings.state_dir / "channel_cursors.json"
         self.last_api_diagnostics: list[dict[str, Any]] = []
+        self.last_channel_pagination: dict[str, dict[str, Any]] = {}
         self.run_requests_used: int = 0
         self.run_max_requests: Optional[int] = None
         self.budget = RequestBudgetGuard(
@@ -912,29 +914,105 @@ class TikHubClient:
     def _extract_user_items(self, payload: Any) -> list[dict[str, Any]]:
         return self._collect_user_records(payload)
 
+    def _load_channel_cursors(self) -> dict[str, dict[str, Any]]:
+        if self.channel_cursors_path.exists():
+            try:
+                data = json.loads(self.channel_cursors_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return data
+            except Exception:
+                pass
+        return {}
+
+    def _save_channel_cursors(self, cursors: dict[str, dict[str, Any]]) -> None:
+        self.channel_cursors_path.parent.mkdir(parents=True, exist_ok=True)
+        self.channel_cursors_path.write_text(json.dumps(cursors, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    @staticmethod
+    def _extract_cursor_meta(payload: Any) -> tuple[Optional[str], Optional[bool]]:
+        """Trích max_cursor & has_more từ response fetch_user_post_videos (hỗ trợ cả app/v3 lẫn web)."""
+        if not isinstance(payload, dict):
+            return None, None
+        candidates: list[dict[str, Any]] = [payload]
+        data = payload.get("data")
+        if isinstance(data, dict):
+            candidates.insert(0, data)
+            inner = data.get("data")
+            if isinstance(inner, dict):
+                candidates.insert(0, inner)
+
+        next_cursor: Optional[str] = None
+        has_more: Optional[bool] = None
+        for obj in candidates:
+            if next_cursor is None:
+                for ck in ("max_cursor", "cursor", "next_cursor"):
+                    val = obj.get(ck)
+                    if val is not None and str(val).strip() not in ("", "0"):
+                        next_cursor = str(val).strip()
+                        break
+            if has_more is None and "has_more" in obj and obj.get("has_more") is not None:
+                raw_hm = obj.get("has_more")
+                has_more = bool(raw_hm) if isinstance(raw_hm, bool) else (str(raw_hm).strip() not in ("0", "false", "False", ""))
+        return next_cursor, has_more
+
     def fetch_user_posts(
         self,
         sec_user_id: str,
         *,
-        count: int = 15,
+        count: int = 10,
         niche: str = "series",
+        mode: str = "latest",
+        sort_type: int = 0,
+        max_cursor: Optional[str] = None,
+        reset_cursor: bool = False,
+        channel_name: str = "",
     ) -> list[dict[str, Any]]:
-        """Kéo tập mới từ một kênh Douyin series hạt giống (dùng cho seed_channels.yaml)."""
+        """Kéo video của kênh tủ — hỗ trợ cả `latest` (mới nhất) lẫn `older` (tự động dùng max_cursor đào video cũ hơn!)."""
         if not sec_user_id:
             return []
+
+        eff_sort = 1 if str(sort_type).strip().lower() in ("1", "hot", "popular") else 0
+        eff_mode = str(mode or "latest").strip().lower()
+        cursors = self._load_channel_cursors()
+        ckey = f"{sec_user_id}:{eff_sort}"
+        prev_state = {} if reset_cursor else dict(cursors.get(ckey) or {})
+
+        if max_cursor is not None and str(max_cursor).strip() != "":
+            req_cursor = str(max_cursor).strip()
+        elif eff_mode in ("older", "backfill", "next"):
+            if prev_state.get("has_more") is False:
+                self.last_channel_pagination[channel_name or sec_user_id[:20]] = {
+                    "mode": eff_mode,
+                    "sort_type": eff_sort,
+                    "cursor_used": prev_state.get("next_max_cursor"),
+                    "has_more": False,
+                    "skipped_exhausted": True,
+                }
+                return []
+            req_cursor = str(prev_state.get("next_max_cursor") or "0")
+        else:
+            req_cursor = "0"
+
+        safe_count = max(1, min(20, int(count)))
         for path in (
             "/api/v1/douyin/app/v3/fetch_user_post_videos",
             "/api/v1/douyin/web/fetch_user_post_videos",
         ):
+            params: dict[str, Any] = {
+                "sec_user_id": sec_user_id,
+                "max_cursor": req_cursor,
+                "count": safe_count,
+            }
+            if "/app/v3/" in path:
+                params["sort_type"] = eff_sort
             try:
-                payload = self._request_json(
-                    "GET", path, params={"sec_user_id": sec_user_id, "count": max(1, min(30, int(count)))}
-                )
+                payload = self._request_json("GET", path, params=params)
                 items = self._extract_items(payload)
+                next_cur, has_more = self._extract_cursor_meta(payload)
                 if items:
                     out = [
                         v
-                        for raw in items[:count]
+                        for raw in items[:safe_count]
                         if (
                             v := normalize_aweme_item(
                                 raw, niche=niche, source_kind="channel", source_query=sec_user_id
@@ -942,15 +1020,51 @@ class TikHubClient:
                         )
                     ]
                     if out:
+                        # Lưu cursor để lượt `--older` tiếp theo đào tiếp video cũ hơn không trùng!
+                        should_update_cursor = (
+                            eff_mode in ("older", "backfill", "next")
+                            or not prev_state.get("next_max_cursor")
+                            or reset_cursor
+                        )
+                        if should_update_cursor and next_cur:
+                            cursors[ckey] = {
+                                "channel_name": channel_name,
+                                "sec_user_id": sec_user_id,
+                                "sort_type": eff_sort,
+                                "next_max_cursor": next_cur,
+                                "has_more": True if has_more is None else bool(has_more),
+                                "pages_fetched": int(prev_state.get("pages_fetched", 0)) + 1,
+                                "last_fetched_at": datetime.now(VN_TZ).isoformat(),
+                            }
+                            self._save_channel_cursors(cursors)
+                        elif should_update_cursor and has_more is False:
+                            cursors[ckey] = {
+                                **prev_state,
+                                "channel_name": channel_name,
+                                "sec_user_id": sec_user_id,
+                                "sort_type": eff_sort,
+                                "has_more": False,
+                                "last_fetched_at": datetime.now(VN_TZ).isoformat(),
+                            }
+                            self._save_channel_cursors(cursors)
+
+                        self.last_channel_pagination[channel_name or sec_user_id[:20]] = {
+                            "mode": eff_mode,
+                            "sort_type": eff_sort,
+                            "cursor_used": req_cursor,
+                            "next_max_cursor": next_cur,
+                            "has_more": has_more,
+                            "videos_returned": len(out),
+                        }
                         return out
                 self.last_api_diagnostics.append(
-                    {"endpoint": path, "sec_user_id": sec_user_id[:24], "top_code": payload.get("code")}
+                    {"endpoint": path, "sec_user_id": sec_user_id[:24], "max_cursor": req_cursor, "top_code": payload.get("code")}
                 )
             except BudgetExceededError:
                 raise
             except Exception as exc:
                 self.last_api_diagnostics.append(
-                    {"endpoint": path, "sec_user_id": sec_user_id[:24], "error": str(exc)[:220]}
+                    {"endpoint": path, "sec_user_id": sec_user_id[:24], "max_cursor": req_cursor, "error": str(exc)[:220]}
                 )
                 continue
         return []

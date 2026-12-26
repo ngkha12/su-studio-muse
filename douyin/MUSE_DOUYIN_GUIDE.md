@@ -32,9 +32,10 @@ bash douyin/scripts/setup_vm.sh
 
 | Đợt | Giờ chạy (VN) | Lệnh chạy | Nguồn TikHub | Mục đích |
 |---|---|---|---|---|
-| **Đợt sáng** | `08:00` | `run-slot morning` | **4 kênh tủ (`channels`)**: `马俐管家`, `洁事帮`, `蜂鸟快洁` (dọn nhà kinh khủng) + `外卖小哥葛较瘦` (shipper) | Chọn 1 tập cho khung **12:00 trưa** |
-| **Đợt trưa** | `13:00` | `run-slot noon` | **5 kênh tủ (`channels`)**: `李想要理想`, `特别乌啦啦`, `盗月社食遇记`, `阿星探店`, `野食小哥` (bày sạp / ẩm thực) | Chọn 1 tập cho khung **18:00 chiều** |
-| **Đợt chiều** | `17:00` | `run-slot afternoon` | **4 kênh tủ (`channels`)**: `影视飓风`, `手工耿`, `大漠叔叔`, `老爸评测` (unbox / chế tạo / test đồ Aff) | Chọn 1 tập cho khung **21:00 tối** |
+| **Đợt sáng** | `08:00` | `run-slot morning` | **6 kênh tủ (`channels`)**: `乡野小狗狗`, `周大签`, `马俐管家`, `洁事帮`, `蜂鸟快洁`, `外卖小哥葛较瘦` | Chọn tập cho khung **12:00 trưa** |
+| **Đợt trưa** | `13:00` | `run-slot noon` | **6 kênh tủ (`channels`)**: `金子闪电大明叔`, `酸奶味的团子`, `李想要理想`, `特别乌啦啦`, `盗月社食遇记`, `阿星探店` | Chọn tập cho khung **18:00 chiều** |
+| **Đợt chiều** | `17:00` | `run-slot afternoon` | **6 kênh tủ (`channels`)**: `八爪鱼先生`, `野食小哥`, `影视飓风`, `手工耿`, `大漠叔叔`, `老爸评测` | Chọn tập cho khung **21:00 tối** |
+| **Đào tập cũ / hot nhất** | Khi muốn | `crawl --older` hoặc `crawl --sort-hot` | Tự động dùng `max_cursor` đã lưu trong `douyin/state/channel_cursors.json` đào tiếp tập #9–#16, #17–#24… (hoặc `sort_type=1` lấy tập hot nhất mọi thời đại) | **Bỏ hoàn toàn bộ lọc điểm gắt** với kênh chỉ định |
 | **Báo cáo tuần** | `CN 21:00` | `run-slot weekly` | Tổng hợp toàn bộ **13 kênh tủ** & báo cáo tuần | Tổng kết tập nào bứt phá nhất tuần |
 | **Poll nút duyệt** | `Mỗi 10 phút` *(08:00–23:00)* | `run-approved` | **0 req TikHub** khi rảnh | Nhận bấm nút `✅ Duyệt làm` / `⏭️ Bỏ qua` → chạy Tầng 4 + OCR mask |
 

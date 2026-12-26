@@ -706,6 +706,24 @@ class DouyinPipelineTest(unittest.TestCase):
         active_channels = [c for c in (self.settings.channels_cfg.get("channels") or []) if c.get("active")]
         self.assertEqual(len(active_channels), 18)
 
+        # 5. Video từ kênh chỉ định (`source_kind="channel"`) BỎ lọc chấm điểm gắt — ngắn 12s, 0 tim, 60 ngày vẫn eligible=True!
+        ch_vid = {
+            "aweme_id": "7999000000000000001",
+            "source_kind": "channel",
+            "title": "",
+            "duration_seconds": 12,
+            "published_at": (datetime.now(timezone.utc) - timedelta(days=60)).isoformat(),
+            "latest_digg_count": 0,
+        }
+        self.assertTrue(score_video(ch_vid, [], self.settings.scoring_cfg)["eligible"])
+
+        # 6. Trích max_cursor & has_more để đào video cũ hơn (`--older`)
+        cur, hm = client._extract_cursor_meta(
+            {"code": 200, "data": {"max_cursor": 1734512000000, "has_more": 1, "aweme_list": []}}
+        )
+        self.assertEqual(cur, "1734512000000")
+        self.assertTrue(hm)
+
 
 if __name__ == "__main__":
     unittest.main()
