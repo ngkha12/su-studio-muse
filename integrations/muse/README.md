@@ -1,6 +1,6 @@
 # Báo cáo CEO trên Su Studio Office
 
-Dùng Report Token để gửi kết quả ngắn gọn cho CEO, tối đa 50 từ. Nhật ký đăng TikTok được ghi riêng vào [video_logs trên Supabase](VIDEO_LOGS.md).
+Dùng Report Token để gửi kết quả ngắn gọn cho CEO, tối đa 50 từ.
 
 Các bước sau dành cho báo cáo hiển thị trên Office. Muse dùng API của repo riêng tư `ngkha12/su-studio-reports` với fine-grained token có quyền **`Contents: Read and write`** để gửi báo cáo.
 

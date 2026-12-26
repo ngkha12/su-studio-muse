@@ -198,7 +198,8 @@ export default function Office({ data, save, busy, dark, markRead, markAllRead }
     readIfUnread(latest);
   };
   const history = reports.filter((r) => owns(person, r.agent));
-  const report = history.find((r) => r._meta.path === path) || history[0];
+  // Vẫn cho phép mở toàn bộ báo cáo lịch sử trong Luồng báo cáo (kể cả của nhân sự cũ)
+  const report = (path && reports.find((r) => r._meta.path === path)) || history[0] || reports[0];
   const findStaff = (agent) => staff.findIndex((p) => owns(p, agent));
   const color = (agent) => staff[findStaff(agent)]?.color;
   return (

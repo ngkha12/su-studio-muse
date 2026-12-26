@@ -59,9 +59,9 @@ class CloudDashboardTests(unittest.TestCase):
             send()
             self.assertFalse(self.api.get(url, headers=headers).json()["reports"][0]["_meta"]["read"])
             profile = dict(name="Test", role="Biên tập", color="#123abc", code="xyz")
-            self.assertEqual(self.api.put(url+"/staff/data", headers=headers, json=profile).status_code, 200)
-            self.assertEqual(self.api.put(url+"/staff/chess", headers=headers, json=profile).status_code, 409)
-            self.assertEqual(self.api.get(url, headers=headers).json()["staff"][2]["code"], "xyz")
+            self.assertEqual(self.api.put(url+"/staff/threads", headers=headers, json=profile).status_code, 200)
+            self.assertEqual(self.api.put(url+"/staff/chess", headers=headers, json=profile).status_code, 404)
+            self.assertEqual(self.api.get(url, headers=headers).json()["staff"][0]["code"], "xyz")
 
     @patch.object(routes, "_verify_firebase")
     def test_mark_all_survives_reload_and_only_marks_current_repo(self, _verify):
@@ -92,14 +92,14 @@ class CloudDashboardTests(unittest.TestCase):
         from google.api_core.exceptions import AlreadyExists
         from google.cloud import firestore
         from backend.dashboard import migrate
-        profile = routes.Profile(name="Atlas 2", role="Data", color="#123abc")
-        self.cloud.save_profile("data", profile)
+        profile = routes.Profile(name="Muse 2", role="Biên tập", color="#123abc")
+        self.cloud.save_profile("threads", profile)
         other = firestore.Client(project=self.cloud.client().project)
         with patch.object(self.cloud, "client", return_value=other):
             with patch.dict(os.environ, VERCEL=""), store.db() as source:
                 with self.assertRaises(AlreadyExists):
                     migrate.migrate(source, "test/reports")
-            self.assertEqual(self.cloud.view("test/reports")["staff"][2]["name"], profile.name)
+            self.assertEqual(self.cloud.view("test/reports")["staff"][0]["name"], profile.name)
 
     def test_tiktok(self):
         db = self.cloud

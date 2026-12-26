@@ -193,18 +193,46 @@
     border-radius: 6px;
     box-shadow: 2px 2px 0 0 var(--neo-border);
   }
-  .chat-search,
-  .chat-write {
-    border: 2px solid var(--neo-border) !important;
-    border-radius: 6px !important;
-    box-shadow: 2px 2px 0 0 var(--neo-border) !important;
+
+  /* Icon KPI & Huy hiệu xếp hạng Neo-Brutalism (thay toàn bộ ảnh Clay cũ trên trang TikTok) */
+  .neo-kpi-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 38px;
+    border: 2px solid var(--neo-border);
+    border-radius: 6px;
+    box-shadow: 2px 2px 0 0 var(--neo-border);
+    color: #000000;
+    flex-shrink: 0;
   }
-  .chat-search input,
-  .chat-write textarea {
-    border: 0 !important;
-    border-radius: 0 !important;
-    box-shadow: none !important;
+  .neo-kpi-icon svg {
+    width: 20px;
+    height: 20px;
   }
+  .neo-rank-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 1px 6px;
+    margin-left: 5px;
+    font-size: 11px;
+    font-weight: 900;
+    color: #000000;
+    border: 1.5px solid var(--neo-border);
+    border-radius: 4px;
+    background: var(--neo-yellow);
+    vertical-align: middle;
+  }
+  .neo-rank-badge svg {
+    width: 12px;
+    height: 12px;
+  }
+  .neo-rank-badge.r-top { background: var(--neo-main); }
+  .neo-rank-badge.r-1 { background: var(--neo-yellow); }
+  .neo-rank-badge.r-2 { background: #e2e8f0; }
+  .neo-rank-badge.r-3 { background: #ffb26b; }
   & h2 small,
   .published-count small,
   .stamp small {

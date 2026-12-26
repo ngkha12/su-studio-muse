@@ -34,10 +34,6 @@
       "dest": "/frontend/assets/$1"
     },
     {
-      "src": "/clay/([A-Za-z0-9_-]+\\.png)",
-      "dest": "/frontend/clay/$1"
-    },
-    {
       "src": "/muse/([A-Za-z0-9_-]+\\.jpg)",
       "dest": "/frontend/muse/$1"
     },

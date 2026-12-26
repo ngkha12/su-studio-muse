@@ -42,7 +42,7 @@ Sau khi workflow chạy xong, thay `<RUN_ID>` bằng ID của lượt chạy đ�
 Giữ dòng `music_credit` trong caption nếu manifest có ghi công nhạc.
 
 1. Xác minh video đã đăng thành công và lấy ID thật. Bản nháp, lịch hẹn và kết quả render chưa đủ điều kiện ghi log.
-2. Dùng tài khoản Supabase riêng để ghi **một dòng cho mỗi video** theo [hướng dẫn nhật ký TikTok](integrations/muse/VIDEO_LOGS.md). Nếu đã có dòng, dùng `PATCH` để sửa các trường cần thiết. Không đăng lại video chỉ vì ghi log lỗi.
+1. Với các đợt dựng Douyin, sau khi kiểm tra thành phẩm đạt chuẩn thì chủ động chạy `.venv/bin/python -m douyin.src.cli mark-rendered <DY-XXXXXX>` (xem [MUSE_DOUYIN_GUIDE.md](douyin/MUSE_DOUYIN_GUIDE.md)).
 3. Khi cần báo cáo CEO, gửi bản tóm tắt tối đa 50 từ bằng **Report Token** tới [Office](integrations/muse/README.md). Ghi log và gửi báo cáo là hai thao tác độc lập.
 
 Supabase chỉ dùng cho nhật ký và danh tính người ghi. Dừng mọi lịch kiểm tra tin, gửi thông báo hoặc xác nhận đã đọc trên Supabase. Mỗi Muse tiếp tục quản lý memory, skill, biên tập và tài khoản TikTok riêng.

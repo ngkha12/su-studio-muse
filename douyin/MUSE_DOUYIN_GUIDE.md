@@ -1,6 +1,6 @@
 # Douyin · Sổ Tay Vận Hành & Phòng Studio Edit Cho Muse AI
 
-[Hướng dẫn chung Su Studio](../MUSE_AI_GUIDE.md) · [Nhật ký TikTok](../integrations/muse/VIDEO_LOGS.md) · [Cài đặt kỹ thuật](README.md) · [Danh sách 15 kênh tủ](config/seed_channels.yaml)
+[Hướng dẫn chung Su Studio](../MUSE_AI_GUIDE.md) · [Cài đặt kỹ thuật](README.md) · [Danh sách 15 kênh tủ](config/seed_channels.yaml)
 
 > **Lưu ý quan trọng về lịch chạy:** Tài liệu này **KHÔNG quy định cứng lịch chạy**. Tần suất và giờ chạy cron hoàn toàn do **chủ kênh chỉ định trực tiếp cho Muse AI** (có thể thay đổi bất cứ lúc nào).
 
@@ -391,7 +391,6 @@ Phòng Studio Edit nhận 1 file **`edit_spec.json`** duy nhất và xuất ra *
    ```sh
    .venv/bin/python -m douyin.src.cli mark-published DY-AB12CD "<TIKTOK_VIDEO_ID>"
    ```
-3. Ghi nhật ký chuẩn của Su Studio vào `public.video_logs` theo [VIDEO_LOGS.md](../integrations/muse/VIDEO_LOGS.md) (`content_type: "other"`, `source_url` lấy từ `meta.json`).
 
 ---
 

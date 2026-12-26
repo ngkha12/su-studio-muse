@@ -2,10 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import {
   IconContext,
   BuildingsIcon,
-  ChatCircleDotsIcon,
   MoonIcon,
   SunIcon,
-  FilmSlateIcon,
   ArrowsClockwiseIcon,
   PlusIcon,
   ArrowSquareOutIcon,
@@ -26,7 +24,6 @@ import './neobrutalism.css';
 import { Modal } from './Modal';
 import TikTok from './TikTok';
 import Office from './Office';
-import Chat from './Chat';
 import Douyin from './Douyin';
 import { vnDate } from './analytics';
 import { authEnabled, getToken, signIn, signOutUser, watchAuth } from './auth';
@@ -302,7 +299,6 @@ function DashboardContent() {
   const [user, setUser] = useState(undefined);
   const [page, setPage] = useState(location.hash);
   const office = page === '#office';
-  const chat = page === '#chat';
   const douyin = page === '#douyin';
   const initialCache = useRef(loadCache());
   const [data, setData] = useState(() => initialCache.current?.data);
@@ -429,7 +425,7 @@ function DashboardContent() {
             <Brand />
           </a>
           <nav>
-            <a href="#channels" aria-current={!office && !chat && !douyin && 'page'}>
+            <a href="#channels" aria-current={!office && !douyin && 'page'}>
               <svg viewBox="0 0 24 24" fill="currentColor">
                 <path d={siTiktok.path} />
               </svg>
@@ -443,10 +439,6 @@ function DashboardContent() {
             >
               <BuildingsIcon weight="fill" />
               Office
-            </a>
-            <a href="#chat" aria-current={chat && 'page'}>
-              <ChatCircleDotsIcon weight="fill" />
-              Chat
             </a>
             <a href="#douyin" aria-current={douyin && 'page'}>
               <VideoCameraIcon weight="fill" />
@@ -475,16 +467,10 @@ function DashboardContent() {
                 <SignOutIcon />
               </button>
             )}
-            <a href="/" className="studio">
-              <FilmSlateIcon />
-              Phòng dựng
-            </a>
           </div>
         </div>
       </header>
-      {chat ? (
-        <Chat request={request} />
-      ) : douyin ? (
+      {douyin ? (
         <main className="wrap">
           <Douyin request={request} />
         </main>
@@ -498,7 +484,7 @@ function DashboardContent() {
               </h1>
               {data && (office || !demo) && (
                 <p>
-                  {(office ? '5 Muse' : data.accounts.length + ' kênh') +
+                  {(office ? '1 Muse' : data.accounts.length + ' kênh') +
                     ' · ' +
                     (updated ? 'Cập nhật lúc ' + vnDate(updated * 1000, true) : 'Chờ cập nhật')}
                 </p>

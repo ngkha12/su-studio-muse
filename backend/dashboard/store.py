@@ -13,11 +13,7 @@ from ..config import AUTH_DIR
 DB = AUTH_DIR / "dashboard.sqlite"
 VN = timezone(timedelta(hours=7))
 STAFF = {
-    "threads": ("Muse", "Chief of Staff & Head of Threads Content", "#3a6db5"),
-    "reddit": ("Rumi", "Reddit Channel Manager", "#d4633c"),
-    "data": ("Atlas", "Data Content Lead", "#d9a02b"),
-    "chess": ("Gambit", "Chess Content Lead", "#6c5fb3"),
-    "trivia": ("Pip", "Trivia Content Lead", "#cf5a86"),
+    "threads": ("Muse", "Biên tập & Sản xuất Nội dung", "#3a6db5"),
 }
 
 
@@ -85,7 +81,7 @@ def init():
 
 def view(repo):
     with db() as con:
-        staff = [dict(row) for row in con.execute("SELECT * FROM staff ORDER BY rowid")]
+        staff = [dict(row) for row in con.execute("SELECT * FROM staff ORDER BY rowid") if row["id"] in STAFF]
         reports = []
         for row in con.execute("""
                 SELECT r.payload, r.path, r.sha, seen.sha IS NOT NULL AS is_read

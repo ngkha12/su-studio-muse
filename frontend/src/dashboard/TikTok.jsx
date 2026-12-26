@@ -5,10 +5,15 @@ import {
   ArrowUpIcon,
   ChartBarIcon,
   CrownSimpleIcon,
+  EyeIcon,
+  HeartIcon,
   LightningIcon,
+  MedalIcon,
   CaretDownIcon,
   ArrowSquareOutIcon,
   PlayIcon,
+  ShareNetworkIcon,
+  UsersThreeIcon,
 } from '@phosphor-icons/react';
 import { siThreads, siReddit } from 'simple-icons';
 import {
@@ -24,12 +29,12 @@ import {
   channelBoard,
 } from './analytics';
 
-const palette = ['#7dd3fc', '#fdba74', '#fde08d', '#fda4af', '#a7f3d0'];
+const palette = ['#88aaee', '#ffdc58', '#a3e636', '#ff9f9f', '#c4a1ff'];
 const metrics = [
-  ['followers', null, 'Người theo dõi', '/clay/followers.png', 'var(--clay-blue)', 'var(--blue)'],
-  ['views', 'view_count', 'Lượt xem', '/clay/views.png', 'var(--clay-amber)', 'var(--brass)'],
-  ['likes', null, 'Lượt tim', '/clay/likes.png', 'var(--clay-pink)', 'var(--rose)'],
-  ['shares', 'share_count', 'Lượt chia sẻ', '/clay/shares.png', 'var(--clay-orange)', 'var(--orange)'],
+  ['followers', null, 'Người theo dõi', UsersThreeIcon, 'var(--neo-main)', 'var(--blue)'],
+  ['views', 'view_count', 'Lượt xem', EyeIcon, 'var(--neo-yellow)', 'var(--brass)'],
+  ['likes', null, 'Lượt tim', HeartIcon, 'var(--neo-coral)', 'var(--rose)'],
+  ['shares', 'share_count', 'Lượt chia sẻ', ShareNetworkIcon, 'var(--neo-lime)', 'var(--orange)'],
 ];
 const columns = {
   view_count: 'Lượt xem',
@@ -388,7 +393,7 @@ export default function TikTok({ data }) {
         </p>
       )}
       <div className="kpis">
-        {metrics.map(([k, vField, label, clayIcon, clayBg, inkTone], i) => {
+        {metrics.map(([k, vField, label, MetricIcon, clayBg, inkTone], i) => {
           const histVal = series(selected, latestTotal, 1, k, 0)[0].value;
           const value = vField ? (totalVideoMetric(selected, vField) ?? histVal) : histVal;
           const { value: delta, label: deltaLabel } = dailyDelta(selected, today, k);
@@ -404,8 +409,8 @@ export default function TikTok({ data }) {
             >
               <div className="kpi-top">
                 <span className="kpi-label">{label}</span>
-                <span className="clay-blob" aria-hidden="true">
-                  <img src={clayIcon} alt="" />
+                <span className="neo-kpi-icon" style={{ background: clayBg }} aria-hidden="true">
+                  <MetricIcon weight="bold" />
                 </span>
               </div>
               <strong>{format(value)}</strong>
@@ -478,7 +483,9 @@ export default function TikTok({ data }) {
                     <span className={'follow-val' + (isTopFollow ? ' diamond' : '')}>
                       <span className="num">{followText}</span>
                       {isTopFollow && (
-                        <img src="/clay/gem.png" className="gem clay-badge" alt="Dẫn đầu Follow" />
+                        <span className="neo-rank-badge r-top" title="Dẫn đầu Follow" aria-label="Dẫn đầu Follow">
+                          <CrownSimpleIcon weight="fill" />
+                        </span>
                       )}
                     </span>
                   </span>
@@ -486,11 +493,14 @@ export default function TikTok({ data }) {
                     <span className={'rate-val' + (rateRank ? ' rank-' + rateRank : '')}>
                       {rateText}
                       {rateRank && (
-                        <img
-                          src={'/clay/medal-' + rateRank + '.png'}
-                          className="medal clay-badge"
-                          alt={'Top ' + rateRank + ' tỷ lệ tim'}
-                        />
+                        <span
+                          className={'neo-rank-badge r-' + rateRank}
+                          title={'Top ' + rateRank + ' tỷ lệ tim'}
+                          aria-label={'Top ' + rateRank + ' tỷ lệ tim'}
+                        >
+                          <MedalIcon weight="fill" />
+                          {rateRank}
+                        </span>
                       )}
                     </span>
                   </span>

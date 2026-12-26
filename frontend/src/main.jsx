@@ -1,14 +1,13 @@
-import { StrictMode } from 'react';
+import { StrictMode, lazy, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
-import { lazy, Suspense } from 'react';
 
-const App = location.pathname.startsWith('/dashboard')
-  ? lazy(() => import('./dashboard/Dashboard'))
-  : lazy(() => import('./App'));
+const Dashboard = lazy(() => import('./dashboard/Dashboard'));
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
-    <Suspense fallback={null}><App /></Suspense>
-  </StrictMode>
+    <Suspense fallback={null}>
+      <Dashboard />
+    </Suspense>
+  </StrictMode>,
 );
