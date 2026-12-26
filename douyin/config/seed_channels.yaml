@@ -36,7 +36,15 @@ channels:
     max_videos: 10
     active: true
 
-  # === ĐỢT TRƯA (noon · 13:00): Vlog đồng quê / đời sống / Ẩm thực đường phố ===
+  # === ĐỢT TRƯA (noon · 13:00): Bán đồ ăn cổng trường / Vlog đồng quê / Ẩm thực đường phố ===
+  - name: "小罗下班再挣二百元"
+    query: "小罗下班再挣二百元"
+    niche: "school_gate_stall"
+    slot: "noon"
+    sec_user_id: "MS4wLjABAAAAoyKkGJEolOFJAb2JUmS1gOhOY_kTDVc_B0ry_OXHmoQ"
+    max_videos: 10
+    active: true
+
   - name: "邻家雨妹子"
     query: "邻家雨妹子"
     niche: "countryside_food_vlog"
