@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import array
 import asyncio
+import hashlib
 import json
 import math
 import os
@@ -20,6 +21,7 @@ import shutil
 import socket
 import ssl
 import subprocess
+import time
 from typing import Any, Optional
 import unicodedata
 import wave
@@ -515,35 +517,71 @@ def run_edge_tts_to_file(
     try:
         edge_comm.SSL_CTX = ssl_ctx
         for proxy_url in proxy_attempts:
-            try:
-                async def _save(px: Optional[str]) -> None:
-                    connector = aiohttp.TCPConnector(family=socket.AF_INET, ssl=ssl_ctx)
-                    try:
-                        comm = edge_tts.Communicate(
-                            clean_text,
-                            voice=voice,
-                            rate=rate,
-                            pitch=pitch,
-                            connector=connector,
-                            proxy=px,
-                            connect_timeout=15,
-                            receive_timeout=60,
-                        )
-                        await comm.save(str(out_mp3))
-                    finally:
-                        await connector.close()
+            for attempt in range(3):
+                try:
+                    async def _save(px: Optional[str]) -> None:
+                        connector = aiohttp.TCPConnector(family=socket.AF_INET, ssl=ssl_ctx)
+                        try:
+                            comm = edge_tts.Communicate(
+                                clean_text,
+                                voice=voice,
+                                rate=rate,
+                                pitch=pitch,
+                                connector=connector,
+                                proxy=px,
+                                connect_timeout=15,
+                                receive_timeout=60,
+                            )
+                            await comm.save(str(out_mp3))
+                        finally:
+                            await connector.close()
 
-                asyncio.run(_save(proxy_url))
-                if out_mp3.exists() and out_mp3.stat().st_size > 200:
-                    return out_mp3
-            except Exception as exc:
-                last_err = exc
-                continue
+                    asyncio.run(_save(proxy_url))
+                    if out_mp3.exists() and out_mp3.stat().st_size > 200:
+                        return out_mp3
+                except Exception as exc:
+                    last_err = exc
+                    err_low = str(exc).lower()
+                    is_rate_limit = "429" in err_low or "too many" in err_low or "rate" in err_low
+                    if is_rate_limit and attempt < 2:
+                        time.sleep(1.8 * (2 ** attempt))
+                        continue
+                    break
     finally:
         if orig_ssl_ctx is not None:
             edge_comm.SSL_CTX = orig_ssl_ctx
 
     raise RuntimeError(f"Edge-TTS lỗi kết nối ({voice}): {last_err}")
+
+
+def tts_cache_key(text: str, voice_id: str, speed_mult: float = 1.15) -> str:
+    """Sinh khóa SHA-256 ổn định cho từng câu thoại (đổi chữ/giọng/tốc độ mới gọi lại TTS; sửa textbox dùng lại 100% cache)."""
+    persona = STUDIO_VOICE_PERSONAS.get(voice_id) or STUDIO_VOICE_PERSONAS["nam_hong_bien"]
+    clean_text = " ".join(str(text or "").split())
+    base_pct = int(persona.get("rate_offset_pct", 0))
+    extra_pct = int(round((float(speed_mult) - 1.0) * 100))
+    total_pct = max(-35, min(60, base_pct + extra_pct))
+    payload = {
+        "v": 1,
+        "text": clean_text,
+        "voice_id": voice_id,
+        "engine": str(persona.get("engine") or "edge"),
+        "edge_voice": str(persona.get("edge_voice") or ""),
+        "rate": f"{total_pct:+d}%",
+        "pitch": str(persona.get("pitch") or "+0Hz"),
+        "speed_mult": round(float(speed_mult), 3),
+    }
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:20]
+
+
+def _is_valid_cached_wav(path: Path) -> bool:
+    if not path.exists() or path.stat().st_size < 1000:
+        return False
+    try:
+        return _wav_duration(path) > 0.05
+    except Exception:
+        return False
 
 
 def _synthesize_cue_to_wav(
@@ -553,8 +591,21 @@ def _synthesize_cue_to_wav(
     *,
     speed_mult: float = 1.15,
     warnings_out: Optional[list[str]] = None,
-) -> Path:
-    """Sinh 1 câu thoại tiếng Việt ra WAV chuẩn 44.1kHz stereo bằng đúng 6 Persona Threads (Edge-TTS proxy-safe / gTTS)."""
+    cache_dir: Optional[Path] = None,
+    force_refresh: bool = False,
+) -> tuple[Path, bool]:
+    """Sinh 1 câu thoại tiếng Việt ra WAV chuẩn 44.1kHz stereo (có cache theo nội dung+giọng để sửa textbox không gọi lại TTS/429).
+
+    Trả về `(out_wav, cache_hit)`.
+    """
+    cache_path: Optional[Path] = None
+    if cache_dir is not None:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        cache_path = cache_dir / f"{tts_cache_key(text, voice_id, speed_mult)}.wav"
+        if not force_refresh and _is_valid_cached_wav(cache_path):
+            shutil.copy2(cache_path, out_wav)
+            return out_wav, True
+
     persona = STUDIO_VOICE_PERSONAS.get(voice_id) or STUDIO_VOICE_PERSONAS["nam_hong_bien"]
     raw_mp3 = out_wav.with_suffix(".raw.mp3")
     engine = persona["engine"]
@@ -572,7 +623,21 @@ def _synthesize_cue_to_wav(
     def _run_gtts() -> None:
         from gtts import gTTS  # type: ignore
 
-        gTTS(text=clean_text, lang="vi", slow=False).save(str(raw_mp3))
+        last_err: Optional[Exception] = None
+        for attempt in range(3):
+            try:
+                gTTS(text=clean_text, lang="vi", slow=False).save(str(raw_mp3))
+                if raw_mp3.exists() and raw_mp3.stat().st_size > 200:
+                    return
+            except Exception as exc:
+                last_err = exc
+                err_low = str(exc).lower()
+                if ("429" in err_low or "too many" in err_low) and attempt < 2:
+                    time.sleep(2.0 * (2 ** attempt))
+                    continue
+                raise
+        if last_err:
+            raise last_err
 
     used_gtts = False
     if engine == "gtts":
@@ -587,7 +652,7 @@ def _synthesize_cue_to_wav(
         try:
             _run_edge()
         except Exception as exc:
-            # Chỉ fallback gTTS sau khi đã thử đủ system CA + proxy + direct
+            # Chỉ fallback gTTS sau khi đã thử đủ system CA + proxy + direct + retry 429
             if warnings_out is not None:
                 warnings_out.append(f"Edge-TTS {voice_id} lỗi ({str(exc)[:140]}) -> fallback gTTS")
             _run_gtts()
@@ -610,7 +675,14 @@ def _synthesize_cue_to_wav(
         timeout=60,
     )
     raw_mp3.unlink(missing_ok=True)
-    return out_wav
+
+    # Chỉ ghi vào cache khi WAV hợp lệ (atomic replace để tránh file hỏng làm bẩn cache)
+    if cache_path is not None and _is_valid_cached_wav(out_wav):
+        tmp_cache = cache_path.with_suffix(".wav.tmp")
+        shutil.copy2(out_wav, tmp_cache)
+        os.replace(tmp_cache, cache_path)
+
+    return out_wav, False
 
 
 def _wav_duration(wav_path: Path) -> float:
@@ -1202,6 +1274,11 @@ def render_studio_video(
         voice_speed = float(voice_cfg.get("speed") or 1.15)
         max_fit_atempo = max(1.0, min(2.0, float(voice_cfg.get("max_fit_atempo") or 1.45)))
         sync_mode = str(voice_cfg.get("sync_mode") or "fit_window").lower()
+        tts_cache_enabled = bool(voice_cfg.get("cache_enabled", True))
+        tts_force_refresh = bool(voice_cfg.get("force_refresh", False))
+        tts_cache_dir = (work_dir / "tts_cache") if tts_cache_enabled else None
+        tts_cache_hits = 0
+        tts_cache_misses = 0
 
         rng = random.Random(str(spec.get("target") or src_mp4.name))
         prev_voice: Optional[str] = None
@@ -1256,7 +1333,22 @@ def render_studio_video(
                 continue
 
             cue_wav = tmp_dir / f"cue_{idx:03d}.wav"
-            _synthesize_cue_to_wav(txt, vid, cue_wav, speed_mult=voice_speed, warnings_out=voice_warnings)
+            # Nhịp nghỉ nhẹ giữa các lần gọi mới để tránh 429; câu đã có trong tts_cache dùng lại ngay lập tức (0ms)!
+            if tts_cache_misses > 0 and (tts_cache_dir is None or tts_force_refresh or not _is_valid_cached_wav(tts_cache_dir / f"{tts_cache_key(txt, vid, voice_speed)}.wav")):
+                time.sleep(0.25)
+            _, hit = _synthesize_cue_to_wav(
+                txt,
+                vid,
+                cue_wav,
+                speed_mult=voice_speed,
+                warnings_out=voice_warnings,
+                cache_dir=tts_cache_dir,
+                force_refresh=tts_force_refresh,
+            )
+            if hit:
+                tts_cache_hits += 1
+            else:
+                tts_cache_misses += 1
             raw_dur = _wav_duration(cue_wav)
 
             if sync_mode == "sequential":
@@ -1526,6 +1618,12 @@ def render_studio_video(
             "cues_rendered": len(voices_used),
             "voices_used": voices_used,
             "voice_warnings": voice_warnings,
+            "tts_cache": {
+                "enabled": tts_cache_enabled,
+                "hits": tts_cache_hits,
+                "misses": tts_cache_misses,
+                "cache_dir": str(tts_cache_dir) if tts_cache_dir else None,
+            },
             "ocr_boxes_applied": len(scaled_static_ocr) + (len(per_cue_ocr) if use_per_cue_ocr else 0),
             "audio_ducking": duck_on,
             "extra_bgm": str(extra_bgm_path.name) if extra_bgm_path else None,

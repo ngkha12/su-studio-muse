@@ -980,6 +980,66 @@ class DouyinPipelineTest(unittest.TestCase):
         self.assertEqual(len(payload["tikhub_runs"]), 1)
         self.assertEqual(payload["tikhub_runs"][0]["requests"], 15)
 
+    def test_studio_tts_cache_hit_and_invalidation(self) -> None:
+        import subprocess
+        from unittest.mock import patch
+        from douyin.src.studio_editor import _synthesize_cue_to_wav, tts_cache_key
+
+        cache_dir = Path(self._tmp.name) / "tts_cache"
+        calls: list[tuple[str, str]] = []
+
+        def fake_edge(text: str, out_mp3: Path, *, voice: str, rate: str = "+0%", pitch: str = "+0Hz") -> Path:
+            calls.append((text, voice))
+            subprocess.run(
+                ["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=520:duration=0.6", "-c:a", "libmp3lame", str(out_mp3)],
+                check=True,
+                capture_output=True,
+                timeout=20,
+            )
+            return out_mp3
+
+        # Khóa cache thay đổi khi đổi chữ, đổi giọng hoặc đổi tốc độ
+        self.assertNotEqual(
+            tts_cache_key("Câu một", "nam_hong_bien", 1.15),
+            tts_cache_key("Câu hai", "nam_hong_bien", 1.15),
+        )
+        self.assertNotEqual(
+            tts_cache_key("Câu một", "nam_hong_bien", 1.15),
+            tts_cache_key("Câu một", "nu_ke_chuyen", 1.15),
+        )
+
+        with patch("douyin.src.studio_editor.run_edge_tts_to_file", side_effect=fake_edge):
+            out1 = Path(self._tmp.name) / "c1.wav"
+            _, hit1 = _synthesize_cue_to_wav("Xin chào cả nhà hôm nay bán bò kho", "nam_hong_bien", out1, cache_dir=cache_dir)
+            self.assertFalse(hit1)
+            self.assertEqual(len(calls), 1)
+            self.assertTrue(out1.exists())
+
+            # Lần 2 y hệt (ví dụ chỉ sửa textbox rồi studio-render lại) -> CACHE HIT 100%, 0 gọi TTS!
+            out2 = Path(self._tmp.name) / "c2.wav"
+            _, hit2 = _synthesize_cue_to_wav("Xin chào cả nhà hôm nay bán bò kho", "nam_hong_bien", out2, cache_dir=cache_dir)
+            self.assertTrue(hit2)
+            self.assertEqual(len(calls), 1)
+            self.assertTrue(out2.exists())
+
+            # Đổi giọng -> gọi lại TTS riêng cho giọng mới
+            out3 = Path(self._tmp.name) / "c3.wav"
+            _, hit3 = _synthesize_cue_to_wav("Xin chào cả nhà hôm nay bán bò kho", "nu_ke_chuyen", out3, cache_dir=cache_dir)
+            self.assertFalse(hit3)
+            self.assertEqual(len(calls), 2)
+
+            # Ép làm mới (force_refresh=True) -> bỏ qua cache
+            out4 = Path(self._tmp.name) / "c4.wav"
+            _, hit4 = _synthesize_cue_to_wav(
+                "Xin chào cả nhà hôm nay bán bò kho",
+                "nam_hong_bien",
+                out4,
+                cache_dir=cache_dir,
+                force_refresh=True,
+            )
+            self.assertFalse(hit4)
+            self.assertEqual(len(calls), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -934,6 +934,8 @@ def cmd_studio_render(args: argparse.Namespace, settings: DouyinSettings, overri
         spec.setdefault("output", {})["speed"] = float(args.speed)
     if args.no_ocr:
         spec.setdefault("ocr_mask", {})["enabled"] = False
+    if getattr(args, "no_tts_cache", False):
+        spec.setdefault("voice", {})["force_refresh"] = True
     if args.banner:
         hb = spec.setdefault("header_banner", {})
         hb["enabled"] = True
@@ -1234,6 +1236,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sr.add_argument("--banner", default=None, help="Bật tiêu đề ghim trên đầu video")
     p_sr.add_argument("--badge", default=None, help="Gắn nhãn tập trên banner (vd 'PHẦN 1')")
     p_sr.add_argument("--no-ocr", action="store_true", help="Tắt lớp che chữ cháy OCR")
+    p_sr.add_argument("--no-tts-cache", action="store_true", help="Bỏ qua cache TTS cục bộ và gọi tổng hợp lại toàn bộ giọng đọc")
     p_sr.add_argument("--send-telegram", action="store_true", help="Dựng xong đẩy thẳng lên Telegram preview")
     p_sr.add_argument("--note", default="", help="Ghi chú kèm khi gửi Telegram")
 

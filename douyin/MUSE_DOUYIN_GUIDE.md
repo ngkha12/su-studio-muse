@@ -342,6 +342,7 @@ Phòng Studio Edit nhận 1 file **`edit_spec.json`** duy nhất và xuất ra *
   - `mode` / `allowed_voices`: 6 persona + `mix_rule` + `no_tts`.
   - `speed`: tốc độ đọc nền (`1.10–1.20` là tự nhiên và cuốn nhất cho TikTok Việt).
   - `sync_mode`: `"fit_window"` *(khuyên dùng — tự nén `atempo` tới `max_fit_atempo: 1.45` khi câu dài hơn khung hình gốc để không bao giờ trôi hình)* · `"sequential"` *(đọc nối tiếp tự nhiên không nén)*.
+  - `cache_enabled: true` *(mặc định bật)*: tự động lưu cache từng câu thoại WAV vào `tts_cache/` trong thư mục bundle theo khóa `(nội dung + giọng + tốc độ)`. Khi sửa textbox, cỡ chữ, banner, nhạc nền hoặc chỉ sửa 1 câu thoại rồi chạy lại `studio-render`, các câu không đổi **dùng lại 100% cache (0 request TTS, không dính lỗi 429)**; kèm cơ chế tự retry backoff khi gặp 429. Chỉ truyền `--no-tts-cache` (hoặc `"force_refresh": true`) khi cố tình muốn tổng hợp lại giọng từ đầu.
 - **`audio`**:
   - `use_demucs_bgm: true`: ưu tiên dùng `bgm.wav` đã tách sạch tiếng Trung gốc; nếu máy chưa cài Demucs sẽ tự lấy tiếng gốc ở mức `original_volume` (`0.25–0.40`).
   - `ducking_enabled: true`: tự nén nhạc nền & tiếng hiện trường khi giọng Việt cất lên (`ducking_ratio: 6.0`).
@@ -368,6 +369,7 @@ Phòng Studio Edit nhận 1 file **`edit_spec.json`** duy nhất và xuất ra *
 | `--speed <float>` | Chỉnh nhanh tốc độ video (vd `1.08`) |
 | `--banner "<tiêu đề>"` / `--badge "<nhãn>"` | Bật nhanh tiêu đề ghim trên đầu & nhãn tập (`PHẦN 1`) |
 | `--no-ocr` | Tắt lớp che chữ cháy OCR |
+| `--no-tts-cache` | Bỏ qua `tts_cache/` và ép tổng hợp lại giọng đọc từ đầu |
 | `--send-telegram` / `--note "..."` | Dựng xong đẩy thẳng video thành phẩm lên Telegram |
 
 ---
