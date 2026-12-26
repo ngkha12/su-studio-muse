@@ -580,17 +580,38 @@ class DouyinPipelineTest(unittest.TestCase):
         self.assertGreaterEqual(r2[0]["y2"], 1455)         # Vẫn che kín 100% chữ gốc dòng trên
         self.assertLessEqual(r2[1]["y"], 1463)             # Vẫn che kín 100% chữ gốc dòng dưới
 
-        # 3. Hai dòng dính sát (raw gap = 1px < min_gap_px) -> tự gộp thành 1 hộp đa dòng sạch sẽ
-        ultra_tight = [
-            {"x1": 220, "y1": 1400, "x2": 860, "y2": 1455, "text": "Line 1"},
-            {"x1": 220, "y1": 1456, "x2": 860, "y2": 1511, "text": "Line 2"},
+        # 3. Chế độ mặc định ROW-BY-ROW: 4 dòng xếp sát (gồm dòng 4 ngắn bên trái) GIỮ NGUYÊN 4 HỘP RIÊNG bám đúng độ rộng từng dòng, 0px chồng lấn!
+        four_rows = [
+            {"x1": 100, "y1": 1260, "x2": 700, "y2": 1310, "text": "第一行内容很长"},
+            {"x1": 100, "y1": 1311, "x2": 700, "y2": 1361, "text": "第二行内容很长"},
+            {"x1": 100, "y1": 1360, "x2": 700, "y2": 1410, "text": "第三行 hơi cọ nhẹ 1px"},
+            {"x1": 100, "y1": 1411, "x2": 280, "y2": 1461, "text": "第四行短"},
         ]
-        r3 = resolve_box_overlaps(ultra_tight, frame_w=1080, frame_h=1920, pad_x=8, pad_y=6, min_gap_px=4)
-        self.assertEqual(len(r3), 1)
-        self.assertEqual(r3[0]["line_count"], 2)
-        self.assertGreaterEqual(r3[0]["box_area_px"], r3[0]["raw_text_bbox"]["area_px"])
+        r_rows = resolve_box_overlaps(four_rows, frame_w=1080, frame_h=1920, pad_x=8, pad_y=4, min_gap_px=2)
+        self.assertEqual(len(r_rows), 4)
+        for k in range(3):
+            self.assertLessEqual(r_rows[k]["y2"], r_rows[k + 1]["y"])  # 0px chồng lấn giữa mọi cặp dòng liên tiếp!
+        self.assertLess(r_rows[3]["w"], r_rows[0]["w"] // 2)           # Dòng 4 giữ nguyên hộp ngắn, KHÔNG phình rộng theo dòng 1!
 
-        # 4. Chống chồng lấn thời gian giữa 2 câu SRT chạm/đè mốc giây
+        # Chế độ block (tùy chọn khi biên tập chủ động truyền layout_mode="block") vẫn gộp thành 1 khối đa dòng
+        r_block = resolve_box_overlaps(
+            four_rows, frame_w=1080, frame_h=1920, pad_x=8, pad_y=6, min_gap_px=4, layout_mode="block"
+        )
+        self.assertEqual(len(r_block), 1)
+        self.assertEqual(r_block[0]["line_count"], 4)
+
+        # 4. Chia câu tiếng Việt sang nhiều dòng row-by-row theo đúng tỷ lệ chiều rộng hộp
+        from douyin.src.ocr_mask import _build_proportional_placeholder, _split_text_across_rows
+
+        split_lines = _split_text_across_rows(
+            "Chú mèo hôm nay nhìn hài quá đi mất thôi mọi người ơi",
+            [r_rows[0], r_rows[3]],  # dòng 1 rộng ~616px, dòng 2 ngắn ~196px
+        )
+        self.assertEqual(len(split_lines), 2)
+        self.assertGreater(len(split_lines[0]), len(split_lines[1]))
+        self.assertTrue(all(ln.strip() for ln in split_lines))
+
+        # 5. Chống chồng lấn thời gian giữa 2 câu SRT chạm/đè mốc giây
         cues = [
             {"id": 1, "start": 0.0, "end": 2.5, "text_vi": "Câu 1"},
             {"id": 2, "start": 2.3, "end": 5.0, "text_vi": "Câu 2 đè mốc"},
@@ -601,34 +622,7 @@ class DouyinPipelineTest(unittest.TestCase):
         self.assertLess(clean_cues[0]["end"], clean_cues[1]["start"])
         self.assertLess(clean_cues[1]["end"], clean_cues[2]["start"])
 
-        # 5. Chữ dài nhiều dòng nằm trọn trong hộp bo tròn, không tràn pixel ra ngoài hộp
-        canvas = Image.new("RGBA", (1080, 1920), (0, 0, 0, 255))
-        rendered = _draw_rounded_textbox_on_image(
-            canvas,
-            r3[0],
-            "Câu tiếng Việt rất dài cần tự xuống dòng gọn gàng bên trong hộp bo tròn không bị tràn mép",
-            DEFAULT_TEXTBOX_STYLE,
-        )
-        # Pixel ngay bên ngoài hộp (cách 5px phía trên) phải vẫn là nền đen nguyên vẹn (0 tràn chữ)
-        self.assertEqual(rendered.getpixel((r3[0]["x"] + 50, r3[0]["y"] - 5))[:3], (0, 0, 0))
-
-        # 6. Khối 3-4 dòng chồng sát -> sinh đúng 3-4 dòng chữ mẫu (không còn cảnh hộp 3 dòng chỉ có 1 dòng chữ)
-        # và hộp hẹp nhỏ tự hạ cỡ chữ xuống <= 12px không bị xén đầu/đuôi chữ!
-        from douyin.src.ocr_mask import _build_proportional_placeholder
-
-        four_lines = [
-            {"x1": 100, "y1": 1260, "x2": 700, "y2": 1310, "text": "第一行内容很长"},
-            {"x1": 100, "y1": 1312, "x2": 700, "y2": 1362, "text": "第二行内容很长"},
-            {"x1": 100, "y1": 1364, "x2": 700, "y2": 1414, "text": "第三行内容很长"},
-            {"x1": 100, "y1": 1416, "x2": 320, "y2": 1466, "text": "第四行结尾"},
-        ]
-        r4 = resolve_box_overlaps(four_lines, frame_w=1080, frame_h=1920, pad_x=8, pad_y=6, min_gap_px=4)
-        self.assertEqual(len(r4), 1)
-        self.assertEqual(r4[0]["line_count"], 4)
-        self.assertEqual(len(r4[0]["source_lines"]), 4)
-        ph = _build_proportional_placeholder(r4[0], 1)
-        self.assertEqual(len(ph.splitlines()), 4)
-
+        # 6. Hộp nhỏ hẹp (như nhãn cạnh 评论1576) tự co chữ xuống tới 8px để giữ gọn 1 dòng, KHÔNG xén chữ trên/dưới!
         tiny_box = {"x": 240, "y": 1540, "x2": 360, "y2": 1585, "w": 120, "h": 45, "line_count": 1}
         self.assertEqual(_build_proportional_placeholder(tiny_box, 2), "Nhãn")
         tiny_rendered = _draw_rounded_textbox_on_image(
@@ -637,7 +631,6 @@ class DouyinPipelineTest(unittest.TestCase):
             "Chữ tiếng Việt",
             DEFAULT_TEXTBOX_STYLE,
         )
-        # Hộp nhỏ vẽ xong không lỗi & không tràn 1 pixel ra ngoài mép trên/dưới
         self.assertEqual(tiny_rendered.getpixel((280, 1538))[:3], (0, 0, 0))
         self.assertEqual(tiny_rendered.getpixel((280, 1587))[:3], (0, 0, 0))
 

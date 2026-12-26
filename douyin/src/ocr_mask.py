@@ -18,21 +18,22 @@ DEFAULT_FONT_PATH = REPO_ROOT / "assets" / "fonts" / "BeVietnamPro-ExtraBold.ttf
 
 # Style mặc định của Textbox (biên tập viên / Muse AI chỉnh thoải mái qua JSON override)
 DEFAULT_TEXTBOX_STYLE: dict[str, Any] = {
+    "layout_mode": "row_by_row", # "row_by_row" (mỗi dòng chữ cháy 1 hộp riêng bám sát từng dòng) | "block"
     "bg_color": "#FFFFFF",       # Nền trắng mặc định
     "bg_opacity": 1.0,           # 0.0 -> 1.0 (1.0 = che kín tuyệt đối chữ cháy bên dưới)
     "text_color": "#111827",     # Chữ đen mặc định
-    "border_radius_px": 16,      # Bo tròn góc (pad_x=8, pad_y=6 đảm bảo không lẹm góc khung đỏ)
+    "border_radius_px": 12,      # Bo tròn góc gọn tự nhiên cho từng dòng
     "border_color": None,        # Tùy chọn màu viền (vd "#E2E8F0"), None = không viền
     "border_width": 0,
     "pad_x": 8,                  # Lề ngang sát vách khung đỏ OCR (px)
-    "pad_y": 6,                  # Lề dọc sát vách khung đỏ OCR (px)
-    "min_gap_px": 4,             # Khoảng hở tối thiểu giữa 2 textbox riêng biệt để không bao giờ chồng đè
-    "max_merge_height_pct": 0.22,  # Trần chiều cao tối đa khi gộp các dòng chồng sát (22% khung hình)
+    "pad_y": 4,                  # Lề dọc sát vách từng dòng OCR (px)
+    "min_gap_px": 2,             # Khe hở tối thiểu giữa 2 hộp dòng kế nhau để không bao giờ chồng đè
+    "max_merge_height_pct": 0.22,  # Trần chiều cao tối đa khi dùng layout_mode="block"
     "min_cue_gap_sec": 0.02,     # Khoảng nghỉ tối thiểu (giây) giữa 2 câu SRT liên tiếp tránh chồng chữ theo thời gian
-    "text_align": "auto",        # "auto" (1 dòng căn giữa, đoạn nhiều dòng căn trái) | "center" | "left"
-    "translate_preview": True,   # Tự dịch chữ Trung OCR -> Việt ngay trên ảnh preview nếu có GEMINI_API_KEY
+    "text_align": "auto",        # "auto" (từng dòng căn giữa/trái tự nhiên) | "center" | "left"
+    "translate_preview": True,   # Tự dịch chữ Trung OCR -> Việt theo ngữ cảnh liền mạch trên ảnh preview
     "font_family": "BeVietnamPro-ExtraBold",
-    "font_size": None,           # None = tự tính vừa khít chiều cao khung đỏ
+    "font_size": None,           # None = tự tính vừa khít chiều cao từng dòng
     "min_line_height_pct": 0.022,  # Chặn chữ UI nhỏ (< 2.2% chiều cao khung hình, ~42px trên 1920p)
 }
 
@@ -275,23 +276,25 @@ def resolve_box_overlaps(
     frame_w: int,
     frame_h: int,
     pad_x: int = 8,
-    pad_y: int = 6,
-    min_gap_px: int = 4,
+    pad_y: int = 4,
+    min_gap_px: int = 2,
     max_merge_height_pct: float = 0.22,
+    layout_mode: str = "row_by_row",
 ) -> list[dict[str, Any]]:
-    """Thuật toán xử lý chống chồng lấn textbox/chữ (3 bước):
-    1) Gộp các khung OCR trùng/lồng nhau, bị cắt đôi trên cùng 1 dòng, hoặc xếp sát nhau < min_gap_px.
-    2) Dựng khung bo sát vách (pad_x, pad_y) và gọt cân xứng phần lề chạm nhau để giữ đúng khoảng hở min_gap_px
-       mà KHÔNG BAO GIỜ hở pixel chữ cháy gốc (luôn giữ area_textbox >= area_chữ_cháy).
-    3) Kiểm chứng 0 cặp textbox nào giao nhau trên cùng frame.
+    """Thuật toán xử lý chống chồng lấn textbox/chữ theo từng dòng (row_by_row mặc định):
+    - row_by_row: GIỮ RIÊNG TỪNG DÒNG chữ cháy (mỗi dòng 1 hộp ôm đúng chiều ngang dòng đó, không gộp nhiều dòng
+      thành khối chữ nhật to). Chỉ gộp các mảnh bị tách/trùng trên CÙNG 1 DÒNG, còn giữa 2 dòng xếp trên-dưới
+      sẽ gọt lề / chia ranh giới tại trung điểm để tuyệt đối 0px chồng lấn mà vẫn che kín chữ gốc.
+    - block: gộp các dòng xếp sát thành 1 khối đoạn văn (nếu biên tập chủ động chọn qua JSON).
     """
     if not raw_boxes:
         return []
 
     max_merge_h = frame_h * float(max_merge_height_pct)
     gap = max(0, int(min_gap_px))
+    is_row_mode = str(layout_mode or "row_by_row").lower() != "block"
 
-    # Bước 1: Chuẩn hóa & gộp vòng lặp các box gốc bị trùng / cùng dòng / dính sát nhau
+    # Bước 1: Chuẩn hóa & gộp các mảnh/trùng (row_by_row: CHỈ gộp trên CÙNG 1 DÒNG!)
     groups: list[dict[str, Any]] = []
     for b in raw_boxes:
         x1, y1, x2, y2 = float(b["x1"]), float(b["y1"]), float(b["x2"]), float(b["y2"])
@@ -313,21 +316,26 @@ def resolve_box_overlaps(
     def _merge_two(a: dict[str, Any], b: dict[str, Any], same_line: bool) -> dict[str, Any]:
         if same_line:
             ordered = [a, b] if a["x1"] <= b["x1"] else [b, a]
-            # Ghép 2 mảnh cùng 1 dòng thành 1 chuỗi ngang (không tách xuống dòng mới)
-            left_lines = list(ordered[0]["lines"])
-            right_lines = list(ordered[1]["lines"])
-            if left_lines and right_lines:
-                merged_lines = left_lines[:-1] + [f"{left_lines[-1]} {right_lines[0]}".strip()] + right_lines[1:]
+            # Nếu 2 box trên cùng dòng trùng đè nặng nhau (detect đúp), giữ text rõ hơn thay vì nhân đôi
+            x_ov_m = min(a["x2"], b["x2"]) - max(a["x1"], b["x1"])
+            min_w_m = max(1.0, min(a["x2"] - a["x1"], b["x2"] - b["x1"]))
+            if (x_ov_m / min_w_m) >= 0.55:
+                la = " ".join(ordered[0]["lines"]).strip()
+                lb = " ".join(ordered[1]["lines"]).strip()
+                merged_lines = ordered[0]["lines"] if len(la) >= len(lb) else ordered[1]["lines"]
             else:
-                merged_lines = left_lines + right_lines
+                left_lines = list(ordered[0]["lines"])
+                right_lines = list(ordered[1]["lines"])
+                if left_lines and right_lines:
+                    merged_lines = left_lines[:-1] + [f"{left_lines[-1]} {right_lines[0]}".strip()] + right_lines[1:]
+                else:
+                    merged_lines = left_lines + right_lines
             line_cnt = max(a["line_count"], b["line_count"])
         else:
             ordered = [a, b] if a["y1"] <= b["y1"] else [b, a]
-            # Chỉ tăng số dòng nếu 2 box thực sự xếp trên-dưới nhau (không phải detect đúp cùng 1 dòng)
             y_ov = min(a["y2"], b["y2"]) - max(a["y1"], b["y1"])
             min_h = max(1.0, min(a["y2"] - a["y1"], b["y2"] - b["y1"]))
             if (y_ov / min_h) >= 0.55:
-                # Detect đúp cùng 1 dòng: giữ chuỗi dài/rõ hơn
                 la = " ".join(ordered[0]["lines"]).strip()
                 lb = " ".join(ordered[1]["lines"]).strip()
                 merged_lines = ordered[0]["lines"] if len(la) >= len(lb) else ordered[1]["lines"]
@@ -368,18 +376,25 @@ def resolve_box_overlaps(
 
                 should_merge = False
                 is_same_line = False
-                # 1a. OCR detect trùng / lồng nhau hoặc 2 khung gốc giao trực tiếp
-                if iom >= 0.40 or (x_ov > 0 and y_ov > 0):
-                    should_merge = True
-                    is_same_line = same_line_y
-                # 1b. Cùng 1 dòng bị tách 2 mảnh gần nhau
-                elif same_line_y and h_gap <= max(ah, bh) * 1.15:
-                    should_merge = True
-                    is_same_line = True
-                # 1c. Hai dòng xếp chồng quá sát (raw gap < min_gap_px) không thể chèn khe hở nếu không hở chữ
-                elif x_ov > 0 and 0 <= v_gap < gap and merged_h <= max_merge_h:
-                    should_merge = True
-                    is_same_line = False
+                if is_row_mode:
+                    # CHẾ ĐỘ ROW-BY-ROW: chỉ gộp hộp trùng/lồng trên cùng 1 dòng hoặc 2 mảnh trên cùng 1 dòng ngang
+                    if iom >= 0.70 or (same_line_y and (iom >= 0.40 or x_ov > 0)):
+                        should_merge = True
+                        is_same_line = True
+                    elif same_line_y and h_gap <= max(ah, bh) * 1.15:
+                        should_merge = True
+                        is_same_line = True
+                else:
+                    # CHẾ ĐỘ BLOCK: gộp cả các dòng xếp sát thành 1 khối
+                    if iom >= 0.40 or (x_ov > 0 and y_ov > 0):
+                        should_merge = True
+                        is_same_line = same_line_y
+                    elif same_line_y and h_gap <= max(ah, bh) * 1.15:
+                        should_merge = True
+                        is_same_line = True
+                    elif x_ov > 0 and 0 <= v_gap < gap and merged_h <= max_merge_h:
+                        should_merge = True
+                        is_same_line = False
 
                 if should_merge:
                     groups[i] = _merge_two(a, b, same_line=is_same_line)
@@ -389,7 +404,7 @@ def resolve_box_overlaps(
                 j += 1
             i += 1
 
-    # Bước 2: Dựng cover box sát vách (pad_x, pad_y) cho từng cụm độc lập
+    # Bước 2: Dựng cover box sát vách (pad_x, pad_y) cho từng dòng độc lập
     covers: list[dict[str, Any]] = []
     for g in groups:
         c = compute_tight_cover_box(
@@ -408,8 +423,8 @@ def resolve_box_overlaps(
         c["overlap_resolved"] = g["merged_count"] > 1
         covers.append(_rebuild_cover_metrics(c, frame_w=frame_w, frame_h=frame_h))
 
-    # Bước 3: Gọt cân xứng phần lề (padding) ở cạnh chạm nhau giữa các hộp riêng biệt (giữ chặt raw_text_bbox)
-    for _ in range(12):
+    # Bước 3: Gọt lề / chia ranh giới sạch giữa các dòng kế nhau (KHÔNG gộp thành khối, 0px chồng lấn!)
+    for _ in range(16):
         any_fix = False
         n = len(covers)
         for i in range(n):
@@ -421,8 +436,12 @@ def resolve_box_overlaps(
                 ra, rb = a["raw_text_bbox"], b["raw_text_bbox"]
                 ra_x1, ra_y1, ra_x2, ra_y2 = ra["x"], ra["y"], ra["x"] + ra["w"], ra["y"] + ra["h"]
                 rb_x1, rb_y1, rb_x2, rb_y2 = rb["x"], rb["y"], rb["x"] + rb["w"], rb["y"] + rb["h"]
+                cy_a = (ra_y1 + ra_y2) / 2.0
+                cy_b = (rb_y1 + rb_y2) / 2.0
+                cx_a = (ra_x1 + ra_x2) / 2.0
+                cx_b = (rb_x1 + rb_x2) / 2.0
 
-                # Tách dọc nếu 2 khung gốc nằm trên-dưới nhau
+                # 3a. Hai dòng nằm trên-dưới nhau có khoảng hở gốc >= 0
                 if ra_y2 <= rb_y1 or rb_y2 <= ra_y1:
                     top, bot = (a, b) if ra_y2 <= rb_y1 else (b, a)
                     rtop, rbot = top["raw_text_bbox"], bot["raw_text_bbox"]
@@ -443,7 +462,7 @@ def resolve_box_overlaps(
                         top["overlap_resolved"] = True
                         bot["overlap_resolved"] = True
                         any_fix = True
-                # Tách ngang nếu 2 khung gốc nằm trái-phải nhau
+                # 3b. Hai hộp nằm trái-phải nhau có khoảng hở gốc >= 0
                 elif ra_x2 <= rb_x1 or rb_x2 <= ra_x1:
                     left, right = (a, b) if ra_x2 <= rb_x1 else (b, a)
                     rl, rr = left["raw_text_bbox"], right["raw_text_bbox"]
@@ -463,6 +482,23 @@ def resolve_box_overlaps(
                         right["x"] = max(right["x"], new_r_x1)
                         left["overlap_resolved"] = True
                         right["overlap_resolved"] = True
+                        any_fix = True
+                # 3c. Chế độ row_by_row: 2 dòng riêng biệt có khung OCR gốc hơi cọ nhẹ vài px -> chia ranh giới ngay trung điểm
+                elif abs(cy_a - cy_b) >= abs(cx_a - cx_b) * 0.25 or True:
+                    top, bot = (a, b) if cy_a <= cy_b else (b, a)
+                    rtop, rbot = top["raw_text_bbox"], bot["raw_text_bbox"]
+                    rtop_y2 = rtop["y"] + rtop["h"]
+                    rbot_y1 = rbot["y"]
+                    # Chia đúng giữa vùng cọ nhau để 2 dòng áp sát liền mạch, 0px chồng lấn và giữ nguyên chiều ngang từng dòng
+                    mid_y = int(round((rtop_y2 + rbot_y1) / 2.0))
+                    min_top_y2 = top["y"] + 10
+                    max_bot_y1 = bot["y2"] - 10
+                    split_y = max(min_top_y2, min(max_bot_y1, mid_y))
+                    if top["y2"] > split_y or bot["y"] < split_y:
+                        top["y2"] = min(top["y2"], split_y)
+                        bot["y"] = max(bot["y"], split_y)
+                        top["overlap_resolved"] = True
+                        bot["overlap_resolved"] = True
                         any_fix = True
         if not any_fix:
             break
@@ -668,8 +704,9 @@ def compute_per_cue_boxes(
                 frame_h=frame_h,
                 pad_x=pad_x,
                 pad_y=pad_y,
-                min_gap_px=int(st.get("min_gap_px", 4)),
+                min_gap_px=int(st.get("min_gap_px", 2)),
                 max_merge_height_pct=float(st.get("max_merge_height_pct", 0.22)),
+                layout_mode=str(st.get("layout_mode", "row_by_row")),
             )
             if matched_boxes
             else []
@@ -698,7 +735,7 @@ def _load_font(font_family: str, size: int) -> ImageFont.FreeTypeFont | ImageFon
     for path in candidates:
         if path.exists():
             try:
-                return ImageFont.truetype(str(path), size=max(14, int(size)))
+                return ImageFont.truetype(str(path), size=max(8, int(size)))
             except Exception:
                 continue
     return ImageFont.load_default()
@@ -738,8 +775,47 @@ def _wrap_text_lines(
     return lines
 
 
+def _split_text_across_rows(text: str, row_boxes: list[dict[str, Any]]) -> list[str]:
+    """Chia câu tiếng Việt sang từng hộp dòng theo tỷ lệ chiều rộng từng dòng (giữ tự nhiên như chữ gốc)."""
+    clean = " ".join(str(text or "").split())
+    n = len(row_boxes)
+    if n == 0:
+        return []
+    if n == 1 or not clean:
+        return [clean] + [""] * (n - 1)
+
+    words = clean.split()
+    if len(words) <= 1:
+        return [clean] + [""] * (n - 1)
+
+    weights = [max(1.0, float(b.get("w") or 100)) for b in row_boxes]
+    total_w = sum(weights)
+    total_chars = sum(len(w) + 1 for w in words)
+
+    out: list[str] = []
+    w_idx = 0
+    for r_i in range(n):
+        if r_i == n - 1:
+            out.append(" ".join(words[w_idx:]))
+            break
+        target_chars = total_chars * (weights[r_i] / total_w)
+        chunk: list[str] = []
+        acc = 0
+        # Chừa ít nhất 1 từ cho các dòng phía sau nếu còn đủ từ
+        remaining_rows = n - 1 - r_i
+        while w_idx < len(words) - remaining_rows:
+            w = words[w_idx]
+            if chunk and (acc + len(w) + 1) > target_chars * 1.15:
+                break
+            chunk.append(w)
+            acc += len(w) + 1
+            w_idx += 1
+        out.append(" ".join(chunk))
+    return out
+
+
 def _build_proportional_placeholder(box: dict[str, Any], idx: int) -> str:
-    """Sinh chữ mẫu khớp đúng số dòng (line_count) & độ rộng hộp khi chưa dịch Gemini (tránh hộp 3-4 dòng chỉ có 1 dòng chữ)."""
+    """Sinh chữ mẫu khớp đúng số dòng (row_by_row: 1 dòng gọn theo bề rộng hộp)."""
     line_count = max(1, int(box.get("line_count", 1)))
     bw = int(box.get("w", 200))
     if line_count >= 2:
@@ -752,11 +828,13 @@ def _build_proportional_placeholder(box: dict[str, Any], idx: int) -> str:
         if bw < 320:
             sample_pool = [f"Dòng {i + 1} tiếng Việt" for i in range(6)]
         return "\n".join(sample_pool[i % len(sample_pool)] for i in range(line_count))
-    if bw < 190:
+    if bw < 160:
         return "Nhãn"
-    if bw < 320:
+    if bw < 280:
         return "Chữ Việt"
-    return "Phụ đề tiếng Việt" if idx == 0 else "Chữ tiếng Việt"
+    if bw < 440:
+        return "Phụ đề tiếng Việt" if idx == 0 else "Dòng chữ tiếng Việt"
+    return "Phụ đề tiếng Việt bám sát đúng dòng gốc" if idx == 0 else "Dòng nội dung tiếng Việt thay chữ gốc"
 
 
 def translate_ocr_covers(
@@ -765,13 +843,15 @@ def translate_ocr_covers(
     gemini_api_key: Optional[str] = None,
     gemini_model: str = "gemini-2.5-flash",
 ) -> list[dict[str, Any]]:
-    """Dịch chữ Trung OCR đọc được trong từng hộp sang tiếng Việt chuẩn độ dài tương ứng (chỉ dịch, không lọc)."""
+    """Dịch chữ Trung OCR theo ngữ cảnh liền mạch rồi phân bổ trả về ĐÚNG TỪNG DÒNG (row-by-row) khớp độ rộng từng hộp."""
     api_key = (gemini_api_key or os.getenv("GEMINI_API_KEY") or "").strip()
     need = [
         {
             "idx": i,
+            "y_px": int(c.get("y", 0)),
+            "width_px": int(c.get("w", 0)),
             "lines": max(1, int(c.get("line_count", 1))),
-            "text_zh": str(c.get("source_text") or "").strip()[:400],
+            "text_zh": str(c.get("source_text") or "").strip()[:300],
         }
         for i, c in enumerate(covers)
         if str(c.get("source_text") or "").strip() and not str(c.get("text_vi") or "").strip()
@@ -781,10 +861,14 @@ def translate_ocr_covers(
 
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent"
     prompt = (
-        "Dịch tự nhiên sang tiếng Việt từng đoạn chữ xuất hiện trên video Douyin sau.\n"
-        "- Giữ độ dài tương đương bản gốc: hộp có 1 dòng ngắn thì dịch thật gọn 1–3 từ; "
-        "hộp có 3–4 dòng (lines >= 2) thì dịch đầy đủ ý để hiển thị đủ 3–4 dòng trong hộp, không tóm tắt cụt lủn.\n"
-        '- Trả về DUY NHẤT JSON object dạng {"0": "<bản dịch>", "1": "<bản dịch>", ...}.\n'
+        "Dịch tự nhiên sang tiếng Việt các dòng chữ OCR xuất hiện trên màn hình video Douyin (xếp từ trên xuống dưới).\n"
+        "- Quy tắc ROW-BY-ROW: Nếu nhiều dòng xếp liền nhau (y_px sát nhau) tạo thành 1 câu/đoạn văn tiếng Trung liên tục, "
+        "hãy hiểu nghĩa CẢ ĐOẠN rồi chia câu tiếng Việt tự nhiên trả về đúng từng idx tương ứng!\n"
+        "- Độ dài mỗi dòng tiếng Việt phải TỶ LỆ THUẬN với width_px và độ dài text_zh của dòng đó: "
+        "dòng nào ngắn/hẹp (ví dụ đuôi câu cuối width_px nhỏ hoặc nút 2 chữ) chỉ viết thật gọn 1–3 từ; "
+        "dòng nào rộng thì viết 1 dòng đầy đặn tương đương.\n"
+        "- Mỗi mục có lines == 1 PHẢI là 1 dòng đơn (không chứa ký tự xuống dòng \\n).\n"
+        '- Trả về DUY NHẤT JSON object dạng {"0": "<dòng 0>", "1": "<dòng 1>", ...}.\n'
         f"Danh sách:\n{json.dumps(need, ensure_ascii=False)}"
     )
     try:
@@ -813,7 +897,10 @@ def translate_ocr_covers(
                     except (TypeError, ValueError):
                         continue
                     if 0 <= ci < len(covers) and str(v).strip():
-                        covers[ci]["text_vi"] = str(v).strip()
+                        val = str(v).strip()
+                        if int(covers[ci].get("line_count", 1)) == 1:
+                            val = " ".join(val.splitlines()).strip()
+                        covers[ci]["text_vi"] = val
     except Exception:
         pass
     return covers
@@ -827,23 +914,23 @@ def _draw_rounded_textbox_on_image(
     *,
     debug_outer_raw: bool = False,
 ) -> Image.Image:
-    """Vẽ hộp bo tròn nền trắng chữ đen đè SÁT VÁCH: tự căn đủ số dòng, co chữ xuống tới 8px để KHÔNG BAO GIỜ mất chữ."""
+    """Vẽ hộp bo tròn nền trắng chữ đen đè SÁT VÁCH từng dòng: ưu tiên 1 dòng gọn sắc nét (row_by_row), co mịn xuống 8px."""
     x1, y1, x2, y2 = int(box["x"]), int(box["y"]), int(box["x2"]), int(box["y2"])
     bw, bh = max(1, x2 - x1), max(1, y2 - y1)
-    radius = min(int(style.get("border_radius_px", 16)), bh // 2, bw // 2)
+    radius = min(int(style.get("border_radius_px", 12)), bh // 2, bw // 2)
 
     fill_rgba = _parse_rgba(str(style.get("bg_color") or "#FFFFFF"), float(style.get("bg_opacity", 1.0)))
     border_col = style.get("border_color")
     border_w = int(style.get("border_width") or 0)
     outline_rgba = _parse_rgba(str(border_col), 1.0) if border_col and border_w > 0 else None
 
-    # Vẽ trên canvas riêng đúng kích thước hộp (bw x bh) để chữ TUYỆT ĐỐI không tràn ra ngoài đè lên hộp kế bên
+    # Vẽ trên canvas riêng đúng kích thước hộp (bw x bh) để chữ TUYỆT ĐỐI không tràn ra ngoài đè lên dòng kế bên
     box_canvas = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
     draw = ImageDraw.Draw(box_canvas)
 
     draw.rounded_rectangle([0, 0, bw - 1, bh - 1], radius=radius, fill=fill_rgba, outline=outline_rgba, width=border_w)
 
-    # Nếu vẽ ảnh preview: chỉ kẻ 1 viền đỏ mảnh ở CHU VI NGOÀI của vùng chữ gốc (DƯỚI lớp chữ, KHÔNG cắt ngang mặt chữ!)
+    # Ảnh preview: kẻ 1 viền đỏ mảnh đúng chu vi ngoài vùng chữ gốc (DƯỚI lớp chữ, KHÔNG cắt ngang mặt chữ)
     if debug_outer_raw and isinstance(box.get("raw_text_bbox"), dict):
         rb = box["raw_text_bbox"]
         rx1 = max(0, int(rb["x"]) - x1)
@@ -856,36 +943,53 @@ def _draw_rounded_textbox_on_image(
     raw_str = str(text or "").strip()
     if raw_str:
         line_count = max(1, int(box.get("line_count", 1)))
-        inner_pad_x = max(4, min(14, bw // 12))
-        inner_pad_y = max(3, min(10, bh // 12))
-        inner_w = max(12, bw - 2 * inner_pad_x)
-        inner_h = max(10, bh - 2 * inner_pad_y)
+        inner_pad_x = max(4, min(12, bw // 12))
+        inner_pad_y = max(2, min(8, bh // 12))
+        inner_w = max(10, bw - 2 * inner_pad_x)
+        inner_h = max(8, bh - 2 * inner_pad_y)
 
         per_line_h = float(bh) / line_count
-        auto_start = max(12, min(72, int(round(per_line_h * 0.70))))
+        auto_start = max(10, min(72, int(round(per_line_h * 0.68))))
         font_size = int(style.get("font_size") or auto_start)
         font_family = str(style.get("font_family") or "BeVietnamPro-ExtraBold")
 
         chosen_font = _load_font(font_family, font_size)
         chosen_lines = [raw_str]
-        chosen_spacing = max(2, int(font_size * 0.22))
+        chosen_spacing = max(2, int(font_size * 0.20))
+        fitted = False
 
-        cur_size = font_size
-        while cur_size >= 8:
-            font = _load_font(font_family, cur_size)
-            lines = _wrap_text_lines(draw, raw_str, font, inner_w)
-            spacing = max(2, int(cur_size * 0.22))
-            line_bboxes = [draw.textbbox((0, 0), ln, font=font) for ln in lines]
-            max_lw = max((tb[2] - tb[0]) for tb in line_bboxes) if line_bboxes else 0
-            total_lh = (
-                sum((tb[3] - tb[1]) for tb in line_bboxes) + spacing * max(0, len(lines) - 1)
-                if line_bboxes
-                else 0
-            )
-            chosen_font, chosen_lines, chosen_spacing = font, lines, spacing
-            if max_lw <= inner_w and total_lh <= inner_h:
-                break
-            cur_size -= 2 if cur_size > 16 else 1
+        # Ưu tiên giữ ĐÚNG 1 DÒNG SẮC NÉT cho hộp row-by-row (line_count == 1) để nhìn tự nhiên như thay chữ gốc
+        if line_count == 1 and "\n" not in raw_str:
+            single_txt = " ".join(raw_str.split())
+            cur_size = font_size
+            while cur_size >= 8:
+                font = _load_font(font_family, cur_size)
+                tb = draw.textbbox((0, 0), single_txt, font=font)
+                lw, lh = tb[2] - tb[0], tb[3] - tb[1]
+                chosen_font, chosen_lines, chosen_spacing = font, [single_txt], 2
+                if lw <= inner_w and lh <= inner_h:
+                    fitted = True
+                    break
+                cur_size -= 2 if cur_size > 16 else 1
+
+        # Nếu là khối nhiều dòng hoặc 1 dòng quá dài kể cả ở 8px -> ngắt dòng vừa khít bên trong hộp
+        if not fitted:
+            cur_size = font_size
+            while cur_size >= 8:
+                font = _load_font(font_family, cur_size)
+                lines = _wrap_text_lines(draw, raw_str, font, inner_w)
+                spacing = max(2, int(cur_size * 0.20))
+                line_bboxes = [draw.textbbox((0, 0), ln, font=font) for ln in lines]
+                max_lw = max((tb[2] - tb[0]) for tb in line_bboxes) if line_bboxes else 0
+                total_lh = (
+                    sum((tb[3] - tb[1]) for tb in line_bboxes) + spacing * max(0, len(lines) - 1)
+                    if line_bboxes
+                    else 0
+                )
+                chosen_font, chosen_lines, chosen_spacing = font, lines, spacing
+                if max_lw <= inner_w and total_lh <= inner_h:
+                    break
+                cur_size -= 2 if cur_size > 16 else 1
 
         line_bboxes = [draw.textbbox((0, 0), ln, font=chosen_font) for ln in chosen_lines]
         line_heights = [tb[3] - tb[1] for tb in line_bboxes]
@@ -920,13 +1024,14 @@ def _draw_preview_image(
     gemini_api_key: Optional[str] = None,
     gemini_model: str = "gemini-2.5-flash",
 ) -> tuple[Path, list[dict[str, Any]]]:
-    """Ảnh duyệt trực quan: chống chồng lấn + dịch/khớp đủ số dòng chữ Việt + viền đỏ chỉ ôm chu vi ngoài (không cắt chữ)."""
+    """Ảnh duyệt trực quan: render ROW-BY-ROW từng dòng chữ cháy một hộp riêng sát vách + dịch ngữ cảnh liền mạch."""
     base = Image.open(sample_frame).convert("RGBA")
     frame_w, frame_h = base.size
     pad_x = int(style.get("pad_x", 8))
-    pad_y = int(style.get("pad_y", 6))
-    min_gap_px = int(style.get("min_gap_px", 4))
+    pad_y = int(style.get("pad_y", 4))
+    min_gap_px = int(style.get("min_gap_px", 2))
     max_merge_h_pct = float(style.get("max_merge_height_pct", 0.22))
+    layout_mode = str(style.get("layout_mode", "row_by_row"))
 
     red_covers = resolve_box_overlaps(
         filtered_boxes,
@@ -936,6 +1041,7 @@ def _draw_preview_image(
         pad_y=pad_y,
         min_gap_px=min_gap_px,
         max_merge_height_pct=max_merge_h_pct,
+        layout_mode=layout_mode,
     )
     if style.get("translate_preview", True):
         red_covers = translate_ocr_covers(
@@ -1098,11 +1204,11 @@ def render_masked_video(
                     png_path = tmp_dir / f"cue_{idx:03d}.png"
                     canvas = Image.new("RGBA", (frame_w, frame_h), (0, 0, 0, 0))
                     cue_boxes = cue.get("cover_boxes") or [cue["cover_box"]]
-                    # Vẽ tất cả các hộp không chồng nhau trong cue; chỉ ghi thoại tiếng Việt vào hộp chính (đầu tiên)
+                    # Chia câu tiếng Việt trải đều theo từng dòng row-by-row tỷ lệ với chiều rộng từng hộp
+                    row_texts = _split_text_across_rows(str(cue.get("text_vi") or ""), cue_boxes)
                     drawn = canvas
-                    for b_idx, cbox in enumerate(cue_boxes):
-                        txt = str(cue.get("text_vi") or "") if b_idx == 0 else ""
-                        drawn = _draw_rounded_textbox_on_image(drawn, cbox, txt, st)
+                    for cbox, rtxt in zip(cue_boxes, row_texts):
+                        drawn = _draw_rounded_textbox_on_image(drawn, cbox, rtxt, st)
                     drawn.save(png_path)
                     inputs.extend(["-i", str(png_path)])
                     out_label = f"[v{idx}]"
