@@ -279,25 +279,54 @@ def build_default_edit_spec(
         ocr_data.get("textbox_style") if isinstance(ocr_data.get("textbox_style"), dict) else None
     )
 
-    def _to_editable_box(raw_b: dict[str, Any]) -> dict[str, Any]:
+    def _to_editable_box(raw_b: dict[str, Any], *, extra_pad_x: int = 32, extra_pad_y: int = 10) -> dict[str, Any]:
         tb = _transform_box_to_canvas({**raw_b, "coord_space": "source"}, init_tf)
+        ow, oh = int(init_tf["out_w"]), int(init_tf["out_h"])
+        # Bù dư lề ngang & dọc trên khung 1080x1920 để che kín 100% viền/bóng chữ Trung hai bên
+        x1 = max(16, int(tb["x"]) - extra_pad_x)
+        x2 = min(ow - 16, int(tb["x2"]) + extra_pad_x)
+        y1 = max(0, int(tb["y"]) - extra_pad_y)
+        y2 = min(oh, int(tb["y2"]) + extra_pad_y)
         return {
             "enabled": True,
             "coord_space": "output",
-            "x": int(tb["x"]),
-            "y": int(tb["y"]),
-            "w": int(tb["w"]),
-            "h": int(tb["h"]),
-            "x2": int(tb["x2"]),
-            "y2": int(tb["y2"]),
-            "font_size": default_ocr_style.get("font_size", 36),
+            "x": x1,
+            "y": y1,
+            "w": max(80, x2 - x1),
+            "h": max(48, y2 - y1),
+            "font_size": int(default_ocr_style.get("font_size") or 36),
             "wrap": bool(default_ocr_style.get("wrap", False)),
             "auto_expand_width": bool(default_ocr_style.get("auto_expand_width", True)),
             "text_vi": str(raw_b.get("text_vi") or ""),
             "source_text": str(raw_b.get("source_text") or ""),
         }
 
-    # Gợi ý OCR ban đầu (biên tập chỉnh tay thoải mái x, y, w, h, font_size, wrap trên từng câu!)
+    def _merge_editable_boxes_to_one(boxes: list[dict[str, Any]]) -> dict[str, Any]:
+        """Gộp các mảnh OCR cùng 1 câu thành ĐÚNG 1 khung chữ duy nhất (tránh tách 1 câu thành 2 hộp 2 cỡ chữ)."""
+        if len(boxes) == 1:
+            return boxes[0]
+        # Ưu tiên giữ các mảnh nằm trên dải phụ đề chính (gần hộp rộng nhất) để tránh kéo hộp lên góc UI
+        primary = max(boxes, key=lambda b: int(b["w"]))
+        p_cy = primary["y"] + primary["h"] / 2.0
+        same_band = [
+            b for b in boxes
+            if abs((b["y"] + b["h"] / 2.0) - p_cy) <= max(140.0, primary["h"] * 2.4)
+        ] or [primary]
+        x1 = min(int(b["x"]) for b in same_band)
+        y1 = min(int(b["y"]) for b in same_band)
+        x2 = max(int(b["x"]) + int(b["w"]) for b in same_band)
+        y2 = max(int(b["y"]) + int(b["h"]) for b in same_band)
+        src_joined = " ".join(str(b.get("source_text") or "").strip() for b in same_band if str(b.get("source_text") or "").strip())
+        return {
+            **primary,
+            "x": x1,
+            "y": y1,
+            "w": max(80, x2 - x1),
+            "h": max(48, y2 - y1),
+            "source_text": src_joined,
+        }
+
+    # Gợi ý OCR ban đầu: luôn tạo ĐÚNG 1 hộp `cue["box"]` thống nhất cho mỗi câu (tắt bằng `box: null` hoặc `box.enabled: false`!)
     ocr_per_cue_raw = list(ocr_data.get("per_cue_boxes") or [])
     ocr_by_id = {c.get("id"): c for c in ocr_per_cue_raw}
     fallback_sub_zone = ocr_data.get("subtitle_zone_box") if isinstance(ocr_data.get("subtitle_zone_box"), dict) else None
@@ -311,18 +340,15 @@ def build_default_edit_spec(
         )
         if raw_list:
             editable_boxes = [_to_editable_box(b) for b in raw_list if isinstance(b, dict)]
-            if len(editable_boxes) == 1:
-                cue["box"] = editable_boxes[0]
-            elif editable_boxes:
-                cue["boxes"] = editable_boxes
+            if editable_boxes:
+                cue["box"] = _merge_editable_boxes_to_one(editable_boxes)
         elif fallback_sub_zone:
             cue["box"] = _to_editable_box(fallback_sub_zone)
         else:
             cue.setdefault("box", None)
 
-    editable_static_boxes = [
-        _to_editable_box(sb) for sb in (ocr_data.get("red_box_covers") or []) if isinstance(sb, dict)
-    ]
+    # Không bật sẵn static_boxes khi đã có cues[].box để tránh đè hộp tĩnh ngoài ý muốn khi tắt hộp từng câu
+    editable_static_boxes: list[dict[str, Any]] = []
 
     bgm_wav = bundle_dir / "bgm.wav"
     spec: dict[str, Any] = {
@@ -361,12 +387,12 @@ def build_default_edit_spec(
             "sfx_events": [],             # [{"at": 0.3, "sfx": "memes/vine_boom", "volume": 0.55}]
         },
         "ocr_mask": {
-            "enabled": True,              # OCR chỉ là gợi ý ban đầu; biên tập chỉnh tay từng hộp ở cues[].box hoặc static_boxes[]
+            "enabled": True,              # OCR chỉ là gợi ý ban đầu; biên tập chỉnh tay/tắt hẳn từng hộp ở cues[].box
             "mode": "auto",               # auto | custom | off
             "style": default_ocr_style,
             "static_boxes": editable_static_boxes,
             "per_cue_enabled": True,
-            "per_cue_boxes": ocr_per_cue_raw,
+            "per_cue_boxes": [],          # Hộp từng câu nằm trực tiếp tại cues[].box (1 nguồn sự thật duy nhất!)
         },
         "subtitles": {
             "enabled": True,
@@ -1245,12 +1271,17 @@ def render_studio_video(
         )
         out_w, out_h = int(tf["out_w"]), int(tf["out_h"])
 
-        # Nếu bật OCR auto mà chưa có boxes -> tự quét OCR row-by-row luôn!
+        # Nếu bật OCR auto mà chưa có bất kỳ cấu hình hộp nào (kể cả cues[].box) -> mới tự quét OCR!
         ocr_style = merge_textbox_style(ocr_cfg.get("style") if isinstance(ocr_cfg.get("style"), dict) else None)
         static_ocr_boxes = list(ocr_cfg.get("static_boxes") or [])
         per_cue_ocr = list(ocr_cfg.get("per_cue_boxes") or [])
+        spec_defines_cue_boxes = any(
+            any(k in c for k in ("box", "boxes", "hide_box", "box_enabled"))
+            for c in raw_cues
+            if isinstance(c, dict)
+        )
         if ocr_cfg.get("enabled", True) and str(ocr_cfg.get("mode") or "auto").lower() == "auto":
-            if not static_ocr_boxes and not per_cue_ocr:
+            if not static_ocr_boxes and not per_cue_ocr and not spec_defines_cue_boxes:
                 ocr_res = detect_burned_text_mask(
                     video_path=src_mp4,
                     out_dir=tmp_dir / "ocr_auto",
@@ -1383,23 +1414,28 @@ def render_studio_video(
                 }
             )
 
-        # 3. Ghép ảnh Overlay (Ưu tiên tuyệt đối hộp chỉnh tay của biên tập trên từng cue/static_boxes -> OCR chỉ là gợi ý!)
+        # 3. Ghép ảnh Overlay (cues[].box là NGUỒN SỰ THẬT DUY NHẤT khi đã khai báo — tắt là TẮT HẲN, không fallback OCR cũ!)
         overlays: list[tuple[Path, Optional[float], Optional[float]]] = []
         ocr_enabled = bool(ocr_cfg.get("enabled", True)) and str(ocr_cfg.get("mode") or "auto").lower() != "off"
-        has_manual_cue_boxes = any(
-            isinstance(c.get("box"), dict) or bool(c.get("boxes"))
-            for c in clean_cues
-        )
-        use_per_cue_ocr = ocr_enabled and (
-            has_manual_cue_boxes
-            or (bool(ocr_cfg.get("per_cue_enabled")) and any(isinstance(c.get("cover_box"), dict) for c in per_cue_ocr))
+        per_cue_enabled_flag = bool(ocr_cfg.get("per_cue_enabled", True))
+        use_per_cue_ocr = ocr_enabled and per_cue_enabled_flag and (
+            spec_defines_cue_boxes
+            or any(isinstance(c.get("cover_box"), dict) or bool(c.get("cover_boxes")) for c in per_cue_ocr)
         )
 
-        # Lớp tĩnh (toàn video): chỉ vẽ các static_box còn bật (enabled != False)
+        # Lớp tĩnh (toàn video): chỉ vẽ static_boxes khi biên tập bật tường minh (enabled != False) và không dùng per-cue hoặc mode=custom
         static_canvas = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
         has_static_draw = False
         scaled_static_ocr: list[dict[str, Any]] = []
-        if ocr_enabled and static_ocr_boxes and (not use_per_cue_ocr or str(ocr_cfg.get("mode") or "").lower() == "custom"):
+        allow_static_boxes = (
+            ocr_enabled
+            and bool(static_ocr_boxes)
+            and (
+                str(ocr_cfg.get("mode") or "").lower() == "custom"
+                or (not spec_defines_cue_boxes and not use_per_cue_ocr)
+            )
+        )
+        if allow_static_boxes:
             for sb in static_ocr_boxes:
                 if not isinstance(sb, dict) or sb.get("enabled") is False:
                     continue
@@ -1422,10 +1458,35 @@ def render_studio_video(
             static_canvas.save(static_png)
             overlays.append((static_png, None, None))
 
-        # Lớp động từng câu: Ưu tiên tuyệt đối cue["box"]/cue["boxes"] do biên tập chỉnh tay -> fallback OCR gợi ý
+        def _merge_canvas_boxes_to_single(boxes: list[dict[str, Any]], *, pad_x: int = 32, pad_y: int = 10) -> dict[str, Any]:
+            """Gộp nhiều mảnh hộp OCR trên cùng dải thành 1 hộp duy nhất + bù lề che kín chữ Trung 2 bên."""
+            primary = max(boxes, key=lambda b: int(b["w"]))
+            p_cy = primary["y"] + primary["h"] / 2.0
+            same_band = [
+                b for b in boxes
+                if abs((b["y"] + b["h"] / 2.0) - p_cy) <= max(140.0, primary["h"] * 2.4)
+            ] or [primary]
+            x1 = max(16, min(int(b["x"]) for b in same_band) - pad_x)
+            y1 = max(0, min(int(b["y"]) for b in same_band) - pad_y)
+            x2 = min(out_w - 16, max(int(b["x2"]) for b in same_band) + pad_x)
+            y2 = min(out_h, max(int(b["y2"]) for b in same_band) + pad_y)
+            return {
+                **primary,
+                "coord_space": "output",
+                "x": x1,
+                "y": y1,
+                "x2": x2,
+                "y2": y2,
+                "w": max(80, x2 - x1),
+                "h": max(48, y2 - y1),
+                "line_count": 1,
+            }
+
+        # Lớp động từng câu: tắt bằng hide_box=true / box_enabled=false / box=null / box.enabled=false / boxes=[] -> TẮT HẲN!
         ocr_cue_by_id = {c.get("id"): c for c in per_cue_ocr}
         sub_enabled = bool(sub_cfg.get("enabled", True))
         avoid_dup = bool(sub_cfg.get("avoid_duplicate_when_ocr_active", True))
+        cue_boxes_drawn = 0
 
         for idx, cue in enumerate(clean_cues):
             t0 = max(0.0, float(cue["start"]))
@@ -1438,36 +1499,53 @@ def render_studio_video(
             active_ocr_boxes: list[dict[str, Any]] = list(scaled_static_ocr)
             ocr_printed_text = False
 
-            if use_per_cue_ocr and not cue.get("hide_box"):
-                manual_raw: list[dict[str, Any]] = []
-                if isinstance(cue.get("boxes"), list) and cue["boxes"]:
-                    manual_raw = [b for b in cue["boxes"] if isinstance(b, dict) and b.get("enabled") is not False]
-                elif isinstance(cue.get("box"), dict) and cue["box"].get("enabled") is not False:
-                    manual_raw = [cue["box"]]
+            cue_explicitly_disabled = (
+                bool(cue.get("hide_box"))
+                or cue.get("box_enabled") is False
+                or ("box" in cue and (cue["box"] is None or (isinstance(cue["box"], dict) and cue["box"].get("enabled") is False)))
+                or ("boxes" in cue and (not isinstance(cue["boxes"], list) or len(cue["boxes"]) == 0))
+            )
 
-                if manual_raw:
-                    # Hộp chỉnh tay (mặc định coord_space='output' nếu biên tập không ghi)
+            if use_per_cue_ocr and not cue_explicitly_disabled:
+                scaled_cboxes: list[dict[str, Any]] = []
+                if "boxes" in cue:
+                    manual_list = [b for b in (cue["boxes"] or []) if isinstance(b, dict) and b.get("enabled") is not False]
                     scaled_cboxes = [
                         _transform_box_to_canvas(
                             {**mb, "coord_space": mb.get("coord_space") or ("pct" if ("x_pct" in mb and "x" not in mb) else "output")},
                             tf,
                         )
-                        for mb in manual_raw
+                        for mb in manual_list
                     ]
-                else:
+                elif "box" in cue:
+                    mb = cue["box"]
+                    if isinstance(mb, dict) and mb.get("enabled") is not False:
+                        scaled_cboxes = [
+                            _transform_box_to_canvas(
+                                {**mb, "coord_space": mb.get("coord_space") or ("pct" if ("x_pct" in mb and "x" not in mb) else "output")},
+                                tf,
+                            )
+                        ]
+                elif not spec_defines_cue_boxes:
+                    # Chỉ fallback OCR cũ khi edit_spec hoàn toàn chưa có cấu hình cues[].box; và luôn gộp thành ĐÚNG 1 hộp!
                     matched_ocr = ocr_cue_by_id.get(cue.get("id")) or (per_cue_ocr[idx] if idx < len(per_cue_ocr) else None)
                     raw_cboxes = (
                         (matched_ocr.get("cover_boxes") or ([matched_ocr["cover_box"]] if matched_ocr.get("cover_box") else []))
                         if isinstance(matched_ocr, dict)
                         else []
                     )
-                    scaled_cboxes = [
+                    converted = [
                         _transform_box_to_canvas({**cb, "coord_space": cb.get("coord_space") or "source"}, tf)
                         for cb in raw_cboxes
                         if isinstance(cb, dict)
                     ]
+                    if converted:
+                        scaled_cboxes = [_merge_canvas_boxes_to_single(converted)]
 
                 if scaled_cboxes:
+                    # Nếu người dùng đặt wrap=False mà có nhiều mảnh chưa gộp -> gộp thành 1 khung duy nhất (1 cỡ chữ cố định!)
+                    if len(scaled_cboxes) > 1 and ocr_style.get("wrap") is False and "boxes" not in cue:
+                        scaled_cboxes = [_merge_canvas_boxes_to_single(scaled_cboxes, pad_x=0, pad_y=0)]
                     if len(scaled_cboxes) == 1:
                         row_texts = [str(scaled_cboxes[0].get("text_vi") or txt)]
                     else:
@@ -1477,6 +1555,7 @@ def render_studio_video(
                         ]
                     for cb, rtxt in zip(scaled_cboxes, row_texts):
                         cue_canvas = _draw_rounded_textbox_on_image(cue_canvas, cb, rtxt, ocr_style)
+                        cue_boxes_drawn += 1
                     active_ocr_boxes.extend(scaled_cboxes)
                     drew_any = True
                     ocr_printed_text = bool(any(r.strip() for r in row_texts))
@@ -1624,7 +1703,9 @@ def render_studio_video(
                 "misses": tts_cache_misses,
                 "cache_dir": str(tts_cache_dir) if tts_cache_dir else None,
             },
-            "ocr_boxes_applied": len(scaled_static_ocr) + (len(per_cue_ocr) if use_per_cue_ocr else 0),
+            "ocr_boxes_applied": len(scaled_static_ocr) + cue_boxes_drawn,
+            "static_boxes_drawn": len(scaled_static_ocr),
+            "cue_boxes_drawn": cue_boxes_drawn,
             "audio_ducking": duck_on,
             "extra_bgm": str(extra_bgm_path.name) if extra_bgm_path else None,
             "sfx_count": len(sfx_events),

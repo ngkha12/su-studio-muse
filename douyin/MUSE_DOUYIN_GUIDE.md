@@ -349,9 +349,10 @@ Phòng Studio Edit nhận 1 file **`edit_spec.json`** duy nhất và xuất ra *
   - `bgm_track`: chọn tên từ `studio-catalog` (gợi ý: `wii_shop_chill_story` cho vlog đời sống/nấu ăn, `fluffing_a_duck` / `monkeys_spinning_monkeys` cho clip chó mèo hài, `sneaky_snitch` cho dọn nhà/unbox bất ngờ).
   - `sfx_events`: chèn SFX theo giây từ `assets/sfx/` (ví dụ `[{"at": 0.2, "sfx": "transitions/whoosh", "volume": 0.5}]`), hoặc gắn trực tiếp `sfx` vào từng phần tử trong `cues[]`.
 - **`ocr_mask` & chỉnh tay từng textbox trong `cues[i].box` (OCR chỉ là gợi ý ban đầu!):**
-  - Khi chạy `studio-init`, toàn bộ tọa độ gợi ý từ `ocr_mask.json` được quy đổi sẵn sang tọa độ đầu ra **`1080×1920` (`coord_space: "output"`)** và điền sẵn vào từng `cues[i].box` (hoặc `ocr_mask.static_boxes[]`).
-  - Muse AI / biên tập **toàn quyền chỉnh tay từng hộp**: vị trí (`x`, `y` hoặc `x_pct`, `y_pct`), kích thước (`w`, `h` hoặc `w_pct`, `h_pct`), **cỡ chữ cố định (`font_size: 36`)**, **bật/tắt xuống dòng (`wrap: false` / `true`)**, tự mở rộng ngang (`auto_expand_width: true`), màu nền/chữ, hoặc tắt riêng hộp của câu đó (`"hide_box": true` hoặc `"enabled": false`).
-  - Mỗi lần sửa xong chỉ cần chạy lại `studio-render` trực tiếp từ `source.mp4` + `bgm.wav` đã tải sẵn (**0 req TikHub, không cần tải hay chạy lại Tầng 4**).
+  - Khi chạy `studio-init`, toàn bộ gợi ý từ `ocr_mask.json` được gộp thành **ĐÚNG 1 hộp duy nhất cho mỗi câu** (`cues[i].box`) ở tọa độ đầu ra **`1080×1920` (`coord_space: "output"`)** kèm bù dư lề ngang `±32px` để che kín chữ Trung gốc hai bên.
+  - **Tắt hẳn hộp chữ của bất kỳ câu nào:** chỉ cần đặt 1 trong các cách `"box": null`, `"box": {"enabled": false}`, `"hide_box": true`, `"box_enabled": false`, hoặc xóa luôn khóa `"box"` (hoặc tắt toàn bộ bằng `"ocr_mask": {"enabled": false}` / `--no-ocr`) — hệ thống **TUYỆT ĐỐI không fallback vẽ lại OCR cũ**.
+  - **Chỉnh tay khi bật:** chỉnh trực tiếp `x`, `y`, `w`, `h`, **`font_size` cố định** (mặc định `36`), **`wrap: false`** (giữ đúng 1 khung 1 dòng, tự mở rộng bề rộng hộp tới 96% màn hình mà không co nhảy cỡ chữ), `auto_expand_width: true`, màu nền/chữ.
+  - Mỗi lần sửa xong chỉ cần chạy lại `studio-render` trực tiếp từ `source.mp4` + `bgm.wav` + `tts_cache/` đã lưu sẵn (**0 req TikHub, 0 gọi lại TTS, không cần chạy lại Tầng 4**).
   - Bản gửi Telegram (`--send-telegram` / `preview-send`) tự nén mạnh sang `540×960` (`setsar=1`, truyền đủ `width`, `height`, `duration`) để **giữ chuẩn 100% khung hình 9:16** (file full HD `1080×1920` vẫn giữ nguyên vẹn trên đĩa).
 - **`subtitles`**:
   - `style`: `"pill"` (bo tròn nền trắng chữ đen đồng bộ với hộp OCR) · `"stroke"` (chữ trắng viền đen TikTok) · `"box_dark"` (nền tối chữ trắng).

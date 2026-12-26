@@ -944,35 +944,44 @@ def _draw_rounded_textbox_on_image(
 
     raw_str = str(text or "").strip()
     line_count = max(1, int(box.get("line_count", 1)))
-    allow_wrap = bool(eff.get("wrap", False)) or (line_count >= 2) or ("\n" in raw_str)
+    # Tôn trọng tuyệt đối wrap=False khi biên tập tắt xuống dòng (không tự bật lại do line_count cũ từ OCR!)
+    if "wrap" in box and box["wrap"] is not None:
+        allow_wrap = bool(box["wrap"])
+    elif "wrap" in eff and eff["wrap"] is not None:
+        allow_wrap = bool(eff["wrap"])
+    else:
+        allow_wrap = (line_count >= 2) or ("\n" in raw_str)
+    if not allow_wrap:
+        raw_str = " ".join(raw_str.split())
     auto_expand_w = bool(eff.get("auto_expand_width", True))
     fixed_sz_raw = eff.get("font_size")
-    per_line_h = float(bh) / line_count
+    per_line_h = float(bh) / (line_count if allow_wrap else 1)
     target_font_size = int(fixed_sz_raw) if fixed_sz_raw is not None else max(12, min(72, int(round(per_line_h * 0.66))))
     font_family = str(eff.get("font_family") or "BeVietnamPro-ExtraBold")
 
-    # Nếu giữ cố định cỡ chữ & không xuống dòng -> tự mở rộng bề rộng hộp (vẫn ôm kín 100% chữ Trung gốc!)
+    # Nếu giữ cố định cỡ chữ & không xuống dòng -> mở rộng bề rộng/cao hộp để GIỮ ĐÚNG cỡ chữ cố định và che kín 100% chữ gốc
     probe_draw = ImageDraw.Draw(Image.new("RGBA", (16, 16), (0, 0, 0, 0)))
     if raw_str and not allow_wrap and auto_expand_w:
         single_probe = " ".join(raw_str.split())
         probe_font = _load_font(font_family, target_font_size)
         ptb = probe_draw.textbbox((0, 0), single_probe, font=probe_font)
-        need_w = int(math.ceil((ptb[2] - ptb[0]) + max(28, target_font_size)))
-        need_h = int(math.ceil((ptb[3] - ptb[1]) + max(16, int(target_font_size * 0.42))))
-        max_w_cap = int(round(frame_w * 0.92))
+        # Bù dư lề ngang 2 bên để text không bị ép co font khi đã tính inner_pad_x
+        need_w = int(math.ceil((ptb[2] - ptb[0]) + max(44, int(target_font_size * 1.25))))
+        need_h = int(math.ceil((ptb[3] - ptb[1]) + max(24, int(target_font_size * 0.65))))
+        margin = max(16, int(round(frame_w * 0.02)))
+        max_w_cap = max(bw, frame_w - 2 * margin)
         if need_w > bw:
             new_bw = min(max_w_cap, need_w)
             cx = (x1 + x2) / 2.0
             nx1 = int(round(cx - new_bw / 2.0))
             nx2 = nx1 + new_bw
-            margin = max(16, int(round(frame_w * 0.04)))
             if nx1 < margin:
                 nx1 = margin
                 nx2 = min(frame_w - margin, nx1 + new_bw)
             elif nx2 > frame_w - margin:
                 nx2 = frame_w - margin
                 nx1 = max(margin, nx2 - new_bw)
-            # Đảm bảo không bao giờ thu hẹp hơn khung chữ gốc ban đầu
+            # Đảm bảo tuyệt đối không bao giờ thu hẹp hơn khung chữ gốc ban đầu
             x1 = min(x1, nx1)
             x2 = max(x2, nx2)
             bw = max(1, x2 - x1)

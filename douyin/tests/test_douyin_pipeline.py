@@ -1040,6 +1040,82 @@ class DouyinPipelineTest(unittest.TestCase):
             self.assertFalse(hit4)
             self.assertEqual(len(calls), 3)
 
+    def test_studio_cue_box_disable_and_single_uniform_box(self) -> None:
+        import subprocess
+        from douyin.src.studio_editor import build_default_edit_spec, render_studio_video
+
+        bundle_dir = Path(self._tmp.name) / "textbox_bugfix_bundle"
+        bundle_dir.mkdir(parents=True, exist_ok=True)
+        src_mp4 = bundle_dir / "source.mp4"
+        subprocess.run(
+            [
+                "ffmpeg", "-y",
+                "-f", "lavfi", "-i", "color=c=0x112233:s=720x1280:d=2:r=30",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                str(src_mp4),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+
+        # Giả lập ocr_mask.json bị tách 2 mảnh hộp cho cùng 1 câu (lỗi cũ tách 1 câu -> 2 hộp 2 cỡ chữ)
+        (bundle_dir / "ocr_mask.json").write_text(
+            json.dumps(
+                {
+                    "per_cue_boxes": [
+                        {
+                            "id": 1,
+                            "cover_boxes": [
+                                {"x": 80, "y": 950, "x2": 320, "y2": 1000, "w": 240, "h": 50, "source_text": "今天卖"},
+                                {"x": 330, "y": 955, "x2": 640, "y2": 1005, "w": 310, "h": 50, "source_text": "牛肉饭"},
+                            ],
+                        }
+                    ],
+                    "red_box_covers": [
+                        {"x": 80, "y": 950, "x2": 640, "y2": 1005, "w": 560, "h": 55, "source_text": "今天卖牛肉饭"}
+                    ],
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        (bundle_dir / "script_vi.srt").write_text(
+            "1\n00:00:00,100 --> 00:00:01,000\nHôm nay bán cơm bò kho ngoài chợ\n\n"
+            "2\n00:00:01,050 --> 00:00:01,900\nCâu thứ hai cần tắt hẳn hộp chữ\n",
+            encoding="utf-8",
+        )
+
+        # 1. build_default_edit_spec PHẢI gộp 2 mảnh OCR thành ĐÚNG 1 hộp cue["box"] + bù lề che kín 2 bên
+        spec = build_default_edit_spec(bundle_dir=bundle_dir, video_path=src_mp4, target_label="DY-BOXFIX")
+        self.assertIn("box", spec["cues"][0])
+        self.assertNotIn("boxes", spec["cues"][0])
+        self.assertGreaterEqual(spec["cues"][0]["box"]["w"], 840)  # (640-80)*1.5 = 840 + 64px lề che kín hai bên
+        self.assertEqual(spec["ocr_mask"]["per_cue_boxes"], [])
+        self.assertEqual(spec["ocr_mask"]["static_boxes"], [])
+
+        # 2. Tắt phụ đề + tắt hẳn hộp câu 2 bằng box.enabled=False -> chỉ vẽ ĐÚNG 1 hộp cho câu 1, câu 2 = 0 hộp!
+        spec["voice"]["mode"] = "no_tts"
+        spec["subtitles"]["enabled"] = False
+        spec["cues"][1]["box"] = {"enabled": False, "coord_space": "output", "x": 100, "y": 1400, "w": 800, "h": 70}
+        # Kể cả nếu ocr_mask.per_cue_boxes còn sót dữ liệu cũ, render vẫn TUYỆT ĐỐI không fallback vẽ lại!
+        spec["ocr_mask"]["per_cue_boxes"] = [
+            {"id": 2, "cover_box": {"x": 80, "y": 950, "x2": 640, "y2": 1005, "w": 560, "h": 55}}
+        ]
+        m1 = render_studio_video(spec, out_mp4=bundle_dir / "out1.mp4", work_dir=bundle_dir)
+        self.assertEqual(m1["cue_boxes_drawn"], 1)
+        self.assertEqual(m1["static_boxes_drawn"], 0)
+        self.assertEqual(m1["ocr_boxes_applied"], 1)
+
+        # 3. Tắt hẳn TẤT CẢ các hộp (box=None + box.enabled=False) -> vẽ 0 hộp, không tự quét OCR lại hay hiện static_boxes!
+        spec["cues"][0]["box"] = None
+        spec["cues"][1]["hide_box"] = True
+        m2 = render_studio_video(spec, out_mp4=bundle_dir / "out2.mp4", work_dir=bundle_dir)
+        self.assertEqual(m2["cue_boxes_drawn"], 0)
+        self.assertEqual(m2["static_boxes_drawn"], 0)
+        self.assertEqual(m2["ocr_boxes_applied"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
