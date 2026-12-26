@@ -18,9 +18,9 @@
 |---|---|---|---|
 | **Tầng 1 · Thu thập** | Kéo tập mới hoặc đào tập cũ (`--older`) / tập hot nhất (`--sort-hot`) từ **15 kênh tủ đã ghim sẵn `sec_user_id`** (1 req/kênh = tối đa **20 video**) | `TikHubClient` (`api.tikhub.io`) + `channel_cursors.json` + cầu chì chống đốt budget | Memory / API |
 | **Tầng 2 · Kho & Dịch** | Lưu raw gốc + **dịch 100% tiêu đề tiếng Việt vào `summary_vi`** để đọc trên Dashboard & Telegram | `douyin/src/analyzer.py` | **Supabase** (`douyin_videos`, `douyin_snapshots`, `douyin_crawl_runs`, `douyin_viral_board`) |
-| **Tầng 3 · Duyệt 1 chạm** | Đẩy thẻ xem nhanh kèm nút **`✅ Duyệt làm` / `⏭️ Bỏ qua`** lên Telegram; chỉ tải MP4 gốc không watermark sau khi được duyệt (`lazy_download_after_approval: true`) | `telegram_approval.py` + `douyin_client.py` | `douyin/workspace/inbox/` + Telegram |
+| **Tầng 3 · Kho & Điều phối (Phương án A)** | **Quét im lặng vào Supabase (`send_telegram_on_crawl: false`), KHÔNG spam thẻ Telegram.** Chủ kênh theo dõi tại **Tab Douyin** trên Su Studio Dashboard rồi gọi Muse bốc video theo chủ đề/kênh bằng `cli.py pick` (0 req TikHub); chỉ tải MP4 gốc sau khi có lệnh dựng | `cli.py pick` + `douyin_client.py` + Su Studio Tab Douyin | `douyin/workspace/inbox/` + Supabase |
 | **Tầng 4 · Tiền kỳ 0đ** | Tách nhạc nền `bgm.wav` (`Demucs` nếu có), bóc thoại (`Groq Whisper`), dịch 3 lượt nén câu (`Gemini`) → `script_vi.srt`, quét **OCR row-by-row** → `ocr_mask.json` & `ocr_mask_preview.jpg`, cắt tập dài (`split`) | `predub.py` + `ocr_mask.py` | `douyin/workspace/ready_for_dub/<DY-CODE>/` |
-| **Tầng 5 · Phòng Studio Edit** | **Phòng dựng chuyên biệt cho Muse AI**: giữ video gốc sạch không watermark, che chữ cháy OCR row-by-row, **6 giọng đọc tiếng Việt giống Threads**, đồng bộ thoại khớp từng câu, Auto-Ducking BGM + SFX + `-14 LUFS`, xuất MP4 `1080×1920` gửi Telegram | `studio_editor.py` (`studio-catalog`, `studio-init`, `studio-render`) | `douyin/workspace/done/<DY-CODE>_final.mp4` |
+| **Tầng 5 · Phòng Studio Edit** | **Phòng dựng chuyên biệt cho Muse AI**: giữ video gốc sạch không watermark, che chữ cháy OCR row-by-row (chỉnh tay từng hộp trong `cues[i].box`), **6 giọng đọc tiếng Việt giống Threads**, Auto-Ducking BGM + SFX + `-14 LUFS`, **tự động cập nhật `status=preview_sent` lên Supabase (đếm KPI Đã render)** và nén chuẩn `9:16` gửi Telegram | `studio_editor.py` (`studio-catalog`, `studio-init`, `studio-render`) | `douyin/workspace/done/<DY-CODE>_final.mp4` |
 
 ---
 
@@ -66,25 +66,30 @@ Toàn bộ 15 kênh đã ghim sẵn `sec_user_id` trong file cấu hình — **t
 
 ---
 
-### 4.2. Kéo video từ kênh tủ (`crawl` & `run-slot`)
+### 4.2. Kéo video im lặng vào kho Supabase (`crawl`) & Bốc video theo lệnh (`pick`)
+
+> **Phương án A (Mặc định):** `crawl` kéo video và dịch tiêu đề tiếng Việt vào Supabase **im lặng (`send_telegram: false`)**, tuyệt đối không spam thẻ đề xuất lên Telegram. Khi chủ kênh yêu cầu dựng theo chủ đề (`food` / `life_aff` / `pets`) hoặc tên kênh cụ thể, Muse dùng `cli.py pick` (**0 request TikHub**) để bốc đúng tập rồi chạy Tầng 4 → Tầng 5.
 
 ```sh
-# Kéo tối đa 20 video/kênh cho TẤT CẢ 15 kênh trong manifest (đúng 15 request):
+# 1. Kéo im lặng tối đa 20 video/kênh cho TẤT CẢ 15 kênh vào kho Supabase (15 request, 0 spam Telegram):
 .venv/bin/python -m douyin.src.cli \
-  --config-json '{"daily_max_requests":30,"run_max_requests":15,"top_n":10,"preview_mode":"card","send_telegram":true}' \
+  --config-json '{"daily_max_requests":30,"run_max_requests":15,"send_telegram":false}' \
   crawl --slot all --count 20
 
-# Kéo riêng 1 nhóm (5 kênh = 5 request):
-.venv/bin/python -m douyin.src.cli crawl --slot noon --count 20 --send-review
+# 2. Bốc ngay 1 tập mới nhất chưa render theo CHỦ ĐỀ hoặc TÊN KÊNH (0 request TikHub!):
+.venv/bin/python -m douyin.src.cli pick --cluster food --limit 1 --approve
+.venv/bin/python -m douyin.src.cli pick --channel "Cơm bò kho thị trấn" --limit 1 --approve
+# Bốc cả tập đang gắn nhãn `rejected` trong kho nếu chủ kênh yêu cầu đích danh:
+.venv/bin/python -m douyin.src.cli pick --cluster pets --include-rejected --limit 1 --approve
 
-# Đào tập CŨ HƠN của 1 kênh bằng max_cursor đã lưu (1 request = 20 tập cũ tiếp theo!):
+# 3. Đào tập CŨ HƠN của 1 kênh bằng max_cursor đã lưu (1 request = 20 tập cũ tiếp theo!):
 .venv/bin/python -m douyin.src.cli \
-  --config-json '{"billboards":["channels"],"channel_names":["小李26号早上9点家乡红薯粉条年货节"],"run_max_requests":1,"top_n":8,"preview_mode":"card","send_telegram":true}' \
+  --config-json '{"billboards":["channels"],"channel_names":["小李26号早上9点家乡红薯粉条年货节"],"run_max_requests":1,"send_telegram":false}' \
   crawl --older --count 20
 
-# Kéo 20 tập HOT NHẤT MỌI THỜI ĐẠI của 1 kênh (sort_type=1, 1 request):
+# 4. Kéo 20 tập HOT NHẤT MỌI THỜI ĐẠI của 1 kênh (sort_type=1, 1 request):
 .venv/bin/python -m douyin.src.cli \
-  --config-json '{"billboards":["channels"],"channel_names":["小罗下班再挣二百元"],"run_max_requests":1,"top_n":8,"preview_mode":"card","send_telegram":true}' \
+  --config-json '{"billboards":["channels"],"channel_names":["小罗下班再挣二百元"],"run_max_requests":1,"send_telegram":false}' \
   crawl --sort-hot --count 20
 ```
 

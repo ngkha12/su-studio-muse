@@ -443,10 +443,11 @@ def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dic
         shortlisted = refreshed
 
     send_tg_override = overrides.get("send_telegram")
+    default_send_tg = bool(short_cfg.get("send_telegram_on_crawl", False))
     send_review = (
         bool(send_tg_override)
         if send_tg_override is not None
-        else bool(getattr(args, "send_review", False))
+        else (True if getattr(args, "send_review", False) else default_send_tg)
     )
     tg_result: Optional[dict[str, Any]] = None
     if send_review and shortlisted:
@@ -465,7 +466,10 @@ def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dic
         status=run_status,
         videos_seen=len(seen_map),
         shortlisted_count=len(shortlisted),
-        notes=f"slot={run_label}; windows={windows}; hot={hot_saved}; dl={len(downloaded_codes)}; mode={preview_mode}",
+        notes=(
+            f"slot={run_label}; req={client.run_requests_used}; "
+            f"windows={windows}; hot={hot_saved}; dl={len(downloaded_codes)}; mode={preview_mode}"
+        ),
     )
 
     return {
@@ -949,15 +953,88 @@ def cmd_studio_render(args: argparse.Namespace, settings: DouyinSettings, overri
     )
     manifest["spec_path"] = str(spec_path)
 
-    if args.send_telegram:
+    # Tự động đánh dấu "Đã render" trên Supabase (status='preview_sent') để Dashboard tự cập nhật không cần Muse ghi tay!
+    if rec:
         store = build_store(settings)
+        cur_status = str(rec.get("status") or "")
+        if cur_status != "published":
+            store.update_video_fields(str(rec["aweme_id"]), {"status": "preview_sent"})
+        manifest["supabase_status"] = "published" if cur_status == "published" else "preview_sent"
+
+    if args.send_telegram:
         tg_rec = rec or {"short_code": label, "title": (spec.get("header_banner") or {}).get("title") or label}
         send_preview_video(out_mp4, tg_rec, settings, note=args.note or "Thành phẩm từ Phòng Studio Edit")
-        if rec:
-            store.update_video_fields(str(rec["aweme_id"]), {"status": "preview_sent"})
         manifest["telegram_sent"] = True
 
     return manifest
+
+
+def cmd_pick(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
+    """Phương án A: Bốc nhanh video mới nhất chưa render theo Chủ đề (--cluster) hoặc Kênh (--channel) từ kho Supabase (0 req TikHub!)."""
+    store = build_store(settings)
+    cluster_filter = str(args.cluster or "").strip().lower()
+    channel_filter = str(args.channel or "").strip().lower()
+    channels_cfg = list(settings.channels_cfg.get("channels") or [])
+
+    matched_uids: set[str] = set()
+    matched_names: set[str] = set()
+    for ch in channels_cfg:
+        ch_cluster = str(ch.get("cluster") or "").strip().lower()
+        ch_name = str(ch.get("name") or "").strip()
+        ch_vi = str(ch.get("name_vi") or "").strip()
+        ch_uid = str(ch.get("sec_user_id") or "").strip()
+        if cluster_filter and ch_cluster != cluster_filter:
+            continue
+        if channel_filter and not (
+            channel_filter in ch_name.lower()
+            or channel_filter in ch_vi.lower()
+            or channel_filter == ch_uid.lower()
+        ):
+            continue
+        if ch_uid:
+            matched_uids.add(ch_uid)
+        if ch_name:
+            matched_names.add(ch_name.lower())
+
+    statuses = ["discovered", "shortlisted", "awaiting_review", "approved", "predub_ready"]
+    if args.include_rejected:
+        statuses.append("rejected")
+    rows = store.list_videos(statuses=statuses, limit=300)
+
+    candidates: list[dict[str, Any]] = []
+    for r in rows:
+        uid = str(r.get("author_sec_uid") or r.get("source_query") or "").strip()
+        aname = str(r.get("author_name") or "").strip().lower()
+        if (cluster_filter or channel_filter) and not (uid in matched_uids or aname in matched_names):
+            continue
+        candidates.append(r)
+
+    candidates.sort(key=lambda x: str(x.get("published_at") or x.get("first_seen_at") or ""), reverse=True)
+    picked = candidates[: max(1, int(args.limit or 1))]
+    if args.approve:
+        for item in picked:
+            store.update_video_fields(str(item["aweme_id"]), {"status": "approved"})
+            item["status"] = "approved"
+
+    return {
+        "cluster": cluster_filter or "all",
+        "channel": channel_filter or "all",
+        "include_rejected": bool(args.include_rejected),
+        "picked_count": len(picked),
+        "videos": [
+            {
+                "short_code": v.get("short_code"),
+                "aweme_id": v.get("aweme_id"),
+                "author_name": v.get("author_name"),
+                "summary_vi": v.get("summary_vi") or v.get("title"),
+                "duration_seconds": v.get("duration_seconds"),
+                "published_at": v.get("published_at"),
+                "status": v.get("status"),
+                "share_url": v.get("share_url"),
+            }
+            for v in picked
+        ],
+    }
 
 
 def cmd_clear_stale(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
@@ -1005,7 +1082,7 @@ def cmd_run_slot(args: argparse.Namespace, settings: DouyinSettings, overrides: 
             window=None,
             limit=None,
             download_shortlist=False,
-            send_review=not args.no_telegram,
+            send_review=bool(getattr(args, "send_review", False)) and not args.no_telegram,
         ),
         settings,
         overrides,
@@ -1062,6 +1139,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_sl = sub.add_parser("run-slot", help="Chạy trọn 1 đợt: xử lý video đã duyệt (run-approved) + kéo video kênh tủ theo slot")
     p_sl.add_argument("slot", choices=["all", "morning", "noon", "afternoon", "weekly"])
+    p_sl.add_argument("--send-review", action="store_true", help="Bật gửi thẻ Telegram (mặc định tắt theo Phương án A)")
     p_sl.add_argument("--no-telegram", action="store_true")
     p_sl.add_argument("--no-draft-tts", action="store_true")
 
@@ -1144,6 +1222,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_sr.add_argument("--send-telegram", action="store_true", help="Dựng xong đẩy thẳng lên Telegram preview")
     p_sr.add_argument("--note", default="", help="Ghi chú kèm khi gửi Telegram")
 
+    p_pk = sub.add_parser("pick", help="Phương án A: Bốc nhanh video mới nhất chưa render theo chủ đề (--cluster) hoặc kênh (--channel) (0 req TikHub)")
+    p_pk.add_argument("--cluster", choices=["food", "life_aff", "pets"], default=None, help="Lọc theo cụm nội dung (food / life_aff / pets)")
+    p_pk.add_argument("--channel", default=None, help="Lọc theo tên kênh tiếng Trung hoặc tiếng Việt")
+    p_pk.add_argument("--limit", type=int, default=1, help="Số video muốn bốc (mặc định 1)")
+    p_pk.add_argument("--include-rejected", action="store_true", help="Cho phép bốc cả video đang gắn nhãn rejected trong kho")
+    p_pk.add_argument("--approve", action="store_true", help="Tự động chuyển sang status=approved để chạy run-approved ngay")
+
     return parser
 
 
@@ -1177,6 +1262,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "studio-catalog": cmd_studio_catalog,
         "studio-init": cmd_studio_init,
         "studio-render": cmd_studio_render,
+        "pick": cmd_pick,
     }
     try:
         output = handlers[args.command](args, settings, overrides)

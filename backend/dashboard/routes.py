@@ -16,7 +16,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request,
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import chat, github, store, tiktok
+from . import chat, douyin, github, store, tiktok
 
 FIREBASE_API_KEY = os.getenv("FIREBASE_API_KEY", "").strip()
 FIREBASE_ALLOWED_EMAIL = os.getenv("FIREBASE_ALLOWED_EMAIL", "").strip()
@@ -121,6 +121,7 @@ async def lifespan(app):
 
 router = APIRouter(prefix="/api/dashboard", dependencies=[Depends(local_only)], lifespan=lifespan)
 router.include_router(chat.router)
+router.include_router(douyin.router)
 
 
 async def overview(meta=None):

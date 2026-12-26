@@ -1,127 +1,203 @@
-# Danh sách 15 kênh Douyin TỦ ĐÃ GHIM CỨNG 15/15 `sec_user_id` (0 request dò kênh, kéo thẳng video!)
-# Chia đều vào 3 đợt/ngày (morning / noon / afternoon — mỗi đợt đúng 5 kênh = 5 request TikHub!).
-# Dùng `--older` để tự đào video cũ hơn bằng `max_cursor`, hoặc `--sort-hot` để kéo video hot nhất mọi thời đại của kênh.
+# Danh sách 15 kênh Douyin TỦ ĐÃ GHIM CỨNG 15/15 `sec_user_id` (0 request dò kênh, kéo max 20 video/request!)
+# Chia theo 3 cụm nội dung (`cluster`: food / life_aff / pets) phục vụ Dashboard Su Studio & 3 kênh TikTok.
+
+clusters:
+  food:
+    label: "Ẩm thực · Chợ quê & Cổng trường"
+    emoji: "🍜"
+    color: "#FFDC58"
+    description: "Bán đồ ăn mỗi ngày 1 món ở thị trấn, cổng trường, nấu ăn nông thôn & review quán ăn đường phố."
+  life_aff:
+    label: "Dọn nhà · Review đồ & Đời sống Aff"
+    emoji: "🧹"
+    color: "#88AAEE"
+    description: "Dọn nhà kinh khủng (đã mắt), test đồ thật–giả, unbox công nghệ, chế tạo hài & shipper khám phá."
+  pets:
+    label: "Thú cưng & Chữa lành"
+    emoji: "🐶"
+    color: "#FF9F9F"
+    description: "Chó mèo đồng quê hài hước, đời sống nhẹ nhàng dễ thương, giải trí chữa lành."
 
 channels:
-  # === ĐỢT SÁNG (morning · 08:00): Chó quê + Giải trí + Dọn nhà kinh khủng + Shipper + Đời sống ===
-  - name: "乡野小狗狗"
-    query: "乡野小狗狗"
-    niche: "countryside_pet_vlog"
-    slot: "morning"
-    sec_user_id: "MS4wLjABAAAAvuknunfKvyyt4hbtcQx0nLHFByCgtPDPVt1a9XEhEE1MBobPleDLoqEXGmGERGRQ"
-    max_videos: 20
-    active: true
-
-  - name: "周大签"
-    query: "周大签"
-    niche: "entertainment_series"
-    slot: "morning"
-    sec_user_id: "MS4wLjABAAAAyTmm2yuUosFZsGbrK-ZkPjX_zBbq2y_hqHFDn5kkkLS-uEImR04myc742G4yz__u"
-    max_videos: 20
-    active: true
-
-  - name: "马俐管家·成都总部"
-    query: "马俐管家"
-    niche: "extreme_cleaning"
-    slot: "morning"
-    sec_user_id: "MS4wLjABAAAAvrAmn1LjiGiKmMcLcIEQ48wTwNTT029qcM5vGpAM-UoCgTGlEL9vPuG77f6_pcAf"
-    max_videos: 20
-    active: true
-
-  - name: "外卖小哥葛较瘦"
-    query: "外卖小哥葛较瘦"
-    niche: "shipper_explore"
-    slot: "morning"
-    sec_user_id: "MS4wLjABAAAAe5e6SVanbJy3YfP8kHMz7sIWVxZzPgh6dFeEKXFZDWE"
-    max_videos: 20
-    active: true
-
-  - name: "酸奶味的团子"
-    query: "酸奶味的团子"
-    niche: "life_vlog"
-    slot: "morning"
-    sec_user_id: "MS4wLjABAAAAN8CQlpeIxAGCw7fevLXd64i8rwMsqkZXhjoZZO_7aIVDonSF3XFiBfqsGau_7KnT"
-    max_videos: 20
-    active: true
-
-  # === ĐỢT TRƯA (noon · 13:00): Bán đồ ăn thị trấn / Cổng trường / Vlog đồng quê / Ẩm thực ===
+  # === CỤM 1: ẨM THỰC · CHỢ QUÊ & CỔNG TRƯỜNG (food) ===
   - name: "小李26号早上9点家乡红薯粉条年货节"
+    name_vi: "Tiểu Lý · Quán ăn chợ thị trấn"
     query: "小李26号早上9点家乡红薯粉条年货节"
+    cluster: "food"
     niche: "town_market_stall"
+    content_summary_vi: "Bỏ vài trăm tệ nấu đại tiệc (cơm bò kho, thịt nướng, đặc sản…) mang ra chợ thị trấn bán & chốt lãi (3.69M flw)."
+    voice_hint: "nam_hong_bien"
     slot: "noon"
     sec_user_id: "MS4wLjABAAAApy23ILptIoMAxohEQHXfXqNfQfpACWw77BwB5xAu6X0"
     max_videos: 20
     active: true
 
   - name: "小罗下班再挣二百元"
+    name_vi: "Tiểu La · Đồ ăn vặt cổng trường"
     query: "小罗下班再挣二百元"
+    cluster: "food"
     niche: "school_gate_stall"
+    content_summary_vi: "Tan làm đẩy xe ra cổng trường tiểu học bán mỗi ngày 1 món ăn vặt (bánh gạo giòn, xiên que…) kèm hộp công đức hài."
+    voice_hint: "nam_hong_bien"
     slot: "noon"
     sec_user_id: "MS4wLjABAAAAoyKkGJEolOFJAb2JUmS1gOhOY_kTDVc_B0ry_OXHmoQ"
     max_videos: 20
     active: true
 
   - name: "邻家雨妹子"
+    name_vi: "Em Gái Mưa · Ẩm thực đồng quê"
     query: "邻家雨妹子"
+    cluster: "food"
     niche: "countryside_food_vlog"
+    content_summary_vi: "Nấu ăn quê Phúc Kiến mộc mạc, đặc sản dân dã và câu chuyện tình làng nghĩa xóm ấm áp (279K flw)."
+    voice_hint: "nu_ke_chuyen"
     slot: "noon"
     sec_user_id: "MS4wLjABAAAAzOoOhkUhY_9RZWfJyEje5szWL3qucX_zt_7zwPzBPaA"
     max_videos: 20
     active: true
 
   - name: "金子闪电大明叔"
+    name_vi: "Chú Đại Minh · Nấu ăn & Đời sống quê"
     query: "金子闪电大明叔"
+    cluster: "food"
     niche: "countryside_vlog"
+    content_summary_vi: "Vlog đời sống đồng quê chân thực, nấu nướng dân dã và sinh hoạt thú vị vùng quê Trung Quốc."
+    voice_hint: "nam_hong_bien"
     slot: "noon"
     sec_user_id: "MS4wLjABAAAANOIM6d_Y5R3uFBQPUmEp2lPrQKT9UCRcLXQFveAMdB-rLufXY1y8FyYzqO-1Ycuj"
     max_videos: 20
     active: true
 
   - name: "特别乌啦啦"
+    name_vi: "Ô Lạp Lạp · Review ẩm thực khắp nơi"
     query: "特别乌啦啦"
+    cluster: "food"
     niche: "food_vlog"
+    content_summary_vi: "Reviewer ẩm thực 20M+ followers đi ăn đặc sản khắp các tỉnh thành Trung Quốc với năng lượng siêu cuốn."
+    voice_hint: "khua_tau_hai"
     slot: "noon"
     sec_user_id: "MS4wLjABAAAA06cB2RlRk7OHa9kgABE5o1nftc0LTCwGgqnZjp0DRXw"
     max_videos: 20
     active: true
 
-  # === ĐỢT CHIỀU (afternoon · 17:00): Ẩm thực đường phố / Giải trí sáng tạo / Unbox / Chế tạo / Test đồ Aff ===
   - name: "盗月社食遇记"
+    name_vi: "Đạo Nguyệt Xã · Ẩm thực đường phố đêm"
     query: "盗月社食遇记"
+    cluster: "food"
     niche: "food_vlog"
+    content_summary_vi: "Khám phá quán ăn khuya, món ngon đường phố bình dân và câu chuyện người bán hàng (2M+ flw)."
+    voice_hint: "nam_hong_bien"
     slot: "afternoon"
     sec_user_id: "MS4wLjABAAAAjjwfy25gmtDlk8Wg6FNIBzHdHicG6BpZZNvWoTLL8S4"
     max_videos: 20
     active: true
 
-  - name: "八爪鱼先生"
-    query: "八爪鱼先生"
-    niche: "entertainment_series"
+  # === CỤM 2: DỌN NHÀ · REVIEW ĐỒ & ĐỜI SỐNG AFFILIATE (life_aff) ===
+  - name: "马俐管家·成都总部"
+    name_vi: "Quản Gia Mã Lỵ · Dọn nhà siêu bẩn"
+    query: "马俐管家"
+    cluster: "life_aff"
+    niche: "extreme_cleaning"
+    content_summary_vi: "Dọn dẹp & cải tạo những căn nhà rác kinh khủng nhất — cực đã mắt & siêu hợp gắn Aff đồ tẩy rửa (934K flw)."
+    voice_hint: "ong_chu_tram_cam"
+    slot: "morning"
+    sec_user_id: "MS4wLjABAAAAvrAmn1LjiGiKmMcLcIEQ48wTwNTT029qcM5vGpAM-UoCgTGlEL9vPuG77f6_pcAf"
+    max_videos: 20
+    active: true
+
+  - name: "老爸评测"
+    name_vi: "Lão Ba Bình Trắc · Test đồ thật giả"
+    query: "老爸评测"
+    cluster: "life_aff"
+    niche: "product_review_aff"
+    content_summary_vi: "Kiểm nghiệm đồ tiêu dùng, gia dụng, thực phẩm thật–giả bằng thí nghiệm trực quan — vua chuyển đổi Affiliate."
+    voice_hint: "ba_hang_xom"
     slot: "afternoon"
-    sec_user_id: "MS4wLjABAAAAU6ZQTUBNTNe46llBk9SSZ0-244ww3XXYB6tnUHeU4XBT6lUXBEHkiAUZlFbHi15y"
+    sec_user_id: "MS4wLjABAAAA4mK5-neDn4l1d90btRf66_YvKR8T25qE4s4W02opMzA"
     max_videos: 20
     active: true
 
   - name: "影视飓风"
+    name_vi: "Ảnh Thị Cụ Phong · Unbox & Công nghệ"
     query: "影视飓风"
+    cluster: "life_aff"
     niche: "tech_unbox"
+    content_summary_vi: "Unbox đồ công nghệ, thiết bị độc lạ, thử nghiệm thực tế chất lượng hình ảnh điện ảnh."
+    voice_hint: "nam_hong_bien"
     slot: "afternoon"
     sec_user_id: "MS4wLjABAAAAaCcBHb3Rhc4zxF8YkBOfHfLh6k-IWEK2l3Ne9xOXPnQ"
     max_videos: 20
     active: true
 
   - name: "手工耿"
+    name_vi: "Thủ Công Cảnh · Chế tạo đồ bá đạo"
     query: "手工耿"
+    cluster: "life_aff"
     niche: "creative_diy"
+    content_summary_vi: "Thánh chế tạo những món đồ cơ khí siêu hài hước, 'vô dụng mà cuốn' khiến người xem không rời mắt."
+    voice_hint: "khua_tau_hai"
     slot: "afternoon"
     sec_user_id: "MS4wLjABAAAAOyVTBFasdV8iRD0Fj3sW-4ClCCfZ0I-14OVyOZdjD9c"
     max_videos: 20
     active: true
 
-  - name: "老爸评测"
-    query: "老爸评测"
-    niche: "product_review_aff"
+  - name: "外卖小哥葛较瘦"
+    name_vi: "Shipper Cát Giảo Sấu · Chạy đơn khám phá"
+    query: "外卖小哥葛较瘦"
+    cluster: "life_aff"
+    niche: "shipper_explore"
+    content_summary_vi: "Góc nhìn anh shipper chạy vòng quanh phố phường Thâm Quyến, kể chuyện đời thường & khám phá ngóc ngách (580K flw)."
+    voice_hint: "nam_hong_bien"
+    slot: "morning"
+    sec_user_id: "MS4wLjABAAAAe5e6SVanbJy3YfP8kHMz7sIWVxZzPgh6dFeEKXFZDWE"
+    max_videos: 20
+    active: true
+
+  - name: "八爪鱼先生"
+    name_vi: "Tiên Sinh Bạch Tuộc · Giải trí sáng tạo"
+    query: "八爪鱼先生"
+    cluster: "life_aff"
+    niche: "entertainment_series"
+    content_summary_vi: "Series giải trí sáng tạo, thử thách thú vị và những màn xử lý tình huống bất ngờ."
+    voice_hint: "khua_tau_hai"
     slot: "afternoon"
-    sec_user_id: "MS4wLjABAAAA4mK5-neDn4l1d90btRf66_YvKR8T25qE4s4W02opMzA"
+    sec_user_id: "MS4wLjABAAAAU6ZQTUBNTNe46llBk9SSZ0-244ww3XXYB6tnUHeU4XBT6lUXBEHkiAUZlFbHi15y"
+    max_videos: 20
+    active: true
+
+  - name: "周大签"
+    name_vi: "Chu Đại Thiêm · Giải trí đời thường"
+    query: "周大签"
+    cluster: "life_aff"
+    niche: "entertainment_series"
+    content_summary_vi: "Nội dung giải trí đời sống gần gũi, nhịp nhanh, dễ cắt & lồng tiếng hài cho khán giả Việt."
+    voice_hint: "khua_tau_hai"
+    slot: "morning"
+    sec_user_id: "MS4wLjABAAAAyTmm2yuUosFZsGbrK-ZkPjX_zBbq2y_hqHFDn5kkkLS-uEImR04myc742G4yz__u"
+    max_videos: 20
+    active: true
+
+  # === CỤM 3: THÚ CƯNG & CHỮA LÀNH (pets) ===
+  - name: "乡野小狗狗"
+    name_vi: "Cún Con Đồng Quê · Chó quê siêu hài"
+    query: "乡野小狗狗"
+    cluster: "pets"
+    niche: "countryside_pet_vlog"
+    content_summary_vi: "Đàn cún quê cực thông minh và biểu cảm tấu hài, rất dễ lồng thoại hài hước (3.41M flw)."
+    voice_hint: "khua_tau_hai"
+    slot: "morning"
+    sec_user_id: "MS4wLjABAAAAvuknunfKvyyt4hbtcQx0nLHFByCgtPDPVt1a9XEhEE1MBobPleDLoqEXGmGERGRQ"
+    max_videos: 20
+    active: true
+
+  - name: "酸奶味的团子"
+    name_vi: "Đoàn Tử Vị Sữa Chua · Chữa lành dễ thương"
+    query: "酸奶味的团子"
+    cluster: "pets"
+    niche: "life_vlog"
+    content_summary_vi: "Khoảnh khắc đáng yêu, nhẹ nhàng chữa lành, hợp kênh thú cưng & giải trí thư giãn."
+    voice_hint: "nu_ke_chuyen"
+    slot: "morning"
+    sec_user_id: "MS4wLjABAAAAN8CQlpeIxAGCw7fevLXd64i8rwMsqkZXhjoZZO_7aIVDonSF3XFiBfqsGau_7KnT"
     max_videos: 20
     active: true

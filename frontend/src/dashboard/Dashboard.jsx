@@ -13,6 +13,7 @@ import {
   SlidersHorizontalIcon,
   SignOutIcon,
   LockIcon,
+  VideoCameraIcon,
 } from '@phosphor-icons/react';
 import { siTiktok } from 'simple-icons';
 import '@fontsource/nunito/500.css';
@@ -21,10 +22,12 @@ import '@fontsource/nunito/700.css';
 import '@fontsource/nunito/800.css';
 import '@fontsource/nunito/900.css';
 import './dashboard.css';
+import './neobrutalism.css';
 import { Modal } from './Modal';
 import TikTok from './TikTok';
 import Office from './Office';
 import Chat from './Chat';
+import Douyin from './Douyin';
 import { vnDate } from './analytics';
 import { authEnabled, getToken, signIn, signOutUser, watchAuth } from './auth';
 
@@ -300,6 +303,7 @@ function DashboardContent() {
   const [page, setPage] = useState(location.hash);
   const office = page === '#office';
   const chat = page === '#chat';
+  const douyin = page === '#douyin';
   const initialCache = useRef(loadCache());
   const [data, setData] = useState(() => initialCache.current?.data);
   const [busy, setBusy] = useState(false);
@@ -425,7 +429,7 @@ function DashboardContent() {
             <Brand />
           </a>
           <nav>
-            <a href="#channels" aria-current={!office && !chat && 'page'}>
+            <a href="#channels" aria-current={!office && !chat && !douyin && 'page'}>
               <svg viewBox="0 0 24 24" fill="currentColor">
                 <path d={siTiktok.path} />
               </svg>
@@ -443,6 +447,10 @@ function DashboardContent() {
             <a href="#chat" aria-current={chat && 'page'}>
               <ChatCircleDotsIcon weight="fill" />
               Chat
+            </a>
+            <a href="#douyin" aria-current={douyin && 'page'}>
+              <VideoCameraIcon weight="fill" />
+              Douyin
             </a>
           </nav>
           <div className="utilities">
@@ -476,6 +484,10 @@ function DashboardContent() {
       </header>
       {chat ? (
         <Chat request={request} />
+      ) : douyin ? (
+        <main className="wrap">
+          <Douyin request={request} />
+        </main>
       ) : (
         <main className="wrap">
           <div className="heading row">

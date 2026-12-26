@@ -850,6 +850,123 @@ class DouyinPipelineTest(unittest.TestCase):
         self.assertTrue(pcm_out.exists())
         self.assertGreater(pcm_out.stat().st_size, 100000)
 
+    def test_director_mode_pick_and_douyin_dashboard_payload(self) -> None:
+        import argparse
+        from unittest.mock import patch
+        from backend.dashboard.douyin import build_douyin_dashboard_payload
+        from douyin.src.cli import cmd_pick
+
+        # 1. Toàn bộ 15 kênh trong seed_channels.yaml có đủ sec_user_id, name_vi, content_summary_vi, cluster hợp lệ
+        channels = self.settings.channels_cfg.get("channels") or []
+        self.assertEqual(len(channels), 15)
+        self.assertFalse(bool((self.settings.scoring_cfg.get("shortlist") or {}).get("send_telegram_on_crawl", True)))
+        for ch in channels:
+            self.assertTrue(str(ch.get("sec_user_id") or "").startswith("MS4wLjABAAAA"))
+            self.assertTrue(str(ch.get("name_vi") or "").strip())
+            self.assertTrue(str(ch.get("content_summary_vi") or "").strip())
+            self.assertIn(ch.get("cluster"), ("food", "life_aff", "pets"))
+
+        # 2. Nạp 3 video mẫu ở 3 trạng thái: inbox (discovered), rendered (preview_sent), rejected (nhãn trong kho)
+        self.store.upsert_video(
+            {
+                "aweme_id": "7999000000000000101",
+                "short_code": "DY-FOOD01",
+                "author_name": "小李26号早上9点家乡红薯粉条年货节",
+                "title": "500元做66份牛肉饭赶大集",
+                "summary_vi": "Bỏ 500 tệ nấu 66 hộp cơm bò kho ra chợ phiên",
+                "share_url": "https://www.douyin.com/video/7999000000000000101",
+                "source_kind": "channel",
+                "status": "discovered",
+                "duration_seconds": 180,
+                "latest_digg_count": 12000,
+                "published_at": "2026-12-25T10:00:00+00:00",
+            }
+        )
+        self.store.upsert_video(
+            {
+                "aweme_id": "7999000000000000102",
+                "short_code": "DY-LIFE01",
+                "author_name": "马俐管家·成都总部",
+                "title": "深度保洁重度脏乱房",
+                "summary_vi": "Giải cứu căn nhà rác ngập trần",
+                "share_url": "https://www.douyin.com/video/7999000000000000102",
+                "source_kind": "channel",
+                "status": "preview_sent",
+                "duration_seconds": 240,
+                "latest_digg_count": 34000,
+                "published_at": "2026-12-24T10:00:00+00:00",
+            }
+        )
+        self.store.upsert_video(
+            {
+                "aweme_id": "7999000000000000103",
+                "short_code": "DY-PETS01",
+                "author_name": "乡野小狗狗",
+                "title": "村口小狗今天偷吃玉米",
+                "summary_vi": "Chó quê đi ăn trộm bắp ngoài ruộng",
+                "share_url": "https://www.douyin.com/video/7999000000000000103",
+                "source_kind": "channel",
+                "status": "rejected",
+                "duration_seconds": 95,
+                "latest_digg_count": 5000,
+                "published_at": "2026-12-23T10:00:00+00:00",
+            }
+        )
+        self.store.log_crawl_run(
+            run_kind="daily",
+            status="ok",
+            videos_seen=20,
+            shortlisted_count=5,
+            notes="slot=all; req=15; windows=[24]; hot=0; dl=0; mode=card",
+        )
+
+        # 3. Kiểm tra lệnh `pick` theo cluster, theo tên tiếng Việt & include_rejected
+        with patch("douyin.src.cli.build_store", return_value=self.store):
+            res_food = cmd_pick(
+                argparse.Namespace(cluster="food", channel=None, limit=2, include_rejected=False, approve=False),
+                self.settings,
+                {},
+            )
+            self.assertEqual(res_food["picked_count"], 1)
+            self.assertEqual(res_food["videos"][0]["short_code"], "DY-FOOD01")
+
+            res_pets_default = cmd_pick(
+                argparse.Namespace(cluster="pets", channel=None, limit=2, include_rejected=False, approve=False),
+                self.settings,
+                {},
+            )
+            self.assertEqual(res_pets_default["picked_count"], 0)
+
+            res_pets_rej = cmd_pick(
+                argparse.Namespace(cluster="pets", channel="Cún Con Đồng Quê", limit=2, include_rejected=True, approve=True),
+                self.settings,
+                {},
+            )
+            self.assertEqual(res_pets_rej["picked_count"], 1)
+            self.assertEqual(res_pets_rej["videos"][0]["status"], "approved")
+            # Trả lại rejected để test payload dashboard bên dưới
+            self.store.update_video_fields("7999000000000000103", {"status": "rejected"})
+
+        # 4. Kiểm tra payload Tab 4 Douyin Dashboard (4 KPI, 3 cụm expand 15 kênh, 3 nhóm kho + link gốc + chi phí)
+        fake_videos = self.store.list_videos(limit=100)
+        fake_runs = [{"started_at": "2026-12-26T08:00:00+00:00", "notes": "slot=all; req=15; mode=card"}]
+        with patch("backend.dashboard.douyin._fetch_from_supabase", return_value=(fake_videos, fake_runs, "supabase")):
+            payload = build_douyin_dashboard_payload()
+        self.assertEqual(payload["kpis"]["total_channels"], 15)
+        self.assertEqual(payload["kpis"]["total_clusters"], 3)
+        self.assertEqual(payload["kpis"]["rendered_videos"], 1)
+        self.assertEqual(payload["kpis"]["inbox_videos"], 1)
+        self.assertEqual(payload["kpis"]["rejected_videos"], 1)
+        self.assertGreaterEqual(payload["kpis"]["requests_total"], 15)
+        self.assertGreater(payload["kpis"]["estimated_cost_usd"], 0.0)
+        self.assertEqual(len(payload["clusters"]), 3)
+        self.assertEqual(sum(len(c["channels"]) for c in payload["clusters"]), 15)
+        buckets = {v["short_code"]: v["bucket"] for v in payload["videos"]}
+        self.assertEqual(buckets["DY-FOOD01"], "inbox")
+        self.assertEqual(buckets["DY-LIFE01"], "rendered")
+        self.assertEqual(buckets["DY-PETS01"], "rejected")
+        self.assertTrue(payload["videos"][0]["share_url"].startswith("https://www.douyin.com/video/"))
+
 
 if __name__ == "__main__":
     unittest.main()
