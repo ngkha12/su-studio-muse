@@ -966,6 +966,12 @@ class DouyinPipelineTest(unittest.TestCase):
         self.assertEqual(buckets["DY-LIFE01"], "rendered")
         self.assertEqual(buckets["DY-PETS01"], "rejected")
         self.assertTrue(payload["videos"][0]["share_url"].startswith("https://www.douyin.com/video/"))
+        # Kiểm tra Proposed Posts: ưu tiên cụm ít render nhất (food=0 trước life_aff=1), đủ 3 cụm & sub-nội dung
+        prop = payload["proposed_posts"]
+        self.assertEqual(len(prop["by_cluster"]), 3)
+        self.assertEqual(prop["balanced"][0]["short_code"], "DY-FOOD01")
+        self.assertEqual(prop["balanced"][0]["sub_niche"], "stall")
+        self.assertTrue(any(len(c["sub_niches"]) >= 2 for c in prop["by_cluster"]))
 
 
 if __name__ == "__main__":

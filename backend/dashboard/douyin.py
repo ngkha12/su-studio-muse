@@ -26,13 +26,18 @@ SQLITE_PATH = DOUYIN_DIR / "state" / "douyin_local.sqlite3"
 
 TIKHUB_UNIT_COST_USD = 0.001  # ~$0.001 / request TikHub chuẩn
 
-DEFAULT_CLUSTERS: dict[str, dict[str, str]] = {
+DEFAULT_CLUSTERS: dict[str, dict[str, Any]] = {
     "food": {
         "id": "food",
         "label": "Ẩm thực · Chợ quê & Cổng trường",
         "emoji": "🍜",
         "color": "#FFDC58",
         "description": "Bán đồ ăn mỗi ngày 1 món ở thị trấn, cổng trường, nấu ăn nông thôn & review quán ăn.",
+        "sub_niches": {
+            "stall": "Bày sạp / Tự mở quán",
+            "countryside_food": "Ẩm thực đồng quê",
+            "street_review": "Review quán đường phố",
+        },
     },
     "life_aff": {
         "id": "life_aff",
@@ -40,6 +45,12 @@ DEFAULT_CLUSTERS: dict[str, dict[str, str]] = {
         "emoji": "🧹",
         "color": "#88AAEE",
         "description": "Dọn nhà kinh khủng, test đồ thật–giả, unbox công nghệ, chế tạo hài & shipper khám phá.",
+        "sub_niches": {
+            "extreme_clean": "Dọn nhà & Cải tạo",
+            "review_unbox": "Test đồ & Unbox Aff",
+            "creative_fun": "Chế tạo & Giải trí sáng tạo",
+            "shipper_city": "Shipper & Khám phá phố",
+        },
     },
     "pets": {
         "id": "pets",
@@ -47,6 +58,10 @@ DEFAULT_CLUSTERS: dict[str, dict[str, str]] = {
         "emoji": "🐶",
         "color": "#FF9F9F",
         "description": "Chó mèo đồng quê hài hước, đời sống nhẹ nhàng dễ thương, giải trí chữa lành.",
+        "sub_niches": {
+            "funny_pets": "Chó mèo tấu hài",
+            "cozy_healing": "Đời sống chữa lành",
+        },
     },
 }
 
@@ -129,8 +144,7 @@ def _get_supabase_jwt() -> tuple[str, str, str]:
             if connector_key:
                 resp = client.post(
                     f"{url}/functions/v1/muse-auth",
-                    headers={"apikey": pub, "x-muse-key": connector_key, "Content-Type": "application/json"},
-                    json={},
+                    headers={"apikey": pub, "Authorization": f"Bearer {connector_key}"},
                 )
                 if resp.status_code == 200:
                     data = resp.json()
@@ -210,13 +224,203 @@ def _fetch_from_sqlite() -> tuple[list[dict[str, Any]], list[dict[str, Any]], st
         return [], [], "empty"
 
 
-def _parse_req_count_from_notes(notes: Any) -> int:
-    m = re.search(r"\breq=(\d+)\b", str(notes or ""))
-    return int(m.group(1)) if m else 0
+def _estimate_run_requests(run: dict[str, Any]) -> int:
+    """Đọc chính xác req=<N> trong notes; với các lượt quét cũ chưa có req=, ước tính hợp lý từ videos_seen."""
+    notes = str(run.get("notes") or "")
+    m = re.search(r"\breq=(\d+)\b", notes)
+    if m:
+        return int(m.group(1))
+    seen = int(run.get("videos_seen") or 0)
+    if seen > 0:
+        if "slot=all" in notes and seen >= 100:
+            return max(15, (seen + 19) // 20)
+        return max(1, (seen + 19) // 20)
+    return 1 if str(run.get("status") or "").lower() == "ok" else 0
+
+
+def _pick_newest_diverse(videos: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+    """Chọn video mới nhất theo vòng tròn kênh (tối đa 1 video/kênh mỗi lượt để đảm bảo đa dạng)."""
+    ordered = sorted(videos, key=lambda v: str(v.get("published_at") or ""), reverse=True)
+    by_channel: dict[str, list[dict[str, Any]]] = {}
+    channel_order: list[str] = []
+    for v in ordered:
+        cid = str(v.get("channel_id") or v.get("channel_name") or "")
+        if cid not in by_channel:
+            by_channel[cid] = []
+            channel_order.append(cid)
+        by_channel[cid].append(v)
+
+    picked: list[dict[str, Any]] = []
+    while len(picked) < limit and any(by_channel.values()):
+        progressed = False
+        for cid in channel_order:
+            bucket = by_channel[cid]
+            if bucket:
+                picked.append(bucket.pop(0))
+                progressed = True
+                if len(picked) >= limit:
+                    break
+        if not progressed:
+            break
+    return picked
+
+
+def _build_proposed_posts(
+    cluster_list: list[dict[str, Any]],
+    norm_videos: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Đề xuất đăng (Proposed Posts): chỉ lấy video MỚI NHẤT trong kho manifest & đảm bảo TÍNH ĐA DẠNG.
+
+    - Ưu tiên cụm nội dung đang có ÍT video đã render nhất (vd đã nhiều thú cưng -> ưu tiên ẩm thực / đời sống).
+    - Trải đều từng sub-nội dung & xoay vòng kênh khác nhau, không dồn nhiều tập cùng 1 kênh.
+    """
+    cluster_by_id = {c["id"]: c for c in cluster_list}
+    inbox_manifest = [
+        v for v in norm_videos if v.get("bucket") == "inbox" and v.get("cluster") in cluster_by_id
+    ]
+
+    # Sắp xếp 3 cụm ưu tiên từ cụm có ít bài đã render nhất -> nhiều nhất (cân bằng tỷ lệ đăng!)
+    rendered_counts = {c["id"]: int(c.get("rendered_count") or 0) for c in cluster_list}
+    max_rendered = max(rendered_counts.values(), default=0)
+    min_rendered = min(rendered_counts.values(), default=0)
+    most_rendered_cluster = max(cluster_list, key=lambda c: int(c.get("rendered_count") or 0)) if cluster_list else None
+
+    ranked_clusters = sorted(
+        cluster_list,
+        key=lambda c: (
+            int(c.get("rendered_count") or 0),
+            -int(c.get("inbox_count") or 0),
+        ),
+    )
+
+    by_cluster: list[dict[str, Any]] = []
+    per_cluster_queues: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
+
+    for rank_idx, cl in enumerate(ranked_clusters, start=1):
+        cid = cl["id"]
+        cl_rendered = int(cl.get("rendered_count") or 0)
+        cl_inbox = [v for v in inbox_manifest if v.get("cluster") == cid]
+
+        if max_rendered > min_rendered and cl_rendered < max_rendered and most_rendered_cluster:
+            reason = (
+                f"Ưu tiên cân bằng · {cl['label'].split('·')[0].strip()} mới render {cl_rendered} "
+                f"({most_rendered_cluster['label'].split('·')[0].strip()} đã {max_rendered})"
+            )
+            short_badge = f"⚖️ Ưu tiên cân bằng (render: {cl_rendered})"
+        else:
+            reason = "Mới nhất & trải đều từng sub-nội dung"
+            short_badge = "🆕 Mới nhất · Đa dạng"
+
+        sub_meta: dict[str, str] = cl.get("sub_niches") or {}
+        sub_order = list(sub_meta.keys())
+        for v in cl_inbox:
+            sn = str(v.get("sub_niche") or "other")
+            if sn not in sub_order:
+                sub_order.append(sn)
+
+        sub_entries: list[dict[str, Any]] = []
+        sub_queues: list[list[dict[str, Any]]] = []
+        for sn in sub_order:
+            sn_label = sub_meta.get(sn) or sn
+            sn_vids = [v for v in cl_inbox if str(v.get("sub_niche") or "other") == sn]
+            sn_picks = _pick_newest_diverse(sn_vids, limit=4)
+            annotated = [
+                {
+                    **item,
+                    "cluster_label": cl["label"],
+                    "cluster_emoji": cl["emoji"],
+                    "cluster_color": cl["color"],
+                    "proposal_reason": reason,
+                    "proposal_badge": short_badge,
+                    "split_hint": bool((item.get("duration_seconds") or 0) >= 120),
+                }
+                for item in sn_picks
+            ]
+            sub_entries.append(
+                {
+                    "id": sn,
+                    "label": sn_label,
+                    "inbox_count": len(sn_vids),
+                    "videos": annotated,
+                }
+            )
+            if annotated:
+                sub_queues.append(list(annotated))
+
+        # Trải đều video của cụm theo vòng tròn các sub-nội dung
+        cluster_diverse_queue: list[dict[str, Any]] = []
+        while any(sub_queues):
+            progressed = False
+            for q in sub_queues:
+                if q:
+                    cluster_diverse_queue.append(q.pop(0))
+                    progressed = True
+            if not progressed:
+                break
+
+        per_cluster_queues.append((cl, cluster_diverse_queue))
+        by_cluster.append(
+            {
+                "id": cid,
+                "label": cl["label"],
+                "emoji": cl["emoji"],
+                "color": cl["color"],
+                "priority_rank": rank_idx,
+                "rendered_count": cl_rendered,
+                "inbox_count": len(cl_inbox),
+                "balance_note": reason,
+                "sub_niches": sub_entries,
+                "top_videos": cluster_diverse_queue[:6],
+            }
+        )
+
+    # Danh sách tổng hợp Cân bằng (Top 9): rút vòng tròn từ cụm ít render nhất trước, tránh trùng kênh
+    balanced: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    # Lượt 1: ưu tiên rút 2 bài từ cụm đang thiếu nhất (nếu chênh lệch >= 1), sau đó xoay vòng đều 3 cụm
+    if max_rendered > min_rendered and per_cluster_queues:
+        top_cl, top_q = per_cluster_queues[0]
+        if int(top_cl.get("rendered_count") or 0) == min_rendered and top_q:
+            first_item = top_q.pop(0)
+            balanced.append(first_item)
+            seen_ids.add(first_item["aweme_id"])
+
+    while len(balanced) < 9 and any(q for _, q in per_cluster_queues):
+        progressed = False
+        for _, q in per_cluster_queues:
+            while q and q[0]["aweme_id"] in seen_ids:
+                q.pop(0)
+            if q:
+                item = q.pop(0)
+                balanced.append(item)
+                seen_ids.add(item["aweme_id"])
+                progressed = True
+                if len(balanced) >= 9:
+                    break
+        if not progressed:
+            break
+
+    top_priority = ranked_clusters[0] if ranked_clusters else None
+    if max_rendered > min_rendered and top_priority and most_rendered_cluster:
+        summary_note = (
+            f"⚖️ Gợi ý ưu tiên {top_priority['emoji']} {top_priority['label'].split('·')[0].strip()} "
+            f"(mới render {top_priority['rendered_count']} bài) để cân bằng với "
+            f"{most_rendered_cluster['emoji']} {most_rendered_cluster['label'].split('·')[0].strip()} "
+            f"(đã render {most_rendered_cluster['rendered_count']} bài)."
+        )
+    else:
+        summary_note = "⚖️ Cả 3 cụm nội dung đang cân bằng — đề xuất tập mới nhất trải đều từng sub-nội dung & kênh."
+
+    return {
+        "summary_note": summary_note,
+        "recommended_cluster": top_priority["id"] if top_priority else None,
+        "balanced": balanced,
+        "by_cluster": by_cluster,
+    }
 
 
 def build_douyin_dashboard_payload() -> dict[str, Any]:
-    """Tổng hợp toàn bộ dữ liệu cho Tab 4 Douyin Studio (Manifest + 3 cụm chủ đề + 3 section kho video + chi phí TikHub)."""
+    """Tổng hợp toàn bộ dữ liệu cho Tab 4 Douyin Studio (Manifest + 3 cụm chủ đề + 3 section kho video + Proposed Posts + chi phí TikHub)."""
     seed_cfg = _load_yaml(SEED_YAML)
     scoring_cfg = _load_yaml(SCORING_YAML)
     budget_file = _load_json(BUDGET_JSON)
@@ -226,12 +430,14 @@ def build_douyin_dashboard_payload() -> dict[str, Any]:
     clusters_meta: dict[str, dict[str, Any]] = {}
     for cid, meta in (raw_clusters or DEFAULT_CLUSTERS).items():
         base = DEFAULT_CLUSTERS.get(cid, {})
+        raw_sub = meta.get("sub_niches") if isinstance(meta.get("sub_niches"), dict) else (base.get("sub_niches") or {})
         clusters_meta[cid] = {
             "id": cid,
             "label": str(meta.get("label") or base.get("label") or cid),
             "emoji": str(meta.get("emoji") or base.get("emoji") or "🎬"),
             "color": str(meta.get("color") or base.get("color") or "#FFDC58"),
             "description": str(meta.get("description") or base.get("description") or ""),
+            "sub_niches": {str(k): str(v) for k, v in raw_sub.items()},
         }
 
     raw_channels = [c for c in (seed_cfg.get("channels") or []) if isinstance(c, dict) and c.get("active", True)]
@@ -257,13 +463,18 @@ def build_douyin_dashboard_payload() -> dict[str, Any]:
                 "emoji": "🎬",
                 "color": "#C4A1FF",
                 "description": "",
+                "sub_niches": {},
             }
+        sub_niche_id = str(ch.get("sub_niche") or ch.get("niche") or "other").strip()
+        sub_niche_label = (clusters_meta[cluster_id].get("sub_niches") or {}).get(sub_niche_id) or sub_niche_id
         cur_info = cursors_file.get(f"{sec_uid}:0") or {}
         entry = {
             "id": sec_uid or name,
             "name": name,
             "name_vi": str(ch.get("name_vi") or name),
             "cluster": cluster_id,
+            "sub_niche": sub_niche_id,
+            "sub_niche_label": sub_niche_label,
             "niche": str(ch.get("niche") or ""),
             "content_summary_vi": str(ch.get("content_summary_vi") or ""),
             "voice_hint": str(ch.get("voice_hint") or "nam_hong_bien"),
@@ -314,6 +525,9 @@ def build_douyin_dashboard_payload() -> dict[str, Any]:
                 "channel_name": matched_ch["name"] if matched_ch else (aname or "Khác"),
                 "channel_name_vi": matched_ch["name_vi"] if matched_ch else (aname or "Nguồn ngoài manifest"),
                 "cluster": matched_ch["cluster"] if matched_ch else "other",
+                "sub_niche": matched_ch["sub_niche"] if matched_ch else "other",
+                "sub_niche_label": matched_ch["sub_niche_label"] if matched_ch else "Khác",
+                "voice_hint": matched_ch["voice_hint"] if matched_ch else "nam_hong_bien",
                 "title": str(v.get("title") or ""),
                 "summary_vi": str(v.get("summary_vi") or v.get("hook_vi") or v.get("title") or "Chưa có tiêu đề"),
                 "duration_seconds": v.get("duration_seconds"),
@@ -343,14 +557,22 @@ def build_douyin_dashboard_payload() -> dict[str, Any]:
         )
 
     # Tính chi phí & request TikHub đã dùng (tổng hợp cả Supabase crawl_runs + local tikhub_budget.json)
-    runs_req_sum = sum(_parse_req_count_from_notes(r.get("notes")) for r in runs)
-    today_used = int(budget_file.get("used") or 0)
-    today_date = str(budget_file.get("date") or "")
+    runs_req_sum = sum(_estimate_run_requests(r) for r in runs)
+    today_vn = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 7 * 3600))
+    runs_today_sum = sum(
+        _estimate_run_requests(r)
+        for r in runs
+        if str(r.get("started_at") or "").startswith(today_vn)
+    )
+    today_used = max(int(budget_file.get("used") or 0), runs_today_sum)
+    today_date = str(budget_file.get("date") or today_vn)
     daily_max = int((scoring_cfg.get("budget") or {}).get("daily_max_requests", 30))
     total_requests = max(runs_req_sum, today_used)
     est_cost_usd = round(total_requests * TIKHUB_UNIT_COST_USD, 3)
     today_cost_usd = round(today_used * TIKHUB_UNIT_COST_USD, 3)
     last_crawl_at = runs[0].get("started_at") if runs else None
+
+    proposed_posts = _build_proposed_posts(cluster_list, norm_videos)
 
     return {
         "source": source_backend,
@@ -372,6 +594,7 @@ def build_douyin_dashboard_payload() -> dict[str, Any]:
             "last_crawl_at": last_crawl_at,
         },
         "clusters": cluster_list,
+        "proposed_posts": proposed_posts,
         "videos": norm_videos,
     }
 

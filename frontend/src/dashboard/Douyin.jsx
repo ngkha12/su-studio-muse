@@ -34,6 +34,8 @@ export default function Douyin({ request }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [expanded, setExpanded] = useState(() => new Set(['food', 'life_aff', 'pets']));
+  const [proposedCluster, setProposedCluster] = useState('balanced'); // balanced | food | life_aff | pets
+  const [proposedSub, setProposedSub] = useState('all');
   const [activeBucket, setActiveBucket] = useState('inbox'); // inbox | rendered | rejected
   const [filterCluster, setFilterCluster] = useState('all');
   const [filterChannel, setFilterChannel] = useState('all');
@@ -111,6 +113,20 @@ export default function Douyin({ request }) {
   const allVideos = data?.videos || [];
   const clusters = data?.clusters || [];
   const kpis = data?.kpis || {};
+  const proposed = data?.proposed_posts || { summary_note: '', balanced: [], by_cluster: [] };
+
+  const selectedProposedClusterObj = useMemo(
+    () => (proposed.by_cluster || []).find((c) => c.id === proposedCluster) || null,
+    [proposed.by_cluster, proposedCluster],
+  );
+
+  const visibleProposed = useMemo(() => {
+    if (proposedCluster === 'balanced') return proposed.balanced || [];
+    if (!selectedProposedClusterObj) return [];
+    if (proposedSub === 'all') return selectedProposedClusterObj.top_videos || [];
+    const subObj = (selectedProposedClusterObj.sub_niches || []).find((s) => s.id === proposedSub);
+    return subObj ? subObj.videos || [] : [];
+  }, [proposed.balanced, proposedCluster, proposedSub, selectedProposedClusterObj]);
 
   const filteredBase = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -369,8 +385,152 @@ export default function Douyin({ request }) {
         </div>
       </section>
 
-      {/* KHỐI 4: KHO VIDEO CHI TIẾT — ĐÚNG 3 SECTION (Mới kéo vào kho · Đã render · Đã reject) */}
-      <section className="dy-vault" ref={vaultRef} aria-label="Kho video Douyin">
+      {/* KHỐI 4: KHO VIDEO CHI TIẾT — gồm hộp Proposed Posts tách biệt + bảng 3 section */}
+      <section className="dy-vault-stack" ref={vaultRef} aria-label="Kho video Douyin">
+        {/* HỘP RIÊNG: PROPOSED POSTS (Mới nhất + Đa dạng theo 3 nội dung & sub-nội dung) */}
+        <div className="dy-proposed-box" aria-label="Proposed Posts đề xuất dựng">
+          <div className="dy-proposed-head">
+            <div>
+              <div className="dy-proposed-title-row">
+                <span className="dy-proposed-tag">✨ PROPOSED POSTS</span>
+                <h2>Đề xuất dựng tiếp (Mới nhất · Cân bằng đa dạng)</h2>
+              </div>
+              {proposed.summary_note && <p className="dy-proposed-note">{proposed.summary_note}</p>}
+            </div>
+            <div className="dy-proposed-cluster-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={proposedCluster === 'balanced'}
+                className={`dy-pill-btn${proposedCluster === 'balanced' ? ' active' : ''}`}
+                onClick={() => {
+                  setProposedCluster('balanced');
+                  setProposedSub('all');
+                }}
+              >
+                ⚖️ Cân bằng ({(proposed.balanced || []).length})
+              </button>
+              {(proposed.by_cluster || []).map((cl) => (
+                <button
+                  key={cl.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={proposedCluster === cl.id}
+                  className={`dy-pill-btn${proposedCluster === cl.id ? ' active' : ''}`}
+                  style={proposedCluster === cl.id ? { background: cl.color || '#FFDC58', color: '#000' } : undefined}
+                  onClick={() => {
+                    setProposedCluster(cl.id);
+                    setProposedSub('all');
+                  }}
+                >
+                  {cl.emoji} {cl.label.split('·')[0].trim()} ({cl.inbox_count})
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Sub-nội dung bên trong từng cụm khi chọn 1 trong 3 nội dung */}
+          {selectedProposedClusterObj && (selectedProposedClusterObj.sub_niches || []).length > 0 && (
+            <div className="dy-sub-bar">
+              <span className="dy-sub-label">Sub-nội dung:</span>
+              <button
+                type="button"
+                className={`dy-sub-pill${proposedSub === 'all' ? ' active' : ''}`}
+                onClick={() => setProposedSub('all')}
+              >
+                Tất cả ({selectedProposedClusterObj.top_videos?.length || 0})
+              </button>
+              {selectedProposedClusterObj.sub_niches.map((sn) => (
+                <button
+                  key={sn.id}
+                  type="button"
+                  className={`dy-sub-pill${proposedSub === sn.id ? ' active' : ''}`}
+                  onClick={() => setProposedSub(sn.id)}
+                >
+                  {sn.label} ({sn.inbox_count})
+                </button>
+              ))}
+            </div>
+          )}
+
+          {visibleProposed.length === 0 ? (
+            <div className="dy-empty" style={{ padding: '22px 12px' }}>
+              Chưa có video mới chưa render trong nhóm này — hãy kéo thêm hoặc chọn nhóm khác.
+            </div>
+          ) : (
+            <div className="dy-proposed-grid">
+              {visibleProposed.map((v) => (
+                <article key={v.aweme_id} className="dy-prop-card">
+                  <div className="dy-prop-top">
+                    <div className="dy-prop-badges">
+                      <span className="dy-code">{v.short_code}</span>
+                      <span
+                        className="dy-pill"
+                        style={{ background: v.cluster_color || '#FFDC58', fontSize: 11 }}
+                      >
+                        {v.cluster_emoji} {v.sub_niche_label}
+                      </span>
+                    </div>
+                    <span className="dy-prop-dur">
+                      {fmtDur(v.duration_seconds)}
+                      {v.split_hint ? ' · ✂️' : ''}
+                    </span>
+                  </div>
+
+                  <div className="dy-prop-title" title={v.summary_vi}>
+                    {v.summary_vi}
+                  </div>
+
+                  <div className="dy-prop-meta">
+                    <strong>{v.channel_name_vi}</strong>
+                    <span>· {fmtDate(v.published_at)}</span>
+                  </div>
+
+                  <div className="dy-prop-reason">{v.proposal_badge}</div>
+
+                  <div className="dy-prop-actions">
+                    {v.share_url && (
+                      <a
+                        className="dy-btn-sm blue"
+                        href={v.share_url}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Douyin <ArrowSquareOutIcon />
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      className="dy-btn-sm accent"
+                      onClick={() =>
+                        copyText(
+                          `Dựng giúp tôi video ${v.short_code} (${v.channel_name_vi} · ${v.sub_niche_label}): chạy predub ${v.short_code} rồi studio-init + studio-render ${v.short_code} --voice ${v.voice_hint || 'nam_hong_bien'} --send-telegram.`,
+                          `Đã copy lệnh dựng ${v.short_code} cho Muse!`,
+                        )
+                      }
+                    >
+                      <CopyIcon weight="bold" />
+                      Copy gửi Muse
+                    </button>
+                    <button
+                      type="button"
+                      className="dy-btn-sm coral"
+                      disabled={updatingId === v.aweme_id}
+                      onClick={() => toggleReject(v)}
+                      title="Gắn nhãn Reject (vẫn giữ trong kho) và đổi đề xuất khác"
+                    >
+                      <TagIcon weight="bold" />
+                      Reject
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* BẢNG KHO CHI TIẾT 3 SECTION (Mới kéo vào kho · Đã render · Đã reject) */}
+        <div className="dy-vault">
         <div className="dy-section-head">
           <h2>Kho video sẵn sàng render</h2>
           <div className="dy-tabs" role="tablist">
@@ -544,6 +704,7 @@ export default function Douyin({ request }) {
               </tbody>
             </table>
           )}
+        </div>
         </div>
       </section>
 
