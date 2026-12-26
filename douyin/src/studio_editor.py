@@ -1,0 +1,1283 @@
+"""Phòng Studio Edit chuyên biệt cho Muse AI (Douyin -> TikTok 1080x1920):
+- Giữ video gốc sạch không watermark, hỗ trợ cắt cảnh / tốc độ / zoom nhẹ / xóa metadata.
+- Che chữ cháy gốc tự động bằng OCR row-by-row (bo tròn nền trắng chữ đen mặc định, chỉnh thoải mái qua JSON).
+- Đủ 6 Persona giọng đọc tiếng Việt giống hệt Threads (Edge-TTS + gTTS) + mix_rule + no_tts + gán giọng từng câu.
+- Đồng bộ dubbing khớp từng mốc giây (smart atempo fit_window) + Auto-Ducking BGM + SFX + chuẩn -14 LUFS TikTok.
+- Phụ đề tiếng Việt động chống trùng/chồng hộp OCR + tùy chọn Banner tiêu đề ghim trên đầu & badge tập.
+"""
+
+from __future__ import annotations
+
+import array
+import asyncio
+import json
+import math
+from pathlib import Path
+import random
+import re
+import shutil
+import subprocess
+from typing import Any, Optional
+import unicodedata
+import wave
+
+from PIL import Image, ImageColor, ImageDraw
+
+from .ocr_mask import (
+    DEFAULT_TEXTBOX_STYLE,
+    _draw_rounded_textbox_on_image,
+    _load_font,
+    _parse_rgba,
+    _probe_video_geometry,
+    _split_text_across_rows,
+    _wrap_text_lines,
+    detect_burned_text_mask,
+    merge_textbox_style,
+    resolve_temporal_overlaps,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ASSETS_DIR = REPO_ROOT / "assets"
+
+# Đủ 6 Persona giọng đọc Tiếng Việt giống hệt Su Studio Threads (100% miễn phí)
+STUDIO_VOICE_PERSONAS: dict[str, dict[str, Any]] = {
+    "nam_hong_bien": {
+        "id": "nam_hong_bien",
+        "label": "Thanh Niên Hóng Biến",
+        "engine": "edge",
+        "edge_voice": "vi-VN-NamMinhNeural",
+        "rate_offset_pct": 2,
+        "pitch": "+0Hz",
+    },
+    "nu_ke_chuyen": {
+        "id": "nu_ke_chuyen",
+        "label": "Chị Đẹp Kể Phốt",
+        "engine": "edge",
+        "edge_voice": "vi-VN-HoaiMyNeural",
+        "rate_offset_pct": 0,
+        "pitch": "+0Hz",
+    },
+    "chi_google_speed": {
+        "id": "chi_google_speed",
+        "label": "Chị Google Vô Tri",
+        "engine": "gtts",
+        "edge_voice": "vi-VN-HoaiMyNeural",
+        "rate_offset_pct": 4,
+        "pitch": "+0Hz",
+    },
+    "ba_hang_xom": {
+        "id": "ba_hang_xom",
+        "label": "Bà Hàng Xóm Xéo Xắt",
+        "engine": "edge",
+        "edge_voice": "vi-VN-HoaiMyNeural",
+        "rate_offset_pct": 4,
+        "pitch": "+3Hz",
+    },
+    "khua_tau_hai": {
+        "id": "khua_tau_hai",
+        "label": "Khứa Tấu Hài Nhây",
+        "engine": "edge",
+        "edge_voice": "vi-VN-NamMinhNeural",
+        "rate_offset_pct": 6,
+        "pitch": "+3Hz",
+    },
+    "ong_chu_tram_cam": {
+        "id": "ong_chu_tram_cam",
+        "label": "Ông Chú Bất Lực",
+        "engine": "edge",
+        "edge_voice": "vi-VN-NamMinhNeural",
+        "rate_offset_pct": -4,
+        "pitch": "-3Hz",
+    },
+}
+
+_VOICE_ALIASES: dict[str, str] = {
+    "mix_rule": "mix_rule",
+    "mix": "mix_rule",
+    "random": "mix_rule",
+    "auto": "mix_rule",
+    "no_tts": "no_tts",
+    "off": "no_tts",
+    "mute": "no_tts",
+    "none": "no_tts",
+    "tat_giong": "no_tts",
+    "nam_hong_bien": "nam_hong_bien",
+    "thanh_nien_hong_bien": "nam_hong_bien",
+    "thanh_nien": "nam_hong_bien",
+    "hong_bien": "nam_hong_bien",
+    "nam_minh": "nam_hong_bien",
+    "nam": "nam_hong_bien",
+    "nu_ke_chuyen": "nu_ke_chuyen",
+    "chi_dep_ke_phot": "nu_ke_chuyen",
+    "chi_dep": "nu_ke_chuyen",
+    "hoai_my": "nu_ke_chuyen",
+    "nu": "nu_ke_chuyen",
+    "chi_google_speed": "chi_google_speed",
+    "chi_google": "chi_google_speed",
+    "google": "chi_google_speed",
+    "chi_google_vo_tri": "chi_google_speed",
+    "ba_hang_xom": "ba_hang_xom",
+    "ba_hang_xom_xeo_xat": "ba_hang_xom",
+    "hang_xom": "ba_hang_xom",
+    "xeo_xat": "ba_hang_xom",
+    "khua_tau_hai": "khua_tau_hai",
+    "khua_tau_hai_nhay": "khua_tau_hai",
+    "tau_hai": "khua_tau_hai",
+    "ong_chu_tram_cam": "ong_chu_tram_cam",
+    "ong_chu_bat_luc": "ong_chu_tram_cam",
+    "ong_chu": "ong_chu_tram_cam",
+    "bat_luc": "ong_chu_tram_cam",
+    "tram_cam": "ong_chu_tram_cam",
+}
+
+
+def _strip_accents(text: str) -> str:
+    s = unicodedata.normalize("NFD", text or "")
+    s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
+    return s.replace("đ", "d").replace("Đ", "D")
+
+
+def normalize_studio_voice(raw: Optional[str]) -> Optional[str]:
+    if not raw:
+        return None
+    s = str(raw).strip()
+    if s in ("vi-VN-NamMinhNeural", "vi-VN-HoaiMyNeural"):
+        return "nam_hong_bien" if "NamMinh" in s else "nu_ke_chuyen"
+    cleaned = re.sub(r"[^a-z0-9_]", "", re.sub(r"[\s\-]+", "_", _strip_accents(s).lower())).strip("_")
+    return _VOICE_ALIASES.get(cleaned) or (cleaned if cleaned in STUDIO_VOICE_PERSONAS else None)
+
+
+def _list_audio_assets(subdir: str) -> list[dict[str, str]]:
+    root = ASSETS_DIR / subdir
+    if not root.exists():
+        return []
+    items: list[dict[str, str]] = []
+    for fp in sorted(root.rglob("*")):
+        if fp.is_file() and fp.suffix.lower() in {".mp3", ".wav", ".m4a", ".ogg"}:
+            rel = fp.relative_to(root).with_suffix("").as_posix()
+            items.append({"id": fp.stem, "rel": rel, "path": str(fp)})
+    return items
+
+
+def _resolve_asset_file(subdir: str, query: Optional[str]) -> Optional[Path]:
+    if not query:
+        return None
+    q = str(query).strip()
+    p = Path(q)
+    if p.is_file():
+        return p
+    ql = q.lower().removesuffix(".mp3").removesuffix(".wav")
+    for item in _list_audio_assets(subdir):
+        if item["id"].lower() == ql or item["rel"].lower() == ql or ql in item["rel"].lower():
+            return Path(item["path"])
+    return None
+
+
+def get_studio_catalog() -> dict[str, Any]:
+    """Danh mục đầy đủ giọng đọc (giống Threads), font, nhạc nền và SFX cho Muse AI chọn khi dựng JSON."""
+    fonts_dir = ASSETS_DIR / "fonts"
+    fonts = sorted(fp.stem for fp in fonts_dir.glob("*.ttf")) if fonts_dir.exists() else []
+    return {
+        "voices": [
+            {"id": vid, "label": info["label"], "engine": info["engine"]}
+            for vid, info in STUDIO_VOICE_PERSONAS.items()
+        ]
+        + [
+            {"id": "mix_rule", "label": "Mix Random Có Quy Luật (đổi giọng mượt từng câu)", "engine": "mix"},
+            {"id": "no_tts", "label": "Tắt giọng (Chỉ giữ tiếng gốc / BGM / SFX)", "engine": "none"},
+        ],
+        "fonts": fonts,
+        "bgm_tracks": [x["rel"] for x in _list_audio_assets("bgm")],
+        "sfx_list": [x["rel"] for x in _list_audio_assets("sfx")],
+        "default_ocr_style": dict(DEFAULT_TEXTBOX_STYLE),
+    }
+
+
+def _parse_srt_file(srt_path: Path) -> list[dict[str, Any]]:
+    """Đọc file SRT thành danh sách cues [{id, start, end, text_vi}]."""
+    if not srt_path.exists():
+        return []
+    raw = srt_path.read_text(encoding="utf-8", errors="ignore")
+    blocks = re.split(r"\r?\n\r?\n+", raw.strip())
+    cues: list[dict[str, Any]] = []
+    ts_re = re.compile(
+        r"(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3})"
+    )
+    for idx, blk in enumerate(blocks, start=1):
+        lines = [ln.strip() for ln in blk.splitlines() if ln.strip()]
+        if len(lines) < 2:
+            continue
+        m = ts_re.search(lines[1]) or ts_re.search(lines[0])
+        if not m:
+            continue
+        h1, m1, s1, ms1, h2, m2, s2, ms2 = (int(x) for x in m.groups())
+        start_s = round(h1 * 3600 + m1 * 60 + s1 + ms1 / 1000.0, 3)
+        end_s = round(h2 * 3600 + m2 * 60 + s2 + ms2 / 1000.0, 3)
+        text_start = 2 if ts_re.search(lines[1]) else 1
+        txt = " ".join(lines[text_start:]).strip()
+        if txt:
+            cues.append({"id": idx, "start": start_s, "end": end_s, "text_vi": txt, "voice": None, "sfx": None})
+    return cues
+
+
+def build_default_edit_spec(
+    *,
+    bundle_dir: Path,
+    video_path: Optional[Path] = None,
+    target_label: str = "",
+    overrides: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
+    """Khởi tạo edit_spec.json chuẩn phòng dựng từ bundle ready_for_dub (tự nạp sẵn OCR, SRT, BGM)."""
+    src_mp4 = video_path or (bundle_dir / "source.mp4")
+    if not src_mp4.exists():
+        raise FileNotFoundError(f"Không tìm thấy video gốc tại {src_mp4}")
+
+    meta: dict[str, Any] = {}
+    meta_path = bundle_dir / "meta.json"
+    if meta_path.exists():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except Exception:
+            meta = {}
+
+    ocr_data: dict[str, Any] = {}
+    ocr_path = bundle_dir / "ocr_mask.json"
+    if ocr_path.exists():
+        try:
+            ocr_data = json.loads(ocr_path.read_text(encoding="utf-8"))
+        except Exception:
+            ocr_data = {}
+
+    cues: list[dict[str, Any]] = []
+    srt_vi = bundle_dir / "script_vi.srt"
+    if srt_vi.exists():
+        cues = _parse_srt_file(srt_vi)
+    elif isinstance(meta.get("segments"), list):
+        for seg in meta["segments"]:
+            txt = str(seg.get("text_vi") or seg.get("text_zh") or "").strip()
+            if txt:
+                cues.append(
+                    {
+                        "id": seg.get("id"),
+                        "start": round(float(seg.get("start", 0.0)), 3),
+                        "end": round(float(seg.get("end", 0.0)), 3),
+                        "text_vi": txt,
+                        "voice": None,
+                        "sfx": None,
+                    }
+                )
+
+    bgm_wav = bundle_dir / "bgm.wav"
+    spec: dict[str, Any] = {
+        "version": "1.0",
+        "target": target_label or str(meta.get("short_code") or bundle_dir.name),
+        "source_video": str(src_mp4),
+        "bgm_wav": str(bgm_wav) if bgm_wav.exists() else None,
+        "output": {
+            "width": 1080,
+            "height": 1920,
+            "fps": 30,
+            "fit_mode": "preserve",       # preserve | cover | contain_blur
+            "zoom_factor": 1.0,           # 1.0 = giữ nguyên 100%, 1.03 = zoom nhẹ 3% chống reup
+            "speed": 1.0,                 # 1.0..1.35
+            "strip_metadata": True,       # Xóa sạch metadata gốc Douyin
+            "color_eq": None,             # Tùy chọn {"brightness":0.02,"contrast":1.04,"saturation":1.05}
+        },
+        "clips": [],                      # [] = giữ trọn video gốc; hoặc [{"start":0,"end":58,"speed":1.05}]
+        "voice": {
+            "mode": "nam_hong_bien",      # 6 persona giống Threads + mix_rule + no_tts
+            "allowed_voices": [],
+            "speed": 1.15,                # Hệ số tốc độ nói (0.7..1.6)
+            "max_fit_atempo": 1.45,       # Tự nén tempo vừa khít mốc giây gốc
+            "volume": 1.0,
+            "sync_mode": "fit_window",    # fit_window | sequential
+        },
+        "audio": {
+            "use_demucs_bgm": bgm_wav.exists(),
+            "original_volume": 0.35,      # Giữ tiếng hiện trường / BGM gốc (tự duck khi giọng Việt nói)
+            "ducking_enabled": True,
+            "ducking_ratio": 6.0,
+            "bgm_track": None,            # Tên track trong assets/bgm/ (vd "wii_shop_chill_story")
+            "bgm_volume": 0.14,
+            "bgm_start_sec": 0.0,
+            "normalize_lufs": -14.0,
+            "sfx_events": [],             # [{"at": 0.3, "sfx": "memes/vine_boom", "volume": 0.55}]
+        },
+        "ocr_mask": {
+            "enabled": True,              # Mặc định BẬT che chữ cháy gốc bằng OCR row-by-row
+            "mode": "auto",               # auto | custom | off
+            "style": merge_textbox_style(ocr_data.get("textbox_style") if isinstance(ocr_data.get("textbox_style"), dict) else None),
+            "static_boxes": list(ocr_data.get("red_box_covers") or []),
+            "per_cue_enabled": bool(ocr_data.get("per_cue_boxes")),
+            "per_cue_boxes": list(ocr_data.get("per_cue_boxes") or []),
+        },
+        "subtitles": {
+            "enabled": True,
+            "style": "pill",              # pill (bo tròn trắng chữ đen) | stroke (trắng viền đen) | box_dark
+            "bg_color": "#FFFFFF",
+            "bg_opacity": 0.96,
+            "text_color": "#111827",
+            "border_radius_px": 16,
+            "font_family": "BeVietnamPro-ExtraBold",
+            "font_size": 44,
+            "y_pct": 0.78,
+            "max_width_pct": 0.86,
+            "avoid_duplicate_when_ocr_active": True,
+        },
+        "header_banner": {
+            "enabled": False,             # Mặc định TẮT để giữ khung video gốc sạch; bật true khi muốn tiêu đề ghim
+            "title": str(meta.get("summary_vi") or meta.get("title") or "").strip()[:90],
+            "badge": "",
+            "bg_color": "#FFFFFF",
+            "text_color": "#111827",
+            "badge_bg_color": "#EF4444",
+            "badge_text_color": "#FFFFFF",
+            "y_pct": 0.075,
+            "border_radius_px": 18,
+            "font_family": "BeVietnamPro-Black",
+            "font_size": 42,
+        },
+        "watermark": {
+            "enabled": False,             # KHÔNG gắn watermark gốc; chỉ bật nếu gắn tên kênh TikTok của chủ kênh
+            "text": "",
+            "position": "top_right",
+            "opacity": 0.45,
+        },
+        "cues": cues,
+    }
+    if isinstance(overrides, dict):
+        _deep_merge_dict(spec, overrides)
+    return spec
+
+
+def _deep_merge_dict(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    for k, v in patch.items():
+        if isinstance(v, dict) and isinstance(base.get(k), dict):
+            _deep_merge_dict(base[k], v)
+        else:
+            base[k] = v
+    return base
+
+
+def _resolve_cue_voice_id(
+    cue_voice: Optional[str],
+    *,
+    mode: str,
+    allowed_voices: list[str],
+    cue_idx: int,
+    prev_voice: Optional[str],
+    rng: random.Random,
+) -> str:
+    explicit = normalize_studio_voice(cue_voice)
+    if explicit in STUDIO_VOICE_PERSONAS or explicit == "no_tts":
+        return explicit
+
+    norm_mode = normalize_studio_voice(mode) or "nam_hong_bien"
+    if norm_mode == "no_tts":
+        return "no_tts"
+    if norm_mode in STUDIO_VOICE_PERSONAS:
+        return norm_mode
+
+    pool = [v for v in (normalize_studio_voice(x) for x in allowed_voices) if v in STUDIO_VOICE_PERSONAS]
+    if not pool:
+        pool = list(STUDIO_VOICE_PERSONAS.keys())
+    candidates = [v for v in pool if v != prev_voice] or pool
+    return candidates[cue_idx % len(candidates)] if len(candidates) <= 2 else rng.choice(candidates)
+
+
+def _format_atempo_chain(factor: float) -> str:
+    """Tạo chuỗi filter atempo hợp lệ cho FFmpeg (mỗi mắt xích trong [0.5, 2.0])."""
+    f = max(0.5, min(4.0, float(factor)))
+    parts: list[str] = []
+    while f > 2.0:
+        parts.append("atempo=2.0")
+        f /= 2.0
+    while f < 0.5:
+        parts.append("atempo=0.5")
+        f /= 0.5
+    parts.append(f"atempo={f:.4f}")
+    return ",".join(parts)
+
+
+def _synthesize_cue_to_wav(
+    text: str,
+    voice_id: str,
+    out_wav: Path,
+    *,
+    speed_mult: float = 1.15,
+) -> Path:
+    """Sinh 1 câu thoại tiếng Việt ra WAV chuẩn 44.1kHz stereo bằng đúng 6 Persona Threads (Edge-TTS / gTTS)."""
+    persona = STUDIO_VOICE_PERSONAS.get(voice_id) or STUDIO_VOICE_PERSONAS["nam_hong_bien"]
+    raw_mp3 = out_wav.with_suffix(".raw.mp3")
+    engine = persona["engine"]
+    clean_text = " ".join(str(text or "").split())
+
+    def _run_edge() -> None:
+        import edge_tts  # type: ignore
+
+        base_pct = int(persona.get("rate_offset_pct", 0))
+        extra_pct = int(round((float(speed_mult) - 1.0) * 100))
+        total_pct = max(-35, min(60, base_pct + extra_pct))
+        rate_str = f"{total_pct:+d}%"
+        pitch_str = str(persona.get("pitch") or "+0Hz")
+        edge_voice = str(persona.get("edge_voice") or "vi-VN-NamMinhNeural")
+
+        async def _save() -> None:
+            comm = edge_tts.Communicate(clean_text, voice=edge_voice, rate=rate_str, pitch=pitch_str)
+            await comm.save(str(raw_mp3))
+
+        asyncio.run(_save())
+
+    used_gtts = False
+    if engine == "gtts":
+        try:
+            from gtts import gTTS  # type: ignore
+
+            gTTS(text=clean_text, lang="vi", slow=False).save(str(raw_mp3))
+            used_gtts = True
+        except Exception:
+            _run_edge()
+    else:
+        _run_edge()
+
+    # Chuẩn hóa sang WAV 44.1kHz stereo (nếu gTTS thì áp speed_mult qua atempo)
+    af_parts = ["silenceremove=start_periods=1:start_threshold=-45dB:stop_periods=-1:stop_duration=0.12:stop_threshold=-45dB"]
+    if used_gtts and abs(float(speed_mult) - 1.0) >= 0.03:
+        af_parts.append(_format_atempo_chain(float(speed_mult)))
+
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-i", str(raw_mp3),
+            "-af", ",".join(af_parts),
+            "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le",
+            str(out_wav),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=60,
+    )
+    raw_mp3.unlink(missing_ok=True)
+    return out_wav
+
+
+def _wav_duration(wav_path: Path) -> float:
+    with wave.open(str(wav_path), "rb") as wf:
+        frames = wf.getnframes()
+        rate = wf.getframerate() or 44100
+        return frames / float(rate)
+
+
+def _stretch_wav_to_fit(src_wav: Path, dst_wav: Path, tempo: float) -> Path:
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-i", str(src_wav),
+            "-af", _format_atempo_chain(tempo),
+            "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le",
+            str(dst_wav),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=60,
+    )
+    return dst_wav
+
+
+def assemble_pcm_timeline(
+    events: list[tuple[float, Path, float]],
+    *,
+    total_duration: float,
+    out_wav: Path,
+    sample_rate: int = 44100,
+) -> Path:
+    """Ghép hàng trăm file WAV (thoại từng câu hoặc SFX) đúng mốc mili-giây bằng PCM buffer — siêu nhanh, 0 giới hạn FFmpeg."""
+    total_frames = max(1, int(math.ceil(max(0.1, float(total_duration)) * sample_rate)))
+    mix_buf = array.array("i", [0] * (total_frames * 2))
+
+    for start_sec, wav_path, gain in events:
+        if not wav_path.exists():
+            continue
+        with wave.open(str(wav_path), "rb") as wf:
+            if wf.getframerate() != sample_rate or wf.getnchannels() != 2 or wf.getsampwidth() != 2:
+                continue
+            raw_bytes = wf.readframes(wf.getnframes())
+        samples = array.array("h")
+        samples.frombytes(raw_bytes)
+        offset = max(0, int(round(float(start_sec) * sample_rate))) * 2
+        g = float(gain)
+        limit = min(len(samples), len(mix_buf) - offset)
+        if limit <= 0:
+            continue
+        if abs(g - 1.0) < 1e-3:
+            for i in range(limit):
+                mix_buf[offset + i] += samples[i]
+        else:
+            for i in range(limit):
+                mix_buf[offset + i] += int(samples[i] * g)
+
+    clamped = array.array("h", (max(-32768, min(32767, v)) for v in mix_buf))
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(out_wav), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(clamped.tobytes())
+    return out_wav
+
+
+def _prepare_video_base(
+    src_mp4: Path,
+    dst_mp4: Path,
+    *,
+    output_cfg: dict[str, Any],
+    clips: list[dict[str, Any]],
+) -> tuple[Path, float, dict[str, Any]]:
+    """Chuẩn hóa video gốc sạch 1080x1920 (hỗ trợ cắt ghép clips, tốc độ, zoom nhẹ, chỉnh màu, xóa metadata)."""
+    src_w, src_h, src_dur = _probe_video_geometry(src_mp4)
+    out_w = int(output_cfg.get("width") or 1080)
+    out_h = int(output_cfg.get("height") or 1920)
+    fps = int(output_cfg.get("fps") or 30)
+    fit_mode = str(output_cfg.get("fit_mode") or "preserve").lower()
+    zoom = max(1.0, min(1.25, float(output_cfg.get("zoom_factor") or 1.0)))
+    global_speed = max(0.5, min(2.0, float(output_cfg.get("speed") or 1.0)))
+    color_eq = output_cfg.get("color_eq")
+
+    # Tính transform để quy đổi tọa độ OCR từ khung gốc sang khung 1080x1920 chuẩn xác
+    if fit_mode == "cover":
+        scale_f = max(out_w / max(src_w, 1), out_h / max(src_h, 1)) * zoom
+        scaled_w, scaled_h = src_w * scale_f, src_h * scale_f
+        off_x = (out_w - scaled_w) / 2.0
+        off_y = (out_h - scaled_h) / 2.0
+        vf_scale = (
+            f"scale={int(round(scaled_w))}:{int(round(scaled_h))}:flags=lanczos,"
+            f"crop={out_w}:{out_h}"
+        )
+    elif fit_mode == "contain_blur":
+        scale_f = min(out_w / max(src_w, 1), out_h / max(src_h, 1)) * zoom
+        scaled_w = min(out_w, int(round(src_w * scale_f)))
+        scaled_h = min(out_h, int(round(src_h * scale_f)))
+        off_x = (out_w - scaled_w) / 2.0
+        off_y = (out_h - scaled_h) / 2.0
+        vf_scale = None  # Xử lý riêng qua split blur bên dưới
+    else:
+        # "preserve": giữ nguyên tỷ lệ khung gốc sạch (với video dọc 9:16 vừa khít 1080x1920)
+        scale_f = min(out_w / max(src_w, 1), out_h / max(src_h, 1)) * zoom
+        scaled_w = int(round(src_w * scale_f))
+        scaled_h = int(round(src_h * scale_f))
+        if scaled_w >= out_w and scaled_h >= out_h:
+            off_x = (out_w - scaled_w) / 2.0
+            off_y = (out_h - scaled_h) / 2.0
+            vf_scale = f"scale={scaled_w}:{scaled_h}:flags=lanczos,crop={out_w}:{out_h}"
+        else:
+            off_x = (out_w - scaled_w) / 2.0
+            off_y = (out_h - scaled_h) / 2.0
+            vf_scale = (
+                f"scale={scaled_w}:{scaled_h}:flags=lanczos,"
+                f"pad={out_w}:{out_h}:(ow-iw)/2:(oh-ih)/2:black"
+            )
+
+    eq_filter = ""
+    if isinstance(color_eq, dict):
+        b = float(color_eq.get("brightness", 0.0))
+        c = float(color_eq.get("contrast", 1.0))
+        s = float(color_eq.get("saturation", 1.0))
+        eq_filter = f",eq=brightness={b:.3f}:contrast={c:.3f}:saturation={s:.3f}"
+
+    # Kiểm tra xem video gốc có audio stream không
+    probe_a = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(src_mp4)],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    has_audio = bool((probe_a.stdout or "").strip())
+
+    # Trường hợp cắt ghép nhiều đoạn `clips`
+    valid_clips = [c for c in (clips or []) if float(c.get("end", 0)) > float(c.get("start", 0))]
+    if valid_clips:
+        fc_parts: list[str] = []
+        concat_in: list[str] = []
+        for idx, cl in enumerate(valid_clips):
+            t0 = max(0.0, float(cl["start"]))
+            t1 = float(cl["end"])
+            spd = max(0.5, min(2.0, float(cl.get("speed") or global_speed)))
+            fc_parts.append(f"[0:v]trim=start={t0:.3f}:end={t1:.3f},setpts=(PTS-STARTPTS)/{spd:.4f}[v{idx}]")
+            if has_audio:
+                fc_parts.append(
+                    f"[0:a]atrim=start={t0:.3f}:end={t1:.3f},asetpts=PTS-STARTPTS,{_format_atempo_chain(spd)}[a{idx}]"
+                )
+                concat_in.append(f"[v{idx}][a{idx}]")
+            else:
+                concat_in.append(f"[v{idx}]")
+        n = len(valid_clips)
+        if has_audio:
+            fc_parts.append(f"{''.join(concat_in)}concat=n={n}:v=1:a=1[vcat][acat]")
+        else:
+            fc_parts.append(f"{''.join(concat_in)}concat=n={n}:v=1:a=0[vcat]")
+
+        if vf_scale is None:
+            fc_parts.append(
+                f"[vcat]split=2[bg][fg];"
+                f"[bg]scale={out_w}:{out_h}:force_original_aspect_ratio=increase,crop={out_w}:{out_h},boxblur=24:4[bgb];"
+                f"[fg]scale={scaled_w}:{scaled_h}:flags=lanczos[fgs];"
+                f"[bgb][fgs]overlay=(W-w)/2:(H-h)/2,fps={fps}{eq_filter},format=yuv420p[vout]"
+            )
+        else:
+            fc_parts.append(f"[vcat]{vf_scale},fps={fps}{eq_filter},format=yuv420p[vout]")
+
+        cmd = ["ffmpeg", "-y", "-i", str(src_mp4), "-filter_complex", ";".join(fc_parts), "-map", "[vout]"]
+        if has_audio:
+            cmd.extend(["-map", "[acat]", "-c:a", "aac", "-b:a", "192k"])
+        else:
+            cmd.append("-an")
+        cmd.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-map_metadata", "-1", str(dst_mp4)])
+        subprocess.run(cmd, check=True, capture_output=True, timeout=360)
+    else:
+        pts_part = f"setpts=PTS/{global_speed:.4f}," if abs(global_speed - 1.0) > 1e-3 else ""
+        if vf_scale is None:
+            fc = (
+                f"[0:v]{pts_part}split=2[bg][fg];"
+                f"[bg]scale={out_w}:{out_h}:force_original_aspect_ratio=increase,crop={out_w}:{out_h},boxblur=24:4[bgb];"
+                f"[fg]scale={scaled_w}:{scaled_h}:flags=lanczos[fgs];"
+                f"[bgb][fgs]overlay=(W-w)/2:(H-h)/2,fps={fps}{eq_filter},format=yuv420p[vout]"
+            )
+            cmd = ["ffmpeg", "-y", "-i", str(src_mp4), "-filter_complex", fc, "-map", "[vout]"]
+        else:
+            cmd = [
+                "ffmpeg", "-y", "-i", str(src_mp4),
+                "-map", "0:v:0",
+                "-vf", f"{pts_part}{vf_scale},fps={fps}{eq_filter},format=yuv420p",
+            ]
+        if has_audio:
+            if abs(global_speed - 1.0) > 1e-3:
+                cmd.extend(["-map", "0:a", "-af", _format_atempo_chain(global_speed), "-c:a", "aac", "-b:a", "192k"])
+            else:
+                cmd.extend(["-map", "0:a", "-c:a", "aac", "-b:a", "192k"])
+        else:
+            cmd.append("-an")
+        cmd.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-map_metadata", "-1", str(dst_mp4)])
+        subprocess.run(cmd, check=True, capture_output=True, timeout=360)
+
+    _, _, new_dur = _probe_video_geometry(dst_mp4)
+    transform = {
+        "src_w": src_w,
+        "src_h": src_h,
+        "out_w": out_w,
+        "out_h": out_h,
+        "scale": scale_f,
+        "off_x": off_x,
+        "off_y": off_y,
+        "has_audio": has_audio,
+    }
+    return dst_mp4, new_dur or src_dur, transform
+
+
+def _transform_box_to_canvas(box: dict[str, Any], tf: dict[str, Any]) -> dict[str, Any]:
+    """Quy đổi tọa độ khung OCR từ độ phân giải video gốc sang khung thành phẩm 1080x1920."""
+    sc = float(tf["scale"])
+    ox = float(tf["off_x"])
+    oy = float(tf["off_y"])
+    ow = int(tf["out_w"])
+    oh = int(tf["out_h"])
+    nx1 = max(0, min(ow - 2, int(round(float(box["x"]) * sc + ox))))
+    ny1 = max(0, min(oh - 2, int(round(float(box["y"]) * sc + oy))))
+    nx2 = max(nx1 + 2, min(ow, int(round(float(box["x2"]) * sc + ox))))
+    ny2 = max(ny1 + 2, min(oh, int(round(float(box["y2"]) * sc + oy))))
+    return {
+        **box,
+        "x": nx1,
+        "y": ny1,
+        "x2": nx2,
+        "y2": ny2,
+        "w": nx2 - nx1,
+        "h": ny2 - ny1,
+    }
+
+
+def _draw_header_banner(base: Image.Image, cfg: dict[str, Any]) -> Image.Image:
+    if not cfg.get("enabled"):
+        return base
+    title = " ".join(str(cfg.get("title") or "").split())
+    badge = " ".join(str(cfg.get("badge") or "").split())
+    if not title and not badge:
+        return base
+
+    w, h = base.size
+    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    y_top = int(round(h * float(cfg.get("y_pct", 0.075))))
+    max_w = int(round(w * 0.88))
+    font_family = str(cfg.get("font_family") or "BeVietnamPro-Black")
+    font_size = int(cfg.get("font_size") or 42)
+    radius = int(cfg.get("border_radius_px") or 18)
+
+    cur_y = y_top
+    if badge:
+        b_font = _load_font(font_family, max(20, int(font_size * 0.65)))
+        btb = draw.textbbox((0, 0), badge, font=b_font)
+        bw, bh = (btb[2] - btb[0]) + 32, (btb[3] - btb[1]) + 16
+        bx1 = int((w - bw) / 2)
+        draw.rounded_rectangle(
+            [bx1, cur_y, bx1 + bw, cur_y + bh],
+            radius=min(14, bh // 2),
+            fill=_parse_rgba(str(cfg.get("badge_bg_color") or "#EF4444"), 1.0),
+        )
+        draw.text(
+            (bx1 + 16 - btb[0], cur_y + 8 - btb[1]),
+            badge,
+            font=b_font,
+            fill=_parse_rgba(str(cfg.get("badge_text_color") or "#FFFFFF"), 1.0),
+        )
+        cur_y += bh + 10
+
+    if title:
+        pad_x, pad_y = 26, 16
+        inner_w = max_w - 2 * pad_x
+        cur_sz = font_size
+        font = _load_font(font_family, cur_sz)
+        lines = _wrap_text_lines(draw, title, font, inner_w)
+        while len(lines) > 3 and cur_sz > 22:
+            cur_sz -= 2
+            font = _load_font(font_family, cur_sz)
+            lines = _wrap_text_lines(draw, title, font, inner_w)
+        spacing = max(6, int(cur_sz * 0.24))
+        bbs = [draw.textbbox((0, 0), ln, font=font) for ln in lines]
+        max_lw = max((tb[2] - tb[0]) for tb in bbs)
+        lhs = [tb[3] - tb[1] for tb in bbs]
+        total_h = sum(lhs) + spacing * max(0, len(lines) - 1)
+        box_w = min(max_w, max_lw + 2 * pad_x)
+        box_h = total_h + 2 * pad_y
+        x1 = int((w - box_w) / 2)
+        draw.rounded_rectangle(
+            [x1, cur_y, x1 + box_w, cur_y + box_h],
+            radius=min(radius, box_h // 2),
+            fill=_parse_rgba(str(cfg.get("bg_color") or "#FFFFFF"), 0.96),
+        )
+        ty_cur = cur_y + pad_y
+        txt_rgba = _parse_rgba(str(cfg.get("text_color") or "#111827"), 1.0)
+        for ln, tb, lh in zip(lines, bbs, lhs):
+            lw = tb[2] - tb[0]
+            draw.text((x1 + (box_w - lw) / 2 - tb[0], ty_cur - tb[1]), ln, font=font, fill=txt_rgba)
+            ty_cur += lh + spacing
+
+    return Image.alpha_composite(base, overlay)
+
+
+def _draw_channel_watermark(base: Image.Image, cfg: dict[str, Any]) -> Image.Image:
+    if not cfg.get("enabled"):
+        return base
+    text = str(cfg.get("text") or "").strip()
+    if not text:
+        return base
+    w, h = base.size
+    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    font = _load_font("BeVietnamPro-ExtraBold", 26)
+    tb = draw.textbbox((0, 0), text, font=font)
+    tw, th = tb[2] - tb[0], tb[3] - tb[1]
+    pos = str(cfg.get("position") or "top_right").lower()
+    margin = 36
+    x = margin if "left" in pos else (w - tw - margin)
+    y = (h - th - 140) if "bottom" in pos else 56
+    alpha = max(0.1, min(1.0, float(cfg.get("opacity", 0.45))))
+    draw.text((x + 2, y + 2), text, font=font, fill=(0, 0, 0, int(alpha * 180)))
+    draw.text((x, y), text, font=font, fill=(255, 255, 255, int(alpha * 255)))
+    return Image.alpha_composite(base, overlay)
+
+
+def _draw_subtitle_pill(
+    base: Image.Image,
+    text: str,
+    cfg: dict[str, Any],
+    *,
+    avoid_boxes: Optional[list[dict[str, Any]]] = None,
+) -> Image.Image:
+    """Vẽ phụ đề tiếng Việt động — tự né sang vị trí thoáng nếu đụng hộp OCR che chữ cháy."""
+    clean = " ".join(str(text or "").split())
+    if not clean:
+        return base
+    w, h = base.size
+    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+
+    style_kind = str(cfg.get("style") or "pill").lower()
+    font_family = str(cfg.get("font_family") or "BeVietnamPro-ExtraBold")
+    cur_sz = int(cfg.get("font_size") or 44)
+    max_w = int(round(w * float(cfg.get("max_width_pct", 0.86))))
+    pad_x, pad_y = 24, 14
+    inner_w = max_w - 2 * pad_x
+
+    font = _load_font(font_family, cur_sz)
+    lines = _wrap_text_lines(draw, clean, font, inner_w)
+    while len(lines) > 3 and cur_sz > 24:
+        cur_sz -= 2
+        font = _load_font(font_family, cur_sz)
+        lines = _wrap_text_lines(draw, clean, font, inner_w)
+
+    spacing = max(6, int(cur_sz * 0.24))
+    bbs = [draw.textbbox((0, 0), ln, font=font) for ln in lines]
+    max_lw = max((tb[2] - tb[0]) for tb in bbs)
+    lhs = [tb[3] - tb[1] for tb in bbs]
+    total_h = sum(lhs) + spacing * max(0, len(lines) - 1)
+    box_w = min(max_w, max_lw + 2 * pad_x)
+    box_h = total_h + 2 * pad_y
+
+    x1 = int((w - box_w) / 2)
+    y1 = int(round(h * float(cfg.get("y_pct", 0.78)) - box_h / 2))
+    y1 = max(80, min(h - box_h - 120, y1))
+
+    # Tự né nếu trùng vùng với hộp OCR che chữ cháy đang hiển thị
+    for ab in avoid_boxes or []:
+        ay1, ay2 = int(ab["y"]), int(ab["y2"])
+        if y1 < ay2 + 12 and (y1 + box_h) > ay1 - 12:
+            above = ay1 - box_h - 14
+            below = ay2 + 14
+            if above >= int(h * 0.20):
+                y1 = above
+            elif below + box_h <= h - 100:
+                y1 = below
+
+    if style_kind == "stroke":
+        ty_cur = y1 + pad_y
+        for ln, tb, lh in zip(lines, bbs, lhs):
+            lw = tb[2] - tb[0]
+            tx = x1 + (box_w - lw) / 2 - tb[0]
+            ty = ty_cur - tb[1]
+            draw.text(
+                (tx, ty),
+                ln,
+                font=font,
+                fill=(255, 255, 255, 255),
+                stroke_width=4,
+                stroke_fill=(0, 0, 0, 240),
+            )
+            ty_cur += lh + spacing
+    else:
+        bg_hex = "#111827" if style_kind == "box_dark" else str(cfg.get("bg_color") or "#FFFFFF")
+        txt_hex = "#FFFFFF" if style_kind == "box_dark" else str(cfg.get("text_color") or "#111827")
+        alpha = 0.85 if style_kind == "box_dark" else float(cfg.get("bg_opacity", 0.96))
+        radius = min(int(cfg.get("border_radius_px", 16)), box_h // 2)
+        draw.rounded_rectangle(
+            [x1, y1, x1 + box_w, y1 + box_h],
+            radius=radius,
+            fill=_parse_rgba(bg_hex, alpha),
+        )
+        ty_cur = y1 + pad_y
+        txt_rgba = _parse_rgba(txt_hex, 1.0)
+        for ln, tb, lh in zip(lines, bbs, lhs):
+            lw = tb[2] - tb[0]
+            draw.text((x1 + (box_w - lw) / 2 - tb[0], ty_cur - tb[1]), ln, font=font, fill=txt_rgba)
+            ty_cur += lh + spacing
+
+    return Image.alpha_composite(base, overlay)
+
+
+def _apply_overlays_chunked(
+    base_video: Path,
+    overlays: list[tuple[Path, Optional[float], Optional[float]]],
+    out_video: Path,
+    *,
+    chunk_size: int = 24,
+) -> Path:
+    """Áp danh sách PNG overlay (tĩnh + theo mốc thời gian nửa mở [t0, t1)), tự chia lô 24 ảnh để chạy mượt cả video 10 phút."""
+    if not overlays:
+        shutil.copy2(base_video, out_video)
+        return out_video
+
+    tmp_dir = out_video.parent / "_studio_chunks"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    cur_in = base_video
+    try:
+        chunks = [overlays[i : i + chunk_size] for i in range(0, len(overlays), chunk_size)]
+        for c_idx, batch in enumerate(chunks):
+            is_last = c_idx == len(chunks) - 1
+            cur_out = out_video if is_last else (tmp_dir / f"chunk_{c_idx:03d}.mp4")
+            inputs = ["-i", str(cur_in)]
+            parts: list[str] = []
+            prev = "[0:v]"
+            for idx, (png_path, t0, t1) in enumerate(batch, start=1):
+                inputs.extend(["-i", str(png_path)])
+                lbl = f"[v{idx}]"
+                if t0 is not None and t1 is not None:
+                    parts.append(f"{prev}[{idx}:v]overlay=0:0:enable='gte(t,{t0:.3f})*lt(t,{t1:.3f})'{lbl}")
+                else:
+                    parts.append(f"{prev}[{idx}:v]overlay=0:0{lbl}")
+                prev = lbl
+            cmd = [
+                "ffmpeg", "-y", *inputs,
+                "-filter_complex", ";".join(parts),
+                "-map", prev, "-map", "0:a?",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
+                "-c:a", "copy", "-movflags", "+faststart", "-map_metadata", "-1",
+                str(cur_out),
+            ]
+            subprocess.run(cmd, check=True, capture_output=True, timeout=600)
+            cur_in = cur_out
+        return out_video
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def render_studio_video(
+    spec: dict[str, Any],
+    *,
+    out_mp4: Path,
+    work_dir: Optional[Path] = None,
+    gemini_api_key: Optional[str] = None,
+    gemini_model: str = "gemini-2.5-flash",
+) -> dict[str, Any]:
+    """Dựng video thành phẩm TikTok 1080x1920 trọn gói từ edit_spec.json (giữ video gốc sạch, OCR, 6 giọng Threads, auto-ducking)."""
+    src_mp4 = Path(str(spec["source_video"]))
+    if not src_mp4.exists():
+        raise FileNotFoundError(f"Không tìm thấy video gốc: {src_mp4}")
+
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    tmp_dir = (work_dir or out_mp4.parent) / f"_studio_tmp_{out_mp4.stem}"
+    if tmp_dir.exists():
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+
+    output_cfg = dict(spec.get("output") or {})
+    voice_cfg = dict(spec.get("voice") or {})
+    audio_cfg = dict(spec.get("audio") or {})
+    ocr_cfg = dict(spec.get("ocr_mask") or {})
+    sub_cfg = dict(spec.get("subtitles") or {})
+    banner_cfg = dict(spec.get("header_banner") or {})
+    wm_cfg = dict(spec.get("watermark") or {})
+    raw_cues = list(spec.get("cues") or [])
+
+    try:
+        # 1. Chuẩn hóa video gốc (sạch, không watermark, giữ khung gốc 1080x1920, cắt clips/tốc độ nếu có)
+        base_mp4 = tmp_dir / "base_video.mp4"
+        _, total_dur, tf = _prepare_video_base(
+            src_mp4,
+            base_mp4,
+            output_cfg=output_cfg,
+            clips=list(spec.get("clips") or []),
+        )
+        out_w, out_h = int(tf["out_w"]), int(tf["out_h"])
+
+        # Nếu bật OCR auto mà chưa có boxes -> tự quét OCR row-by-row luôn!
+        ocr_style = merge_textbox_style(ocr_cfg.get("style") if isinstance(ocr_cfg.get("style"), dict) else None)
+        static_ocr_boxes = list(ocr_cfg.get("static_boxes") or [])
+        per_cue_ocr = list(ocr_cfg.get("per_cue_boxes") or [])
+        if ocr_cfg.get("enabled", True) and str(ocr_cfg.get("mode") or "auto").lower() == "auto":
+            if not static_ocr_boxes and not per_cue_ocr:
+                ocr_res = detect_burned_text_mask(
+                    video_path=src_mp4,
+                    out_dir=tmp_dir / "ocr_auto",
+                    segments=raw_cues,
+                    sample_fps=1.0,
+                    style_overrides=ocr_style,
+                    gemini_api_key=gemini_api_key,
+                    gemini_model=gemini_model,
+                )
+                odata = ocr_res.get("data") or {}
+                static_ocr_boxes = list(odata.get("red_box_covers") or [])
+                per_cue_ocr = list(odata.get("per_cue_boxes") or [])
+
+        # 2. Sinh giọng đọc từng câu theo 6 Persona Threads + khớp mốc giây thông minh (fit_window / sequential)
+        clean_cues = resolve_temporal_overlaps(
+            raw_cues,
+            min_gap_sec=float(ocr_style.get("min_cue_gap_sec", 0.02)),
+        )
+        voice_mode = str(voice_cfg.get("mode") or "nam_hong_bien")
+        allowed_voices = list(voice_cfg.get("allowed_voices") or [])
+        voice_speed = float(voice_cfg.get("speed") or 1.15)
+        max_fit_atempo = max(1.0, min(2.0, float(voice_cfg.get("max_fit_atempo") or 1.45)))
+        sync_mode = str(voice_cfg.get("sync_mode") or "fit_window").lower()
+
+        rng = random.Random(str(spec.get("target") or src_mp4.name))
+        prev_voice: Optional[str] = None
+        dub_events: list[tuple[float, Path, float]] = []
+        sfx_events: list[tuple[float, Path, float]] = []
+        voices_used: list[dict[str, Any]] = []
+        seq_cursor = 0.0
+
+        # SFX rời do biên tập đặt theo giây
+        for ev in audio_cfg.get("sfx_events") or []:
+            sf = _resolve_asset_file("sfx", ev.get("sfx"))
+            if sf:
+                sfx_wav = tmp_dir / f"sfx_custom_{len(sfx_events):03d}.wav"
+                subprocess.run(
+                    ["ffmpeg", "-y", "-i", str(sf), "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(sfx_wav)],
+                    check=True,
+                    capture_output=True,
+                    timeout=30,
+                )
+                sfx_events.append((float(ev.get("at", 0.0)), sfx_wav, float(ev.get("volume", 0.55))))
+
+        for idx, cue in enumerate(clean_cues):
+            txt = str(cue.get("text_vi") or "").strip()
+            if not txt:
+                continue
+            vid = _resolve_cue_voice_id(
+                cue.get("voice"),
+                mode=voice_mode,
+                allowed_voices=allowed_voices,
+                cue_idx=idx,
+                prev_voice=prev_voice,
+                rng=rng,
+            )
+            prev_voice = vid
+
+            # SFX đính kèm trên từng câu (nếu có)
+            if cue.get("sfx"):
+                sf = _resolve_asset_file("sfx", cue.get("sfx"))
+                if sf:
+                    sw = tmp_dir / f"sfx_cue_{idx:03d}.wav"
+                    subprocess.run(
+                        ["ffmpeg", "-y", "-i", str(sf), "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(sw)],
+                        check=True,
+                        capture_output=True,
+                        timeout=30,
+                    )
+                    sfx_events.append((float(cue["start"]), sw, 0.55))
+
+            if vid == "no_tts":
+                voices_used.append({"id": cue.get("id", idx + 1), "voice": "no_tts", "start": cue["start"], "end": cue["end"]})
+                continue
+
+            cue_wav = tmp_dir / f"cue_{idx:03d}.wav"
+            _synthesize_cue_to_wav(txt, vid, cue_wav, speed_mult=voice_speed)
+            raw_dur = _wav_duration(cue_wav)
+
+            if sync_mode == "sequential":
+                place_at = max(float(cue["start"]), seq_cursor)
+                final_wav = cue_wav
+                final_dur = raw_dur
+                seq_cursor = place_at + final_dur + 0.08
+                cue["start"] = round(place_at, 3)
+                cue["end"] = round(min(total_dur, place_at + final_dur), 3)
+            else:
+                place_at = float(cue["start"])
+                next_start = float(clean_cues[idx + 1]["start"]) - 0.05 if idx + 1 < len(clean_cues) else total_dur
+                avail_dur = max(0.35, min(total_dur - place_at, max(float(cue["end"]) - place_at, next_start - place_at)))
+                final_wav = cue_wav
+                final_dur = raw_dur
+                if raw_dur > avail_dur and avail_dur > 0.2:
+                    need_tempo = min(max_fit_atempo, raw_dur / avail_dur)
+                    if need_tempo > 1.03:
+                        fit_wav = tmp_dir / f"cue_{idx:03d}_fit.wav"
+                        _stretch_wav_to_fit(cue_wav, fit_wav, need_tempo)
+                        final_wav = fit_wav
+                        final_dur = _wav_duration(fit_wav)
+
+            dub_events.append((place_at, final_wav, float(voice_cfg.get("volume", 1.0))))
+            voices_used.append(
+                {
+                    "id": cue.get("id", idx + 1),
+                    "voice": vid,
+                    "start": round(place_at, 3),
+                    "end": round(place_at + final_dur, 3),
+                    "duration": round(final_dur, 3),
+                }
+            )
+
+        # 3. Ghép ảnh Overlay (Lớp tĩnh: Header Banner + OCR tĩnh + Watermark; Lớp động: OCR từng câu + Phụ đề)
+        overlays: list[tuple[Path, Optional[float], Optional[float]]] = []
+        ocr_enabled = bool(ocr_cfg.get("enabled", True)) and str(ocr_cfg.get("mode") or "auto").lower() != "off"
+        use_per_cue_ocr = ocr_enabled and bool(ocr_cfg.get("per_cue_enabled")) and any(
+            isinstance(c.get("cover_box"), dict) for c in per_cue_ocr
+        )
+
+        # Lớp tĩnh (toàn video)
+        static_canvas = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
+        has_static_draw = False
+        scaled_static_ocr: list[dict[str, Any]] = []
+        if ocr_enabled and not use_per_cue_ocr and static_ocr_boxes:
+            for sb in static_ocr_boxes:
+                tb = _transform_box_to_canvas(sb, tf)
+                scaled_static_ocr.append(tb)
+                static_canvas = _draw_rounded_textbox_on_image(
+                    static_canvas, tb, str(sb.get("text_vi") or ""), ocr_style, debug_outer_raw=False
+                )
+                has_static_draw = True
+
+        if banner_cfg.get("enabled"):
+            static_canvas = _draw_header_banner(static_canvas, banner_cfg)
+            has_static_draw = True
+        if wm_cfg.get("enabled") and str(wm_cfg.get("text") or "").strip():
+            static_canvas = _draw_channel_watermark(static_canvas, wm_cfg)
+            has_static_draw = True
+
+        if has_static_draw:
+            static_png = tmp_dir / "overlay_static.png"
+            static_canvas.save(static_png)
+            overlays.append((static_png, None, None))
+
+        # Lớp động từng câu (per-cue OCR + phụ đề Việt tự né hộp OCR)
+        ocr_cue_by_id = {c.get("id"): c for c in per_cue_ocr}
+        sub_enabled = bool(sub_cfg.get("enabled", True))
+        avoid_dup = bool(sub_cfg.get("avoid_duplicate_when_ocr_active", True))
+
+        for idx, cue in enumerate(clean_cues):
+            t0 = max(0.0, float(cue["start"]))
+            t1 = min(total_dur, float(cue["end"]))
+            if t1 <= t0 + 0.02:
+                continue
+            txt = str(cue.get("text_vi") or "").strip()
+            cue_canvas = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
+            drew_any = False
+            active_ocr_boxes: list[dict[str, Any]] = list(scaled_static_ocr)
+            ocr_printed_text = False
+
+            if use_per_cue_ocr:
+                matched_ocr = ocr_cue_by_id.get(cue.get("id")) or (per_cue_ocr[idx] if idx < len(per_cue_ocr) else None)
+                if matched_ocr and (matched_ocr.get("cover_boxes") or matched_ocr.get("cover_box")):
+                    raw_cboxes = matched_ocr.get("cover_boxes") or [matched_ocr["cover_box"]]
+                    scaled_cboxes = [_transform_box_to_canvas(cb, tf) for cb in raw_cboxes if isinstance(cb, dict)]
+                    if scaled_cboxes:
+                        row_texts = _split_text_across_rows(txt, scaled_cboxes)
+                        for cb, rtxt in zip(scaled_cboxes, row_texts):
+                            cue_canvas = _draw_rounded_textbox_on_image(cue_canvas, cb, rtxt, ocr_style)
+                        active_ocr_boxes.extend(scaled_cboxes)
+                        drew_any = True
+                        ocr_printed_text = bool(txt)
+
+            if sub_enabled and txt and not (avoid_dup and ocr_printed_text):
+                cue_canvas = _draw_subtitle_pill(cue_canvas, txt, sub_cfg, avoid_boxes=active_ocr_boxes)
+                drew_any = True
+
+            if drew_any:
+                cpng = tmp_dir / f"overlay_cue_{idx:03d}.png"
+                cue_canvas.save(cpng)
+                overlays.append((cpng, t0, t1))
+
+        video_composited = tmp_dir / "video_composited.mp4"
+        _apply_overlays_chunked(base_mp4, overlays, video_composited)
+
+        # 4. Mix âm thanh chuẩn phòng thu (Auto-Ducking nền gốc/BGM + Dubbing + SFX + -14 LUFS)
+        dub_wav = tmp_dir / "dub_master.wav"
+        has_dub = bool(dub_events)
+        if has_dub:
+            assemble_pcm_timeline(dub_events, total_duration=total_dur, out_wav=dub_wav)
+
+        sfx_wav = tmp_dir / "sfx_master.wav"
+        has_sfx = bool(sfx_events)
+        if has_sfx:
+            assemble_pcm_timeline(sfx_events, total_duration=total_dur, out_wav=sfx_wav)
+
+        # Nguồn nền gốc (ưu tiên Demucs bgm.wav nếu bật và tồn tại)
+        bgm_demucs_path = Path(str(spec["bgm_wav"])) if spec.get("bgm_wav") else None
+        use_demucs = bool(audio_cfg.get("use_demucs_bgm", True)) and bgm_demucs_path and bgm_demucs_path.exists()
+        orig_vol = max(0.0, float(audio_cfg.get("original_volume", 0.35)))
+        extra_bgm_path = _resolve_asset_file("bgm", audio_cfg.get("bgm_track"))
+        bgm_vol = max(0.0, float(audio_cfg.get("bgm_volume", 0.14)))
+        bgm_start = max(0.0, float(audio_cfg.get("bgm_start_sec", 0.0)))
+        duck_on = bool(audio_cfg.get("ducking_enabled", True)) and has_dub
+        duck_ratio = max(2.0, min(16.0, float(audio_cfg.get("ducking_ratio", 6.0))))
+        target_lufs = float(audio_cfg.get("normalize_lufs") or -14.0)
+
+        a_inputs: list[str] = ["-i", str(video_composited)]
+        fc_audio: list[str] = []
+        bed_labels: list[str] = []
+        next_in = 1
+
+        if use_demucs and orig_vol > 0:
+            a_inputs.extend(["-i", str(bgm_demucs_path)])
+            fc_audio.append(
+                f"[{next_in}:a]atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS,volume={orig_vol:.3f},aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[bed_orig]"
+            )
+            bed_labels.append("[bed_orig]")
+            next_in += 1
+        elif tf["has_audio"] and orig_vol > 0:
+            fc_audio.append(
+                f"[0:a]volume={orig_vol:.3f},aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[bed_orig]"
+            )
+            bed_labels.append("[bed_orig]")
+
+        if extra_bgm_path and bgm_vol > 0:
+            a_inputs.extend(["-stream_loop", "-1", "-ss", f"{bgm_start:.2f}", "-i", str(extra_bgm_path)])
+            fc_audio.append(
+                f"[{next_in}:a]atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS,volume={bgm_vol:.3f},aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[bed_bgm]"
+            )
+            bed_labels.append("[bed_bgm]")
+            next_in += 1
+
+        dub_idx: Optional[int] = None
+        if has_dub:
+            a_inputs.extend(["-i", str(dub_wav)])
+            dub_idx = next_in
+            next_in += 1
+
+        sfx_idx: Optional[int] = None
+        if has_sfx:
+            a_inputs.extend(["-i", str(sfx_wav)])
+            sfx_idx = next_in
+            next_in += 1
+
+        final_mix_labels: list[str] = []
+        if bed_labels:
+            if len(bed_labels) == 1:
+                fc_audio.append(f"{bed_labels[0]}acopy[bed_sum]")
+            else:
+                fc_audio.append(f"{''.join(bed_labels)}amix=inputs={len(bed_labels)}:duration=first:normalize=0[bed_sum]")
+            if duck_on and dub_idx is not None:
+                fc_audio.append(f"[{dub_idx}:a]asplit=2[dub_key][dub_main]")
+                fc_audio.append(
+                    f"[bed_sum][dub_key]sidechaincompress=threshold=0.02:ratio={duck_ratio:.1f}:attack=40:release=350[bed_ducked]"
+                )
+                final_mix_labels.extend(["[bed_ducked]", "[dub_main]"])
+            else:
+                final_mix_labels.append("[bed_sum]")
+                if dub_idx is not None:
+                    final_mix_labels.append(f"[{dub_idx}:a]")
+        elif dub_idx is not None:
+            final_mix_labels.append(f"[{dub_idx}:a]")
+
+        if sfx_idx is not None:
+            final_mix_labels.append(f"[{sfx_idx}:a]")
+
+        if final_mix_labels:
+            if len(final_mix_labels) == 1:
+                fc_audio.append(
+                    f"{final_mix_labels[0]}loudnorm=I={target_lufs:.1f}:TP=-1.5:LRA=11[aout]"
+                )
+            else:
+                fc_audio.append(
+                    f"{''.join(final_mix_labels)}amix=inputs={len(final_mix_labels)}:duration=longest:normalize=0,"
+                    f"loudnorm=I={target_lufs:.1f}:TP=-1.5:LRA=11[aout]"
+                )
+            cmd_final = [
+                "ffmpeg", "-y", *a_inputs,
+                "-filter_complex", ";".join(fc_audio),
+                "-map", "0:v", "-map", "[aout]",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                "-shortest", "-movflags", "+faststart", "-map_metadata", "-1",
+                str(out_mp4),
+            ]
+            subprocess.run(cmd_final, check=True, capture_output=True, timeout=300)
+        else:
+            shutil.copy2(video_composited, out_mp4)
+
+        # 5. Xuất 1 khung ảnh đại diện + render_manifest.json để Muse & chủ kênh duyệt nhanh
+        preview_jpg = out_mp4.with_name(f"{out_mp4.stem}_preview.jpg")
+        snap_t = min(max(0.5, total_dur * 0.25), max(0.1, total_dur - 0.2))
+        subprocess.run(
+            ["ffmpeg", "-y", "-ss", f"{snap_t:.2f}", "-i", str(out_mp4), "-frames:v", "1", "-q:v", "3", str(preview_jpg)],
+            capture_output=True,
+            timeout=30,
+        )
+
+        final_w, final_h, final_dur = _probe_video_geometry(out_mp4)
+        manifest = {
+            "status": "ok",
+            "target": spec.get("target"),
+            "output_mp4": str(out_mp4),
+            "preview_jpg": str(preview_jpg) if preview_jpg.exists() else None,
+            "file_size_mb": round(out_mp4.stat().st_size / (1024 * 1024), 2),
+            "video": {"width": final_w, "height": final_h, "duration_seconds": round(final_dur, 3)},
+            "voice_mode": voice_mode,
+            "cues_rendered": len(voices_used),
+            "voices_used": voices_used,
+            "ocr_boxes_applied": len(scaled_static_ocr) + (len(per_cue_ocr) if use_per_cue_ocr else 0),
+            "audio_ducking": duck_on,
+            "extra_bgm": str(extra_bgm_path.name) if extra_bgm_path else None,
+            "sfx_count": len(sfx_events),
+        }
+        manifest_path = out_mp4.with_name(f"{out_mp4.stem}_manifest.json")
+        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        manifest["manifest_path"] = str(manifest_path)
+        return manifest
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)

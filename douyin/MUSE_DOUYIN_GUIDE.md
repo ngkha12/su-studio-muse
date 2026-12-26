@@ -121,8 +121,20 @@ Khi Muse muốn tùy biến cho riêng 1 lượt chạy (ví dụ kéo **Top 10*
      # Cách B — Cắt tự động theo ranh giới câu thoại SRT (~60s/phần, không cắt ngang câu nói):
      .venv/bin/python -m douyin.src.cli split DY-AB12CD --auto --target-sec 60
      ```
-   - Hoàn thiện dubbing tiếng Việt + mix `bgm.wav` (hoặc nhạc từ `assets/bgm/` nếu `bgm_separated: false`) → xuất ra `douyin/workspace/done/<DY-CODE>_final.mp4` (hoặc `<DY-CODE>_P1_final.mp4`, `<DY-CODE>_P2_final.mp4`).
-   - Đẩy video thành phẩm lên Telegram cho chủ kênh preview:
+   - **Phòng Studio Edit chuyên biệt (`studio-catalog` · `studio-init` · `studio-render`):**
+     - Giữ nguyên video gốc sạch không watermark, tự che chữ cháy gốc bằng **OCR row-by-row**, hỗ trợ đủ **6 giọng đọc tiếng Việt giống Threads** (`nam_hong_bien`, `nu_ke_chuyen`, `chi_google_speed`, `ba_hang_xom`, `khua_tau_hai`, `ong_chu_tram_cam`, `mix_rule`, `no_tts` + gán giọng riêng từng câu), đồng bộ thoại khớp mốc giây (`fit_window`), **Auto-Ducking BGM** + trộn nhạc `assets/bgm/` + SFX `assets/sfx/` + chuẩn `-14 LUFS`, phụ đề Việt động tự né hộp OCR, và tùy chọn cắt `clips` / `speed` / `header_banner`:
+     ```sh
+     # 1. Xem danh mục giọng, font, BGM & SFX sẵn có (0 req TikHub):
+     .venv/bin/python -m douyin.src.cli studio-catalog
+
+     # 2. Tạo sẵn edit_spec.json từ bundle ready_for_dub (tự nạp SRT, OCR, BGM):
+     .venv/bin/python -m douyin.src.cli studio-init DY-AB12CD
+
+     # 3. Muse chỉnh edit_spec.json (hoặc truyền --voice / --bgm / --banner / --config-json) rồi dựng thành phẩm + gửi Telegram:
+     .venv/bin/python -m douyin.src.cli studio-render DY-AB12CD \
+       --voice nam_hong_bien --bgm wii_shop_chill_story --send-telegram
+     ```
+   - Đẩy video thành phẩm lên Telegram cho chủ kênh preview (nếu dựng thủ công không dùng `--send-telegram`):
      ```sh
      .venv/bin/python -m douyin.src.cli preview-send DY-AB12CD douyin/workspace/done/DY-AB12CD_final.mp4 --note "Sẵn sàng đăng khung 12:00"
      ```

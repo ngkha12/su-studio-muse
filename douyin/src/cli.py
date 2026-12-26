@@ -20,6 +20,11 @@ from .config import DouyinSettings, parse_window_hours
 from .douyin_client import BudgetExceededError, TikHubClient
 from .ocr_mask import detect_burned_text_mask, render_masked_video
 from .predub import prepare_predub_bundle, split_predub_bundle
+from .studio_editor import (
+    build_default_edit_spec,
+    get_studio_catalog,
+    render_studio_video,
+)
 from .supabase_store import BaseDouyinStore, build_store
 from .telegram_approval import (
     poll_approval_commands,
@@ -852,6 +857,109 @@ def cmd_ocr_mask(args: argparse.Namespace, settings: DouyinSettings, overrides: 
     }
 
 
+def _resolve_studio_bundle(target: str, settings: DouyinSettings) -> tuple[Path, Path, str, Optional[dict[str, Any]]]:
+    """Xác định (bundle_dir, source_mp4, label, db_record) từ mã DY-XXXXXX, thư mục bundle hoặc file MP4."""
+    p = Path(target)
+    if p.is_file():
+        return p.parent, p, p.stem, None
+    if p.is_dir() and (p / "source.mp4").exists():
+        return p, p / "source.mp4", p.name, None
+    store = build_store(settings)
+    rec = _resolve_video(store, target)
+    code = str(rec.get("short_code") or rec["aweme_id"])
+    ready_dir = settings.workspace_dir / "ready_for_dub" / code
+    if (ready_dir / "source.mp4").exists():
+        return ready_dir, ready_dir / "source.mp4", code, rec
+    if rec.get("local_dir") and (Path(str(rec["local_dir"])) / "source.mp4").exists():
+        ld = Path(str(rec["local_dir"]))
+        return ld, ld / "source.mp4", code, rec
+    raise FileNotFoundError(f"Chưa thấy source.mp4 cho {code}. Hãy chạy `run-approved` hoặc `predub {code}` trước.")
+
+
+def cmd_studio_catalog(_args: argparse.Namespace, _settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
+    """Liệt kê đủ 6 giọng đọc giống Threads + font + BGM + SFX của Phòng Studio Edit (0 req TikHub)."""
+    return get_studio_catalog()
+
+
+def cmd_studio_init(args: argparse.Namespace, settings: DouyinSettings, overrides: dict[str, Any]) -> dict[str, Any]:
+    """Tạo sẵn edit_spec.json chuẩn phòng dựng từ bundle ready_for_dub (tự nạp SRT, OCR, BGM) để Muse chỉnh."""
+    bundle_dir, video_path, label, _ = _resolve_studio_bundle(args.target, settings)
+    spec = build_default_edit_spec(
+        bundle_dir=bundle_dir,
+        video_path=video_path,
+        target_label=label,
+        overrides=overrides,
+    )
+    out_spec = Path(args.out) if args.out else (bundle_dir / "edit_spec.json")
+    out_spec.write_text(json.dumps(spec, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {
+        "status": "ok",
+        "target": label,
+        "spec_path": str(out_spec),
+        "cues_count": len(spec.get("cues") or []),
+        "ocr_static_boxes": len((spec.get("ocr_mask") or {}).get("static_boxes") or []),
+        "ocr_per_cue_boxes": len((spec.get("ocr_mask") or {}).get("per_cue_boxes") or []),
+        "voice_mode": (spec.get("voice") or {}).get("mode"),
+    }
+
+
+def cmd_studio_render(args: argparse.Namespace, settings: DouyinSettings, overrides: dict[str, Any]) -> dict[str, Any]:
+    """Phòng Studio Edit: dựng video thành phẩm 1080x1920 từ edit_spec.json (giữ video gốc sạch, OCR, 6 giọng Threads, auto-ducking)."""
+    bundle_dir, video_path, label, rec = _resolve_studio_bundle(args.target, settings)
+    spec_path = Path(args.spec) if args.spec else (bundle_dir / "edit_spec.json")
+    if spec_path.exists():
+        spec = json.loads(spec_path.read_text(encoding="utf-8"))
+        if overrides:
+            from .studio_editor import _deep_merge_dict
+            _deep_merge_dict(spec, overrides)
+    else:
+        spec = build_default_edit_spec(
+            bundle_dir=bundle_dir,
+            video_path=video_path,
+            target_label=label,
+            overrides=overrides,
+        )
+        spec_path.write_text(json.dumps(spec, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # Shortcut CLI overrides tiện cho Muse
+    if args.voice:
+        spec.setdefault("voice", {})["mode"] = args.voice
+    if args.bgm:
+        spec.setdefault("audio", {})["bgm_track"] = args.bgm
+    if args.speed is not None:
+        spec.setdefault("output", {})["speed"] = float(args.speed)
+    if args.no_ocr:
+        spec.setdefault("ocr_mask", {})["enabled"] = False
+    if args.banner:
+        hb = spec.setdefault("header_banner", {})
+        hb["enabled"] = True
+        hb["title"] = args.banner
+    if args.badge:
+        hb = spec.setdefault("header_banner", {})
+        hb["enabled"] = True
+        hb["badge"] = args.badge
+
+    out_mp4 = Path(args.out) if args.out else (settings.workspace_dir / "done" / f"{label}_final.mp4")
+    manifest = render_studio_video(
+        spec,
+        out_mp4=out_mp4,
+        work_dir=bundle_dir,
+        gemini_api_key=settings.gemini_api_key,
+        gemini_model=settings.gemini_model,
+    )
+    manifest["spec_path"] = str(spec_path)
+
+    if args.send_telegram:
+        store = build_store(settings)
+        tg_rec = rec or {"short_code": label, "title": (spec.get("header_banner") or {}).get("title") or label}
+        send_preview_video(out_mp4, tg_rec, settings, note=args.note or "Thành phẩm từ Phòng Studio Edit")
+        if rec:
+            store.update_video_fields(str(rec["aweme_id"]), {"status": "preview_sent"})
+        manifest["telegram_sent"] = True
+
+    return manifest
+
+
 def cmd_clear_stale(args: argparse.Namespace, settings: DouyinSettings, _overrides: dict[str, Any]) -> dict[str, Any]:
     """Đánh dấu rejected toàn bộ video tồn đọng ở discovered/shortlisted/awaiting_review (0 req TikHub) để làm sạch hàng đợi."""
     store = build_store(settings)
@@ -1017,6 +1125,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_ocr.add_argument("--fps", type=float, default=1.0, help="Tần suất lấy mẫu frame/giây (mặc định 1.0)")
     p_ocr.add_argument("--render-masked", choices=["rounded", "solid", "frosted"], default=None, help="Xuất sẵn video đã đè hộp che (mặc định nên dùng rounded)")
 
+    sub.add_parser("studio-catalog", help="Xem danh mục 6 giọng đọc giống Threads, font, BGM & SFX của Phòng Studio Edit")
+
+    p_si = sub.add_parser("studio-init", help="Tạo edit_spec.json chuẩn phòng dựng từ bundle ready_for_dub (0 req TikHub)")
+    p_si.add_argument("target", help="Mã DY-XXXXXX, thư mục bundle hoặc file .mp4")
+    p_si.add_argument("--out", default=None, help="Đường dẫn lưu edit_spec.json tùy chọn")
+
+    p_sr = sub.add_parser("studio-render", help="Phòng Studio Edit: dựng video thành phẩm 1080x1920 từ edit_spec.json")
+    p_sr.add_argument("target", help="Mã DY-XXXXXX, thư mục bundle hoặc file .mp4")
+    p_sr.add_argument("--spec", default=None, help="Đường dẫn edit_spec.json tùy chỉnh")
+    p_sr.add_argument("--out", default=None, help="Đường dẫn xuất file _final.mp4")
+    p_sr.add_argument("--voice", default=None, help="Ghi đè nhanh giọng đọc (nam_hong_bien, nu_ke_chuyen, chi_google_speed, ba_hang_xom, khua_tau_hai, ong_chu_tram_cam, mix_rule, no_tts)")
+    p_sr.add_argument("--bgm", default=None, help="Trộn thêm nhạc nền từ assets/bgm/ (vd wii_shop_chill_story)")
+    p_sr.add_argument("--speed", type=float, default=None, help="Tốc độ video (vd 1.08)")
+    p_sr.add_argument("--banner", default=None, help="Bật tiêu đề ghim trên đầu video")
+    p_sr.add_argument("--badge", default=None, help="Gắn nhãn tập trên banner (vd 'PHẦN 1')")
+    p_sr.add_argument("--no-ocr", action="store_true", help="Tắt lớp che chữ cháy OCR")
+    p_sr.add_argument("--send-telegram", action="store_true", help="Dựng xong đẩy thẳng lên Telegram preview")
+    p_sr.add_argument("--note", default="", help="Ghi chú kèm khi gửi Telegram")
+
     return parser
 
 
@@ -1047,6 +1174,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         "find-channel": cmd_find_channel,
         "resolve-channels": cmd_resolve_channels,
         "ocr-mask": cmd_ocr_mask,
+        "studio-catalog": cmd_studio_catalog,
+        "studio-init": cmd_studio_init,
+        "studio-render": cmd_studio_render,
     }
     try:
         output = handlers[args.command](args, settings, overrides)

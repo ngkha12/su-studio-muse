@@ -736,6 +736,83 @@ class DouyinPipelineTest(unittest.TestCase):
         self.assertEqual(cur, "1734512000000")
         self.assertTrue(hm)
 
+    def test_studio_editor_catalog_voices_and_real_ffmpeg_render(self) -> None:
+        import subprocess
+        from douyin.src.studio_editor import (
+            STUDIO_VOICE_PERSONAS,
+            assemble_pcm_timeline,
+            build_default_edit_spec,
+            get_studio_catalog,
+            normalize_studio_voice,
+            render_studio_video,
+        )
+
+        # 1. Catalog có đủ 6 giọng Threads + mix_rule + no_tts, cùng font & BGM & SFX của Su Studio
+        cat = get_studio_catalog()
+        self.assertEqual(len(STUDIO_VOICE_PERSONAS), 6)
+        self.assertEqual(normalize_studio_voice("Thanh Niên Hóng Biến"), "nam_hong_bien")
+        self.assertEqual(normalize_studio_voice("Chị Google"), "chi_google_speed")
+        self.assertEqual(normalize_studio_voice("Khứa tấu hài"), "khua_tau_hai")
+        self.assertIn("BeVietnamPro-ExtraBold", cat["fonts"])
+        self.assertGreater(len(cat["bgm_tracks"]), 0)
+        self.assertGreater(len(cat["sfx_list"]), 0)
+
+        # 2. Tạo 1 clip giả 2 giây (720x1280 + audio) bằng ffmpeg và render thật trọn phòng Studio Edit (no_tts để test offline 100%)
+        bundle_dir = Path(self._tmp.name) / "studio_bundle"
+        bundle_dir.mkdir(parents=True, exist_ok=True)
+        src_mp4 = bundle_dir / "source.mp4"
+        subprocess.run(
+            [
+                "ffmpeg", "-y",
+                "-f", "lavfi", "-i", "color=c=0x223344:s=720x1280:d=2:r=30",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                str(src_mp4),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+
+        spec = build_default_edit_spec(
+            bundle_dir=bundle_dir,
+            video_path=src_mp4,
+            target_label="DY-STUDIO1",
+            overrides={
+                "voice": {"mode": "no_tts"},
+                "ocr_mask": {
+                    "enabled": True,
+                    "mode": "custom",
+                    "static_boxes": [
+                        {
+                            "x": 100, "y": 900, "x2": 620, "y2": 960, "w": 520, "h": 60,
+                            "line_count": 1, "text_vi": "Hộp che chữ cháy sát vách",
+                        }
+                    ],
+                },
+                "header_banner": {"enabled": True, "title": "Cơm bò kho thị trấn", "badge": "PHẦN 1"},
+                "cues": [
+                    {"id": 1, "start": 0.2, "end": 1.8, "text_vi": "Phụ đề tiếng Việt kiểm thử phòng dựng"},
+                ],
+            },
+        )
+        out_mp4 = bundle_dir / "DY-STUDIO1_final.mp4"
+        manifest = render_studio_video(spec, out_mp4=out_mp4, work_dir=bundle_dir)
+
+        self.assertEqual(manifest["status"], "ok")
+        self.assertTrue(out_mp4.exists())
+        self.assertEqual(manifest["video"]["width"], 1080)
+        self.assertEqual(manifest["video"]["height"], 1920)
+        self.assertGreater(manifest["video"]["duration_seconds"], 1.5)
+        self.assertTrue(Path(manifest["manifest_path"]).exists())
+        self.assertTrue(manifest["preview_jpg"] and Path(manifest["preview_jpg"]).exists())
+
+        # 3. Kiểm tra assemble_pcm_timeline tạo WAV đúng độ dài
+        pcm_out = bundle_dir / "pcm_test.wav"
+        assemble_pcm_timeline([], total_duration=1.5, out_wav=pcm_out)
+        self.assertTrue(pcm_out.exists())
+        self.assertGreater(pcm_out.stat().st_size, 100000)
+
 
 if __name__ == "__main__":
     unittest.main()
