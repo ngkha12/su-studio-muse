@@ -347,12 +347,32 @@ def build_default_edit_spec(
         else:
             cue.setdefault("box", None)
 
+    # Khởi tạo Lớp 1 (Hướng A): Danh sách vùng làm mờ riêng cho chữ cháy tiếng Trung trong dải Y* (không đụng chữ bao bì)
+    raw_blur_spans = list(ocr_data.get("chinese_blur_spans") or [])
+    editable_blur_spans: list[dict[str, Any]] = []
+    for sp in raw_blur_spans:
+        if not isinstance(sp, dict):
+            continue
+        tb = _transform_box_to_canvas({**sp, "coord_space": "source"}, init_tf)
+        editable_blur_spans.append(
+            {
+                "coord_space": "output",
+                "start": round(float(sp.get("start", 0.0)), 3),
+                "end": round(float(sp.get("end", 0.0)), 3),
+                "x": int(tb["x"]),
+                "y": int(tb["y"]),
+                "w": max(16, int(tb["w"])),
+                "h": max(16, int(tb["h"])),
+                "source_text": str(sp.get("source_text") or ""),
+            }
+        )
+
     # Không bật sẵn static_boxes khi đã có cues[].box để tránh đè hộp tĩnh ngoài ý muốn khi tắt hộp từng câu
     editable_static_boxes: list[dict[str, Any]] = []
 
     bgm_wav = bundle_dir / "bgm.wav"
     spec: dict[str, Any] = {
-        "version": "1.1",
+        "version": "1.2",
         "target": target_label or str(meta.get("short_code") or bundle_dir.name),
         "source_video": str(src_mp4),
         "bgm_wav": str(bgm_wav) if bgm_wav.exists() else None,
@@ -387,19 +407,32 @@ def build_default_edit_spec(
             "sfx_events": [],             # [{"at": 0.3, "sfx": "memes/vine_boom", "volume": 0.55}]
         },
         "ocr_mask": {
-            "enabled": True,              # OCR chỉ là gợi ý ban đầu; biên tập chỉnh tay/tắt hẳn từng hộp ở cues[].box
+            "enabled": True,              # Kiến trúc 2 lớp (Hướng A): Lớp 1 làm mờ chữ Trung + Lớp 2 hộp Việt ôm sát chữ
             "mode": "auto",               # auto | custom | off
             "style": default_ocr_style,
+            "blur_chinese_layer": {
+                "enabled": True,          # Lớp 1: làm mờ mịn đúng dải chữ Trung phụ đề (không chạm bao bì phía trên)
+                "blur_strength": 14,
+                "spans": editable_blur_spans,
+            },
+            "split_long_cues": True,      # Tự tách câu tiếng Việt dài theo thời gian (TTS vẫn đọc nguyên câu mượt!)
+            "max_chars_per_cue": 38,      # Trần ký tự mỗi nhịp hiển thị để giữ cỡ chữ to rõ 42px
+            "max_width_pct": 0.86,        # Trần chiều rộng hộp Việt (không bao giờ kéo tràn 100% khung)
+            "tight_width": True,          # Hộp tiếng Việt LUÔN ôm sát độ rộng chữ Việt, không kéo dài trắng thừa
             "global_optimize": {
-                "enabled": False,         # Bật true (hoặc cờ --optimize-boxes) để đồng bộ cùng cỡ chữ, cùng độ cao, cùng trục Y & cùng màu toàn video
+                "enabled": False,         # Bật true (hoặc cờ --optimize-boxes) để đồng bộ cỡ chữ 42px, độ cao, trục Y & màu toàn video
                 "uniform_font_size": True,
-                "font_size": int(default_ocr_style.get("font_size") or 36),
-                "auto_fit_global_font": True,
+                "font_size": 42,
+                "auto_fit_global_font": False,  # KHÔNG tự ép nhỏ cỡ chữ xuống 22px -> tách câu theo thời gian để giữ chữ to rõ!
+                "split_long_cues": True,
+                "max_chars_per_cue": 38,
+                "max_width_pct": 0.86,
+                "tight_width": True,      # Không optimize width -> ôm sát chữ Việt của từng nhịp!
                 "uniform_height": True,
-                "h": None,                # None = tự tính từ độ cao phụ đề chuẩn; hoặc ghi số px cố định (vd 76)
+                "h": None,                # None = tự tính từ độ cao phụ đề chuẩn; hoặc ghi số px cố định (vd 78)
                 "uniform_y": True,
                 "y": None,                # None = tự lấy trung vị trục Y phụ đề; hoặc ghi số px cố định (vd 1440)
-                "lock_width": False,      # True = khóa luôn cùng 1 chiều rộng cố định cho mọi câu
+                "lock_width": False,      # Chỉ khóa chiều rộng cố định khi biên tập chủ động bật true
                 "w": None,
                 "uniform_colors": True,
                 "bg_color": str(default_ocr_style.get("bg_color") or "#FFFFFF"),
@@ -1204,6 +1237,277 @@ def _draw_subtitle_pill(
     return Image.alpha_composite(base, overlay)
 
 
+def _split_vietnamese_text_into_balanced_chunks(
+    text: str,
+    draw: ImageDraw.ImageDraw,
+    font: Any,
+    *,
+    max_width_px: int,
+    max_chars: int = 38,
+) -> list[str]:
+    """Chia câu tiếng Việt dài thành các nhịp ngắn cân đối (ưu tiên dấu câu -> chia đều từ, không rơi đuôi 1 từ)."""
+    clean = " ".join(str(text or "").split())
+    if not clean:
+        return []
+
+    def _fits(s: str) -> bool:
+        tb = draw.textbbox((0, 0), s, font=font)
+        return (tb[2] - tb[0]) <= max_width_px and len(s) <= max_chars
+
+    if _fits(clean):
+        return [clean]
+
+    # Bước 1: Tách tự nhiên theo dấu câu nhưng giữ dấu câu ở cuối vế
+    raw_clauses = [c.strip() for c in re.split(r"(?<=[,.;!?…—–:])\s+", clean) if c.strip()]
+    if not raw_clauses:
+        raw_clauses = [clean]
+
+    # Bước 2: Vế nào vẫn vượt chuẩn -> chia đều thành k cụm cân đối theo bề rộng chữ
+    split_clauses: list[str] = []
+    for clause in raw_clauses:
+        if _fits(clause):
+            split_clauses.append(clause)
+            continue
+        words = clause.split()
+        if len(words) <= 1:
+            split_clauses.append(clause)
+            continue
+        tb_all = draw.textbbox((0, 0), clause, font=font)
+        total_w = max(1, tb_all[2] - tb_all[0])
+        k = max(
+            2,
+            int(math.ceil(total_w / max(1.0, float(max_width_px) * 0.90))),
+            int(math.ceil(len(clause) / max(8.0, float(max_chars) * 0.90))),
+        )
+        k = min(k, len(words))
+        target_w = total_w / float(k)
+        target_chars = len(clause) / float(k)
+        cur_words: list[str] = []
+        sub_chunks: list[str] = []
+        for w_i, w in enumerate(words):
+            cand = " ".join(cur_words + [w])
+            tb_c = draw.textbbox((0, 0), cand, font=font)
+            cw = tb_c[2] - tb_c[0]
+            remaining_words = len(words) - w_i
+            remaining_slots = max(1, k - len(sub_chunks))
+            if cur_words and (
+                cw > max_width_px
+                or len(cand) > max_chars
+                or (
+                    len(sub_chunks) < k - 1
+                    and remaining_words >= remaining_slots
+                    and (cw > target_w * 1.12 or len(cand) > target_chars * 1.15)
+                )
+            ):
+                sub_chunks.append(" ".join(cur_words))
+                cur_words = [w]
+            else:
+                cur_words.append(w)
+        if cur_words:
+            sub_chunks.append(" ".join(cur_words))
+        split_clauses.extend(sub_chunks)
+
+    # Bước 3: Gộp các mảnh ngắn liên tiếp nếu gộp lại vẫn vừa đẹp trong (max_width_px, max_chars)
+    merged: list[str] = []
+    for ch in split_clauses:
+        if not merged:
+            merged.append(ch)
+            continue
+        cand = f"{merged[-1]} {ch}"
+        if _fits(cand):
+            merged[-1] = cand
+        else:
+            merged.append(ch)
+
+    # Bước 4: Cân bằng đuôi mồ côi (mảnh cuối <= 2 từ & mảnh trước >= 5 từ -> san 1 từ xuống cho cân mắt)
+    if len(merged) >= 2:
+        last_words = merged[-1].split()
+        prev_words = merged[-2].split()
+        if len(last_words) <= 2 and len(prev_words) >= 5:
+            cand_prev = " ".join(prev_words[:-1])
+            cand_last = " ".join([prev_words[-1]] + last_words)
+            if _fits(cand_prev) and _fits(cand_last):
+                merged[-2] = cand_prev
+                merged[-1] = cand_last
+
+    return [m.strip() for m in merged if m.strip()]
+
+
+def split_visual_cue_by_time(
+    text: str,
+    start: float,
+    end: float,
+    *,
+    font_family: str = "BeVietnamPro-ExtraBold",
+    font_size: int = 42,
+    max_width_px: int = 860,
+    max_chars: int = 38,
+    min_chunk_sec: float = 0.35,
+    min_gap_sec: float = 0.015,
+) -> list[tuple[float, float, str]]:
+    """Tự động chia nhỏ câu tiếng Việt quá dài theo thời gian (TTS vẫn đọc nguyên câu, hình hiện từng nhịp to rõ 42px)."""
+    clean = " ".join(str(text or "").split())
+    t0 = float(start)
+    t1 = float(end)
+    dur = t1 - t0
+    if not clean or dur <= 0.05:
+        return []
+    if dur < max(0.65, min_chunk_sec * 2.0):
+        return [(round(t0, 3), round(t1, 3), clean)]
+
+    probe_draw = ImageDraw.Draw(Image.new("RGBA", (16, 16), (0, 0, 0, 0)))
+    font = _load_font(font_family, int(font_size))
+    chunks = _split_vietnamese_text_into_balanced_chunks(
+        clean, probe_draw, font, max_width_px=max_width_px, max_chars=max_chars
+    )
+    if len(chunks) <= 1:
+        return [(round(t0, 3), round(t1, 3), clean)]
+
+    max_allowed = max(1, int(dur // max(0.25, min_chunk_sec)))
+    if len(chunks) > max_allowed:
+        while len(chunks) > max_allowed and len(chunks) > 1:
+            best_i = min(range(len(chunks) - 1), key=lambda i: len(chunks[i]) + len(chunks[i + 1]))
+            chunks[best_i : best_i + 2] = [f"{chunks[best_i]} {chunks[best_i + 1]}"]
+
+    weights = [
+        max(3.0, float(len(re.sub(r"\s+", "", ch))) + (2.0 if ch.endswith((",", ".", "!", "?", ";")) else 0.0))
+        for ch in chunks
+    ]
+    total_w = sum(weights)
+    n = len(chunks)
+    usable_dur = max(0.1, dur - min_gap_sec * max(0, n - 1))
+
+    out: list[tuple[float, float, str]] = []
+    cur_t = t0
+    for idx_c, (ch, w_val) in enumerate(zip(chunks, weights)):
+        if idx_c == n - 1:
+            seg_end = t1
+        else:
+            seg_dur = usable_dur * (w_val / total_w)
+            seg_end = min(t1 - min_gap_sec, cur_t + max(0.18, seg_dur))
+        if seg_end > cur_t + 0.03:
+            out.append((round(cur_t, 3), round(seg_end, 3), ch))
+        cur_t = seg_end + min_gap_sec
+    return out or [(round(t0, 3), round(t1, 3), clean)]
+
+
+def _compute_tight_pill_box(
+    box: dict[str, Any],
+    text: str,
+    *,
+    font_family: str,
+    font_size: int,
+    out_w: int,
+    center_x: Optional[float] = None,
+    max_width_pct: float = 0.86,
+    side_pad_px: Optional[int] = None,
+) -> dict[str, Any]:
+    """Ôm sát chiều rộng hộp theo đúng độ dài chữ tiếng Việt (không kéo trắng dài hết màn hình!)."""
+    clean = " ".join(str(text or "").split())
+    if not clean:
+        return dict(box)
+    probe_draw = ImageDraw.Draw(Image.new("RGBA", (16, 16), (0, 0, 0, 0)))
+    font = _load_font(font_family, int(font_size))
+    tb = probe_draw.textbbox((0, 0), clean, font=font)
+    text_w = max(40, int(math.ceil(tb[2] - tb[0])))
+    pad = side_pad_px if side_pad_px is not None else max(48, int(round(font_size * 1.25)))
+    margin = max(20, int(round(out_w * 0.03)))
+    max_w = min(out_w - 2 * margin, max(240, int(round(out_w * float(max_width_pct)))))
+    tight_w = min(max_w, max(120, text_w + pad))
+    if center_x is None:
+        bx = float(box.get("x", 0))
+        bw = float(box.get("w") or (float(box.get("x2", bx + 200)) - bx))
+        center_x = bx + bw / 2.0
+    nx1 = max(margin, min(out_w - margin - tight_w, int(round(center_x - tight_w / 2.0))))
+    nx2 = min(out_w - margin, nx1 + tight_w)
+    return {
+        **box,
+        "coord_space": "output",
+        "x": nx1,
+        "x2": nx2,
+        "w": max(80, nx2 - nx1),
+        "auto_expand_width": False,
+    }
+
+
+def _apply_selective_blur_spans(
+    base_video: Path,
+    blur_spans: list[dict[str, Any]],
+    out_video: Path,
+    *,
+    out_w: int,
+    out_h: int,
+    blur_strength: int = 14,
+    chunk_size: int = 16,
+) -> Path:
+    """Lớp 1 (Hướng A): Làm mờ mịn (boxblur) CHỈ đúng vùng chữ Trung phụ đề theo mốc giây [t0, t1).
+
+    - Tuyệt đối không chạm chữ bao bì/nền bên ngoài dải Y* phụ đề.
+    - Tự ép tọa độ chẵn & kẹp bán kính luma/chroma an toàn cho yuv420p của FFmpeg.
+    """
+    valid_spans: list[tuple[int, int, int, int, float, float]] = []
+    for sp in blur_spans or []:
+        if not isinstance(sp, dict):
+            continue
+        t0 = max(0.0, float(sp.get("start", 0.0)))
+        t1 = float(sp.get("end", t0))
+        if t1 <= t0 + 0.03:
+            continue
+        x = max(0, min(out_w - 16, int(round(float(sp.get("x", 0))))))
+        y = max(0, min(out_h - 16, int(round(float(sp.get("y", 0))))))
+        bw = int(round(float(sp.get("w") or (float(sp.get("x2", x + 64)) - x))))
+        bh = int(round(float(sp.get("h") or (float(sp.get("y2", y + 32)) - y))))
+        x = x - (x % 2)
+        y = y - (y % 2)
+        bw = max(16, min(out_w - x, bw))
+        bh = max(16, min(out_h - y, bh))
+        bw = max(16, bw - (bw % 2))
+        bh = max(16, bh - (bh % 2))
+        if bw >= 16 and bh >= 16:
+            valid_spans.append((x, y, bw, bh, t0, t1))
+
+    if not valid_spans:
+        shutil.copy2(base_video, out_video)
+        return out_video
+
+    tmp_dir = out_video.parent / "_blur_chunks"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    cur_in = base_video
+    req_blur = max(4, min(30, int(blur_strength or 14)))
+    try:
+        chunks = [valid_spans[i : i + chunk_size] for i in range(0, len(valid_spans), chunk_size)]
+        for c_idx, batch in enumerate(chunks):
+            is_last = c_idx == len(chunks) - 1
+            cur_out = out_video if is_last else (tmp_dir / f"blur_{c_idx:03d}.mp4")
+            parts: list[str] = []
+            prev = "[0:v]"
+            for idx, (bx, by, bw, bh, t0, t1) in enumerate(batch, start=1):
+                min_dim = min(bw, bh)
+                max_lr = max(2, min_dim // 4 - 1)
+                lr = max(2, min(req_blur, max_lr))
+                max_cr = max(1, min_dim // 8 - 1)
+                cr = max(1, min(lr // 2, max_cr))
+                parts.append(
+                    f"{prev}split=2[b{idx}][c{idx}];"
+                    f"[c{idx}]crop={bw}:{bh}:{bx}:{by},boxblur={lr}:2:{cr}:2[bl{idx}];"
+                    f"[b{idx}][bl{idx}]overlay={bx}:{by}:enable='gte(t,{t0:.3f})*lt(t,{t1:.3f})'[v{idx}]"
+                )
+                prev = f"[v{idx}]"
+            cmd = [
+                "ffmpeg", "-y", "-i", str(cur_in),
+                "-filter_complex", ";".join(parts),
+                "-map", prev, "-map", "0:a?",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
+                "-c:a", "copy", "-movflags", "+faststart", "-map_metadata", "-1",
+                str(cur_out),
+            ]
+            subprocess.run(cmd, check=True, capture_output=True, timeout=600)
+            cur_in = cur_out
+        return out_video
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 def _apply_overlays_chunked(
     base_video: Path,
     overlays: list[tuple[Path, Optional[float], Optional[float]]],
@@ -1382,15 +1686,18 @@ def optimize_global_cue_boxes(
     uniform_y_on = bool(opt_cfg.get("uniform_y", True))
     uniform_colors_on = bool(opt_cfg.get("uniform_colors", True))
     lock_width_on = bool(opt_cfg.get("lock_width", False)) or (opt_cfg.get("w") is not None)
+    tight_width_on = bool(opt_cfg.get("tight_width", not lock_width_on))
+    max_width_pct = float(opt_cfg.get("max_width_pct", 0.86))
 
-    req_font_sz = int(opt_cfg.get("font_size") or base_style.get("font_size") or 36)
+    req_font_sz = int(opt_cfg.get("font_size") or base_style.get("font_size") or 42)
     chosen_font_sz = req_font_sz
     probe_draw = ImageDraw.Draw(Image.new("RGBA", (16, 16), (0, 0, 0, 0)))
     margin = max(16, int(round(out_w * 0.02)))
     max_text_inner_w = out_w - 2 * margin - 48
 
-    if uniform_font and bool(opt_cfg.get("auto_fit_global_font", True)) and not wrap_val:
-        # Tìm cỡ chữ ĐỒNG NHẤT lớn nhất <= req_font_sz mà mọi câu đều lọt gọn trên 1 dòng
+    # Mặc định KHÔNG tự co nhỏ cỡ chữ xuống 22px (tránh lỗi chữ tí hon khó đọc — câu dài sẽ tự tách theo thời gian!).
+    # Chỉ chạy auto_fit_global_font khi biên tập chủ động đặt auto_fit_global_font=True.
+    if uniform_font and bool(opt_cfg.get("auto_fit_global_font", False)) and not wrap_val:
         cur_sz = req_font_sz
         while cur_sz > 22:
             fnt = _load_font(font_family, cur_sz)
@@ -1426,7 +1733,7 @@ def optimize_global_cue_boxes(
     else:
         chosen_y = max(0, min(out_h - chosen_h, int(round(canonical_cy - chosen_h / 2.0))))
 
-    # Tính chiều rộng tham chiếu CHỈ TỪ NHÓM INLIERS (dùng p85 thay vì max() để không bị kéo theo hộp phình!)
+    # Tính tâm ngang chuẩn từ nhóm Inliers (thường nằm ngay tâm màn hình 540px)
     inlier_ws = sorted(
         max(80, int(active_items[i][0].get("w") or 200))
         for i in inlier_idxs
@@ -1476,8 +1783,25 @@ def optimize_global_cue_boxes(
             b["x2"] = min(out_w - margin, nx1 + chosen_w)
             b["w"] = max(80, b["x2"] - b["x"])
             b["auto_expand_width"] = False
+        elif tight_width_on:
+            # Mặc định Hướng A: KHÔNG optimize width -> hộp tiếng Việt LUÔN ôm sát đúng độ rộng chữ Việt!
+            tight_b = _compute_tight_pill_box(
+                b,
+                t_str,
+                font_family=font_family,
+                font_size=int(b.get("font_size") or chosen_font_sz),
+                out_w=out_w,
+                center_x=inlier_med_cx,
+                max_width_pct=max_width_pct,
+            )
+            b["x"] = tight_b["x"]
+            b["x2"] = tight_b["x2"]
+            b["w"] = tight_b["w"]
+            b["auto_expand_width"] = False
+            if is_outlier:
+                b["healed_from_outlier"] = True
         elif is_outlier:
-            # Tự nắn lại chiều ngang cho các hộp Outlier bị phình to/lệch biên về chuẩn tâm inliers + vừa khít câu Việt
+            # Nếu tắt tight_width thì vẫn tự nắn gọn chiều ngang cho hộp Outlier bị phình
             s_clean = " ".join(t_str.split())
             need_tw = inlier_ref_w
             if s_clean:
@@ -1509,6 +1833,8 @@ def optimize_global_cue_boxes(
         "h": chosen_h if uniform_h_on else None,
         "y": chosen_y if uniform_y_on else None,
         "w": chosen_w,
+        "tight_width": tight_width_on and (chosen_w is None),
+        "canonical_cx": round(inlier_med_cx, 1),
         "bg_color": bg_color if uniform_colors_on else None,
         "text_color": text_color if uniform_colors_on else None,
         "wrap": wrap_val,
@@ -1606,6 +1932,23 @@ def render_studio_video(
                     new_sfx.append({**ev, "at": round((at_s - slice_start) / spd, 3)})
             audio_cfg["sfx_events"] = new_sfx
 
+        # Dời mốc vùng làm mờ chữ Trung (Lớp 1) vào đúng đoạn test_slice
+        blur_cfg_pre = ocr_cfg.get("blur_chinese_layer")
+        if isinstance(blur_cfg_pre, dict) and blur_cfg_pre.get("spans"):
+            sliced_spans: list[dict[str, Any]] = []
+            for sp in blur_cfg_pre.get("spans") or []:
+                if not isinstance(sp, dict):
+                    continue
+                s0 = float(sp.get("start", 0.0))
+                s1 = float(sp.get("end", s0))
+                if s1 <= slice_start + 0.03 or s0 >= slice_end - 0.03:
+                    continue
+                ns = max(0.0, (s0 - slice_start) / spd)
+                ne = min(slice_dur / spd, (s1 - slice_start) / spd)
+                if ne > ns + 0.03:
+                    sliced_spans.append({**sp, "start": round(ns, 3), "end": round(ne, 3)})
+            ocr_cfg["blur_chinese_layer"] = {**blur_cfg_pre, "spans": sliced_spans}
+
         slice_meta = {
             "enabled": True,
             "start": round(slice_start, 3),
@@ -1629,6 +1972,8 @@ def render_studio_video(
         ocr_style = merge_textbox_style(ocr_cfg.get("style") if isinstance(ocr_cfg.get("style"), dict) else None)
         static_ocr_boxes = list(ocr_cfg.get("static_boxes") or [])
         per_cue_ocr = list(ocr_cfg.get("per_cue_boxes") or [])
+        blur_layer_cfg = dict(ocr_cfg.get("blur_chinese_layer") or {}) if isinstance(ocr_cfg.get("blur_chinese_layer"), dict) else {}
+        raw_blur_spans = list(blur_layer_cfg.get("spans") or [])
         spec_defines_cue_boxes = any(
             any(k in c for k in ("box", "boxes", "hide_box", "box_enabled"))
             for c in raw_cues
@@ -1648,6 +1993,8 @@ def render_studio_video(
                 odata = ocr_res.get("data") or {}
                 static_ocr_boxes = list(odata.get("red_box_covers") or [])
                 per_cue_ocr = list(odata.get("per_cue_boxes") or [])
+                if not raw_blur_spans:
+                    raw_blur_spans = list(odata.get("chinese_blur_spans") or [])
 
         # 2. Sinh giọng đọc từng câu theo 6 Persona Threads + khớp mốc giây thông minh (fit_window / sequential)
         clean_cues = resolve_temporal_overlaps(
@@ -1913,10 +2260,31 @@ def render_studio_video(
                 }
             )
 
-        # Global Optimization (option bật cho kênh narrative): đồng bộ cùng cỡ chữ, cùng độ cao, cùng trục Y & cùng màu toàn video!
+        # Global Optimization (option bật cho kênh narrative): đồng bộ cỡ chữ 42px, độ cao, trục Y & màu (KHÔNG ép rộng width!)
         global_opt_cfg = ocr_cfg.get("global_optimize") if isinstance(ocr_cfg.get("global_optimize"), dict) else {}
+        global_opt_enabled = bool(global_opt_cfg.get("enabled", False))
+        # Chụp nhanh tọa độ hộp OCR gốc trước khi thu gọn chiều rộng -> làm dự phòng cho Lớp 1 blur nếu spec cũ chưa có chinese_blur_spans
+        pre_tight_cue_bounds: list[dict[str, Any]] = []
+        disabled_intervals: list[tuple[float, float]] = []
+        for entry in resolved_cue_entries:
+            if entry["boxes"]:
+                for b in entry["boxes"]:
+                    pre_tight_cue_bounds.append(
+                        {
+                            "start": entry["t0"],
+                            "end": entry["t1"],
+                            "x": int(b["x"]),
+                            "y": int(b["y"]),
+                            "w": int(b["w"]),
+                            "h": int(b["h"]),
+                            "coord_space": "output",
+                        }
+                    )
+            else:
+                disabled_intervals.append((entry["t0"], entry["t1"]))
+
         global_opt_summary: Optional[dict[str, Any]] = None
-        if bool(global_opt_cfg.get("enabled", False)):
+        if global_opt_enabled:
             global_opt_summary = optimize_global_cue_boxes(
                 resolved_cue_entries,
                 opt_cfg=global_opt_cfg,
@@ -1925,42 +2293,180 @@ def render_studio_video(
                 out_h=out_h,
             )
 
-        # Lượt 2: Vẽ PNG overlay từng câu sau khi đã hoàn tất Global Optimization
+        # Lớp 1 (Hướng A): Làm mờ chọn lọc (boxblur) riêng vùng chữ Trung phụ đề theo mốc [t0, t1)
+        blur_enabled = ocr_enabled and bool(blur_layer_cfg.get("enabled", True))
+        blur_strength = int(blur_layer_cfg.get("blur_strength") or 14)
+        effective_blur_spans: list[dict[str, Any]] = []
+        has_any_active_cue_box = any(bool(e["boxes"]) for e in resolved_cue_entries)
+        if blur_enabled:
+            if raw_blur_spans:
+                for sp in raw_blur_spans:
+                    if not isinstance(sp, dict):
+                        continue
+                    s0 = max(0.0, float(sp.get("start", 0.0)))
+                    s1 = min(total_dur, float(sp.get("end", s0)))
+                    if s1 <= s0 + 0.03:
+                        continue
+                    # Bỏ qua blur span nếu toàn bộ câu trong khung hình đã bị biên tập tắt hẳn
+                    if spec_defines_cue_boxes and not has_any_active_cue_box and not blur_layer_cfg.get("force_all"):
+                        continue
+                    mid_t = (s0 + s1) / 2.0
+                    if any(d0 <= mid_t <= d1 for d0, d1 in disabled_intervals) and not blur_layer_cfg.get("force_all"):
+                        continue
+                    tb = _transform_box_to_canvas(
+                        {**sp, "coord_space": sp.get("coord_space") or "source"},
+                        tf,
+                    )
+                    effective_blur_spans.append({**tb, "start": round(s0, 3), "end": round(s1, 3)})
+            elif pre_tight_cue_bounds:
+                # Fallback an toàn cho edit_spec cũ chưa có chinese_blur_spans: kẹp đúng dải Y*/H* chuẩn để không chạm bao bì phía trên!
+                canon_y = global_opt_summary.get("y") if isinstance(global_opt_summary, dict) else None
+                canon_h = global_opt_summary.get("h") if isinstance(global_opt_summary, dict) else None
+                for bnd in pre_tight_cue_bounds:
+                    by = int(canon_y) if canon_y is not None else int(bnd["y"])
+                    bh = int(canon_h) if canon_h is not None else int(bnd["h"])
+                    effective_blur_spans.append({**bnd, "y": by, "h": bh, "y2": min(out_h, by + bh)})
+
+        video_after_blur = tmp_dir / "video_blurred.mp4"
+        if effective_blur_spans:
+            _apply_selective_blur_spans(
+                base_mp4,
+                effective_blur_spans,
+                video_after_blur,
+                out_w=out_w,
+                out_h=out_h,
+                blur_strength=blur_strength,
+            )
+        else:
+            video_after_blur = base_mp4
+
+        # Tham số Tự động tách câu dài theo thời gian + Hộp tiếng Việt ôm sát chữ (Lớp 2)
+        split_enabled = bool(
+            global_opt_cfg.get("split_long_cues")
+            if (global_opt_enabled and "split_long_cues" in global_opt_cfg)
+            else ocr_cfg.get("split_long_cues", True)
+        )
+        split_max_chars = max(
+            18,
+            int(
+                global_opt_cfg.get("max_chars_per_cue")
+                if (global_opt_enabled and global_opt_cfg.get("max_chars_per_cue") is not None)
+                else (ocr_cfg.get("max_chars_per_cue") or 38)
+            ),
+        )
+        pill_max_width_pct = float(
+            global_opt_cfg.get("max_width_pct")
+            if (global_opt_enabled and global_opt_cfg.get("max_width_pct") is not None)
+            else ocr_cfg.get("max_width_pct", 0.86)
+        )
+        lock_width_active = global_opt_enabled and (
+            bool(global_opt_cfg.get("lock_width", False)) or (global_opt_cfg.get("w") is not None)
+        )
+        tight_width_active = (not lock_width_active) and bool(
+            global_opt_cfg.get("tight_width", True)
+            if global_opt_enabled
+            else ocr_cfg.get("tight_width", True)
+        )
+        canonical_cx = (
+            float(global_opt_summary["canonical_cx"])
+            if isinstance(global_opt_summary, dict) and global_opt_summary.get("canonical_cx") is not None
+            else None
+        )
+        total_visual_chunks = 0
+
+        # Lượt 2: Vẽ PNG overlay Lớp 2 từng nhịp (tự tách câu Việt quá dài theo thời gian, giữ cỡ chữ to rõ & hộp ôm sát chữ!)
         for entry in resolved_cue_entries:
             idx = entry["idx"]
             t0, t1, txt = entry["t0"], entry["t1"], entry["text"]
             scaled_cboxes = entry["boxes"]
-            cue_canvas = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
-            drew_any = False
-            active_ocr_boxes: list[dict[str, Any]] = list(scaled_static_ocr)
-            ocr_printed_text = False
 
             if scaled_cboxes:
                 if len(scaled_cboxes) == 1:
-                    row_texts = [str(scaled_cboxes[0].get("text_vi") or txt)]
+                    cb0 = scaled_cboxes[0]
+                    raw_text = str(cb0.get("text_vi") or txt)
+                    cb_font_family = str(cb0.get("font_family") or ocr_style.get("font_family") or "BeVietnamPro-ExtraBold")
+                    cb_font_size = int(cb0.get("font_size") or ocr_style.get("font_size") or 42)
+                    cb_wrap = bool(cb0.get("wrap") if cb0.get("wrap") is not None else ocr_style.get("wrap", False))
+                    side_pad_px = max(48, int(round(cb_font_size * 1.25)))
+                    margin_px = max(20, int(round(out_w * 0.03)))
+                    max_pill_w = min(out_w - 2 * margin_px, max(240, int(round(out_w * pill_max_width_pct))))
+                    max_text_w = max(160, max_pill_w - side_pad_px)
+
+                    if split_enabled and not cb_wrap and not cb0.get("pin_custom") and raw_text.strip():
+                        timed_chunks = split_visual_cue_by_time(
+                            raw_text,
+                            t0,
+                            t1,
+                            font_family=cb_font_family,
+                            font_size=cb_font_size,
+                            max_width_px=max_text_w,
+                            max_chars=split_max_chars,
+                        )
+                    else:
+                        timed_chunks = [(t0, t1, raw_text)]
+
+                    box_cx = canonical_cx if (global_opt_enabled and canonical_cx is not None) else (
+                        float(cb0["x"]) + float(cb0["w"]) / 2.0
+                    )
+                    for sub_i, (st0, st1, chunk_txt) in enumerate(timed_chunks):
+                        draw_box = dict(cb0)
+                        if tight_width_active and not draw_box.get("pin_custom") and not cb_wrap:
+                            draw_box = _compute_tight_pill_box(
+                                draw_box,
+                                chunk_txt,
+                                font_family=cb_font_family,
+                                font_size=cb_font_size,
+                                out_w=out_w,
+                                center_x=box_cx,
+                                max_width_pct=pill_max_width_pct,
+                                side_pad_px=side_pad_px,
+                            )
+                        cue_canvas = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
+                        cue_canvas = _draw_rounded_textbox_on_image(cue_canvas, draw_box, chunk_txt, ocr_style)
+                        cue_boxes_drawn += 1
+                        total_visual_chunks += 1
+                        cpng = tmp_dir / f"overlay_cue_{idx:03d}_{sub_i:02d}.png"
+                        cue_canvas.save(cpng)
+                        overlays.append((cpng, st0, st1))
                 else:
+                    cue_canvas = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
                     row_texts = [
                         str(cb.get("text_vi") or rtxt)
                         for cb, rtxt in zip(scaled_cboxes, _split_text_across_rows(txt, scaled_cboxes))
                     ]
-                for cb, rtxt in zip(scaled_cboxes, row_texts):
-                    cue_canvas = _draw_rounded_textbox_on_image(cue_canvas, cb, rtxt, ocr_style)
-                    cue_boxes_drawn += 1
-                active_ocr_boxes.extend(scaled_cboxes)
-                drew_any = True
-                ocr_printed_text = bool(any(r.strip() for r in row_texts))
-
-            if sub_enabled and txt and not (avoid_dup and ocr_printed_text):
-                cue_canvas = _draw_subtitle_pill(cue_canvas, txt, sub_cfg, avoid_boxes=active_ocr_boxes)
-                drew_any = True
-
-            if drew_any:
-                cpng = tmp_dir / f"overlay_cue_{idx:03d}.png"
-                cue_canvas.save(cpng)
-                overlays.append((cpng, t0, t1))
+                    for cb, rtxt in zip(scaled_cboxes, row_texts):
+                        cue_canvas = _draw_rounded_textbox_on_image(cue_canvas, cb, rtxt, ocr_style)
+                        cue_boxes_drawn += 1
+                    total_visual_chunks += 1
+                    cpng = tmp_dir / f"overlay_cue_{idx:03d}.png"
+                    cue_canvas.save(cpng)
+                    overlays.append((cpng, t0, t1))
+            elif sub_enabled and txt:
+                sub_font_family = str(sub_cfg.get("font_family") or "BeVietnamPro-ExtraBold")
+                sub_font_size = int(sub_cfg.get("font_size") or 42)
+                sub_max_w = int(round(out_w * float(sub_cfg.get("max_width_pct", 0.86)))) - 48
+                if split_enabled and not bool(sub_cfg.get("wrap", False)):
+                    timed_chunks = split_visual_cue_by_time(
+                        txt,
+                        t0,
+                        t1,
+                        font_family=sub_font_family,
+                        font_size=sub_font_size,
+                        max_width_px=max(160, sub_max_w),
+                        max_chars=split_max_chars,
+                    )
+                else:
+                    timed_chunks = [(t0, t1, txt)]
+                for sub_i, (st0, st1, chunk_txt) in enumerate(timed_chunks):
+                    cue_canvas = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
+                    cue_canvas = _draw_subtitle_pill(cue_canvas, chunk_txt, sub_cfg, avoid_boxes=list(scaled_static_ocr))
+                    total_visual_chunks += 1
+                    cpng = tmp_dir / f"overlay_cue_{idx:03d}_{sub_i:02d}.png"
+                    cue_canvas.save(cpng)
+                    overlays.append((cpng, st0, st1))
 
         video_composited = tmp_dir / "video_composited.mp4"
-        _apply_overlays_chunked(base_mp4, overlays, video_composited)
+        _apply_overlays_chunked(video_after_blur, overlays, video_composited)
 
         # 4. Mix âm thanh chuẩn phòng thu (Auto-Ducking nền gốc/BGM + Dubbing + SFX + -14 LUFS)
         dub_wav = tmp_dir / "dub_master.wav"
@@ -2103,6 +2609,18 @@ def render_studio_video(
             "ocr_boxes_applied": len(scaled_static_ocr) + cue_boxes_drawn,
             "static_boxes_drawn": len(scaled_static_ocr),
             "cue_boxes_drawn": cue_boxes_drawn,
+            "blur_chinese_layer": {
+                "enabled": blur_enabled,
+                "blur_strength": blur_strength,
+                "spans_applied": len(effective_blur_spans),
+            },
+            "visual_cues_split": {
+                "enabled": split_enabled,
+                "max_chars": split_max_chars,
+                "tight_width": tight_width_active,
+                "input_cues": len(resolved_cue_entries),
+                "rendered_chunks": total_visual_chunks,
+            },
             "global_optimize": global_opt_summary,
             "test_slice": slice_meta,
             "audio_ducking": duck_on,

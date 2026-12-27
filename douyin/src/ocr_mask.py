@@ -1310,6 +1310,102 @@ def _run_rapidocr_on_frames(
     return detections, "rapidocr_onnx"
 
 
+def build_chinese_blur_spans(
+    frame_detections: list[dict[str, Any]],
+    *,
+    frame_w: int,
+    frame_h: int,
+    locked_y_band: Optional[list[float]] = None,
+    reference_band: Optional[dict[str, Any]] = None,
+    sample_fps: float = 1.0,
+    pad_x: int = 20,
+    pad_y: int = 10,
+) -> list[dict[str, Any]]:
+    """Tạo danh sách khoảng làm mờ chữ Trung gốc (Lớp 1) bám sát đúng giây chữ Trung xuất hiện trong dải Y* đã khóa.
+
+    - Chỉ lấy các hộp nằm trong dải phụ đề Y* thật (tuyệt đối KHÔNG đụng chữ bao bì/biển hiệu phía trên).
+    - Gộp các frame liên tiếp có vùng chữ Trung gần giống nhau thành 1 khoảng [start, end) mượt mà.
+    """
+    if not frame_detections:
+        return []
+    if locked_y_band and len(locked_y_band) == 2:
+        y_lo, y_hi = float(locked_y_band[0]), float(locked_y_band[1])
+    elif isinstance(reference_band, dict):
+        y_lo = float(reference_band["y"]) - frame_h * 0.03
+        y_hi = float(reference_band["y2"]) + frame_h * 0.03
+    else:
+        y_lo, y_hi = frame_h * 0.55, frame_h * 0.90
+
+    step_sec = 1.0 / max(0.5, float(sample_fps))
+    raw_spans: list[dict[str, Any]] = []
+    sorted_dets = sorted(frame_detections, key=lambda d: float(d.get("ts", 0.0)))
+
+    for idx, fd in enumerate(sorted_dets):
+        ts = float(fd.get("ts", 0.0))
+        next_ts = float(sorted_dets[idx + 1].get("ts", ts + step_sec)) if idx + 1 < len(sorted_dets) else (ts + step_sec)
+        t0 = max(0.0, ts - step_sec * 0.35)
+        t1 = max(t0 + 0.15, min(next_ts, ts + step_sec * 1.15))
+
+        in_band = [
+            b for b in (fd.get("boxes") or [])
+            if y_lo <= ((float(b["y1"]) + float(b["y2"])) / 2.0) <= y_hi
+        ]
+        if not in_band:
+            continue
+        x1 = max(0, int(math.floor(min(float(b["x1"]) for b in in_band))) - pad_x)
+        y1 = max(0, int(math.floor(min(float(b["y1"]) for b in in_band))) - pad_y)
+        x2 = min(frame_w, int(math.ceil(max(float(b["x2"]) for b in in_band))) + pad_x)
+        y2 = min(frame_h, int(math.ceil(max(float(b["y2"]) for b in in_band))) + pad_y)
+        if x2 - x1 < 16 or y2 - y1 < 16:
+            continue
+        src_text = " ".join(str(b.get("text") or "").strip() for b in in_band if str(b.get("text") or "").strip())
+        raw_spans.append(
+            {
+                "start": round(t0, 3),
+                "end": round(t1, 3),
+                "coord_space": "source",
+                "x": x1,
+                "y": y1,
+                "x2": x2,
+                "y2": y2,
+                "w": x2 - x1,
+                "h": y2 - y1,
+                "source_text": src_text,
+            }
+        )
+
+    # Gộp các khoảng liên tiếp có tọa độ gần trùng nhau (sai lệch <= 32px) để giảm số filter FFmpeg & tránh nháy
+    merged: list[dict[str, Any]] = []
+    for sp in raw_spans:
+        if not merged:
+            merged.append(sp)
+            continue
+        prev = merged[-1]
+        close_time = sp["start"] <= prev["end"] + step_sec * 0.65
+        close_geo = (
+            abs(sp["x"] - prev["x"]) <= 40
+            and abs(sp["x2"] - prev["x2"]) <= 40
+            and abs(sp["y"] - prev["y"]) <= 24
+            and abs(sp["y2"] - prev["y2"]) <= 24
+        )
+        if close_time and close_geo:
+            prev["end"] = max(prev["end"], sp["end"])
+            prev["x"] = min(prev["x"], sp["x"])
+            prev["y"] = min(prev["y"], sp["y"])
+            prev["x2"] = max(prev["x2"], sp["x2"])
+            prev["y2"] = max(prev["y2"], sp["y2"])
+            prev["w"] = prev["x2"] - prev["x"]
+            prev["h"] = prev["y2"] - prev["y"]
+        else:
+            if sp["start"] < prev["end"]:
+                prev["end"] = round(sp["start"], 3)
+            if prev["end"] > prev["start"] + 0.05:
+                merged.append(sp)
+            else:
+                merged[-1] = sp
+    return merged
+
+
 def detect_burned_text_mask(
     *,
     video_path: Path,
@@ -1366,6 +1462,14 @@ def detect_burned_text_mask(
             reference_band=zones["subtitle_zone_box"],
             style=style,
         )
+        chinese_blur_spans = build_chinese_blur_spans(
+            filtered_dets,
+            frame_w=frame_w,
+            frame_h=frame_h,
+            locked_y_band=whisper_align.get("locked_y_band"),
+            reference_band=zones["subtitle_zone_box"],
+            sample_fps=sample_fps,
+        )
 
         # Chọn frame có chữ phụ đề thật rõ nhất làm ảnh preview (đè sát từng khung đỏ OCR)
         best_frame_rec = max(filtered_dets, key=lambda d: len(d.get("boxes") or []), default=None)
@@ -1394,6 +1498,7 @@ def detect_burned_text_mask(
                 "rejected_scene_boxes": whisper_align["rejected_scene_boxes"],
                 "locked_y_band": whisper_align["locked_y_band"],
             },
+            "chinese_blur_spans": chinese_blur_spans,
             "red_box_covers": red_box_covers,
             "subtitle_zone_box": zones["subtitle_zone_box"],
             "header_zone_box": zones["header_zone_box"],

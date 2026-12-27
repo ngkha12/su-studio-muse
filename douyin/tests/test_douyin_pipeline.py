@@ -1299,12 +1299,160 @@ class DouyinPipelineTest(unittest.TestCase):
         # Độ cao chuẩn KHÔNG bị kéo phình theo h=280 của outlier!
         self.assertLess(res_noisy["h"], 100)
         self.assertGreater(res_noisy["y"], 1380)
-        # Câu #5 (outlier) đã được nắn gọn về đúng (y, h) chuẩn và thu gọn chiều rộng từ 990px về chuẩn inlier!
+        # Câu #5 (outlier) đã được nắn gọn về đúng (y, h) chuẩn và thu gọn chiều rộng từ 990px về chuẩn ôm sát chữ Việt!
         healed_box = noisy_entries[4]["boxes"][0]
         self.assertEqual(healed_box["h"], res_noisy["h"])
         self.assertEqual(healed_box["y"], res_noisy["y"])
         self.assertLess(healed_box["w"], 720)
         self.assertTrue(healed_box.get("healed_from_outlier"))
+
+    def test_two_layer_blur_and_auto_time_split_tight_width(self) -> None:
+        import subprocess
+        from douyin.src.ocr_mask import build_chinese_blur_spans
+        from douyin.src.studio_editor import (
+            _compute_tight_pill_box,
+            optimize_global_cue_boxes,
+            render_studio_video,
+            split_visual_cue_by_time,
+        )
+
+        # 1. Lớp 1 (build_chinese_blur_spans): chỉ mờ vùng chữ Trung trong dải Y* phụ đề, BỎ QUA chữ trên bao bì (红薯粉条) phía trên!
+        dets = [
+            {
+                "ts": 0.5,
+                "boxes": [
+                    {"x1": 160, "y1": 520, "x2": 560, "y2": 600, "text": "红薯粉条"},  # chữ bao bì ngoài dải Y* -> BỎ!
+                    {"x1": 140, "y1": 960, "x2": 580, "y2": 1015, "text": "先把粉条拆开"},  # chữ cháy phụ đề -> GIỮ!
+                ],
+            },
+            {
+                "ts": 1.5,
+                "boxes": [
+                    {"x1": 150, "y1": 962, "x2": 570, "y2": 1016, "text": "先把粉条拆开"},  # nối liền mạch thành 1 span!
+                ],
+            },
+        ]
+        blur_spans = build_chinese_blur_spans(
+            dets,
+            frame_w=720,
+            frame_h=1280,
+            locked_y_band=[910.0, 1060.0],
+            sample_fps=1.0,
+        )
+        self.assertEqual(len(blur_spans), 1)
+        self.assertGreaterEqual(blur_spans[0]["y"], 900)  # Tuyệt đối không chạm vùng bao bì y=520!
+        self.assertNotIn("红薯粉条", blur_spans[0]["source_text"])
+        self.assertGreater(blur_spans[0]["end"] - blur_spans[0]["start"], 1.5)
+
+        # 2. Tự động chia câu tiếng Việt siêu dài theo thời gian (giữ nguyên cỡ chữ to rõ 42px, không co xuống 22px!)
+        long_vi = (
+            "Hôm nay mình bỏ năm trăm tệ nấu sáu mươi sáu phần cơm bò kho, "
+            "mang ra chợ thị trấn bán từ sáng sớm xem có gỡ lại vốn không nha"
+        )
+        chunks = split_visual_cue_by_time(
+            long_vi,
+            0.0,
+            6.0,
+            font_size=42,
+            max_width_px=860,
+            max_chars=38,
+        )
+        self.assertGreaterEqual(len(chunks), 3)
+        self.assertAlmostEqual(chunks[0][0], 0.0, places=2)
+        self.assertAlmostEqual(chunks[-1][1], 6.0, places=2)
+        for k in range(len(chunks) - 1):
+            self.assertLess(chunks[k][1], chunks[k + 1][0])  # Nửa mở, 0 chồng lấn giữa các nhịp!
+        for _, _, ch_txt in chunks:
+            self.assertLessEqual(len(ch_txt), 42)
+
+        # 3. Hộp câu ngắn ("Đầu tiên bóc gói miến ra đã.") LUÔN ôm sát chữ Việt (~550px), KHÔNG kéo thanh trắng 1040px!
+        wide_raw = {"x": 20, "y": 1440, "x2": 1060, "y2": 1518, "w": 1040, "h": 78}
+        tight_short = _compute_tight_pill_box(
+            wide_raw,
+            "Đầu tiên bóc gói miến ra đã.",
+            font_family="BeVietnamPro-ExtraBold",
+            font_size=42,
+            out_w=1080,
+            center_x=540.0,
+        )
+        self.assertLess(tight_short["w"], 700)
+        self.assertGreater(tight_short["w"], 360)
+
+        # Global Optimize mặc định KHÔNG co chữ xuống 22px và KHÔNG kéo dài width!
+        entries_h_a = [
+            {"idx": 0, "cue": {"id": 1}, "text": "Đầu tiên bóc gói miến ra đã.", "boxes": [dict(wide_raw)]},
+            {"idx": 1, "cue": {"id": 2}, "text": long_vi, "boxes": [dict(wide_raw)]},
+        ]
+        opt_res = optimize_global_cue_boxes(
+            entries_h_a,
+            opt_cfg={"enabled": True},
+            base_style={},
+            out_w=1080,
+            out_h=1920,
+        )
+        self.assertEqual(opt_res["font_size"], 42)
+        self.assertTrue(opt_res["tight_width"])
+        self.assertLess(entries_h_a[0]["boxes"][0]["w"], 700)
+
+        # 4. Render FFmpeg thật end-to-end: Lớp 1 boxblur chọn lọc + Lớp 2 tự tách nhịp thời gian ôm sát chữ!
+        bundle_dir = Path(self._tmp.name) / "two_layer_bundle"
+        bundle_dir.mkdir(parents=True, exist_ok=True)
+        src_mp4 = bundle_dir / "source.mp4"
+        subprocess.run(
+            [
+                "ffmpeg", "-y",
+                "-f", "lavfi", "-i", "color=c=0x223344:s=720x1280:d=4:r=30",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=4",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                str(src_mp4),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+        spec = {
+            "source_video": str(src_mp4),
+            "target": "DY-2LAYER",
+            "voice": {"mode": "no_tts"},
+            "subtitles": {"enabled": False},
+            "ocr_mask": {
+                "enabled": True,
+                "mode": "auto",
+                "blur_chinese_layer": {
+                    "enabled": True,
+                    "blur_strength": 14,
+                    "spans": [
+                        {"coord_space": "output", "start": 0.1, "end": 3.8, "x": 120, "y": 1438, "w": 840, "h": 78}
+                    ],
+                },
+                "global_optimize": {"enabled": True, "font_size": 42},
+            },
+            "cues": [
+                {
+                    "id": 1,
+                    "start": 0.1,
+                    "end": 1.1,
+                    "text_vi": "Đầu tiên bóc gói miến ra đã.",
+                    "box": {"enabled": True, "coord_space": "output", "x": 20, "y": 1440, "w": 1040, "h": 76},
+                },
+                {
+                    "id": 2,
+                    "start": 1.2,
+                    "end": 3.9,
+                    "text_vi": long_vi,
+                    "box": {"enabled": True, "coord_space": "output", "x": 20, "y": 1440, "w": 1040, "h": 76},
+                },
+            ],
+        }
+        out_mp4 = bundle_dir / "DY-2LAYER_final.mp4"
+        manifest = render_studio_video(spec, out_mp4=out_mp4, work_dir=bundle_dir)
+        self.assertEqual(manifest["status"], "ok")
+        self.assertTrue(out_mp4.exists())
+        self.assertEqual(manifest["blur_chinese_layer"]["spans_applied"], 1)
+        self.assertTrue(manifest["visual_cues_split"]["enabled"])
+        self.assertTrue(manifest["visual_cues_split"]["tight_width"])
+        self.assertGreaterEqual(manifest["visual_cues_split"]["rendered_chunks"], 4)
+        self.assertEqual(manifest["global_optimize"]["font_size"], 42)
 
 
 if __name__ == "__main__":

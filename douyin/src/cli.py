@@ -953,7 +953,19 @@ def cmd_studio_render(args: argparse.Namespace, settings: DouyinSettings, overri
         hb["enabled"] = True
         hb["badge"] = args.badge
 
-    # Global Optimization cho video narrative: cùng cỡ chữ, cùng độ cao, cùng trục Y & cùng màu toàn video
+    if getattr(args, "no_blur_chinese", False):
+        spec.setdefault("ocr_mask", {}).setdefault("blur_chinese_layer", {})["enabled"] = False
+    if getattr(args, "blur_strength", None) is not None:
+        spec.setdefault("ocr_mask", {}).setdefault("blur_chinese_layer", {})["blur_strength"] = int(args.blur_strength)
+    if getattr(args, "no_split_cues", False):
+        spec.setdefault("ocr_mask", {})["split_long_cues"] = False
+        spec.setdefault("ocr_mask", {}).setdefault("global_optimize", {})["split_long_cues"] = False
+    if getattr(args, "split_max_chars", None) is not None:
+        mc = max(18, int(args.split_max_chars))
+        spec.setdefault("ocr_mask", {})["max_chars_per_cue"] = mc
+        spec.setdefault("ocr_mask", {}).setdefault("global_optimize", {})["max_chars_per_cue"] = mc
+
+    # Global Optimization cho video narrative: cùng cỡ chữ (mặc định 42px), cùng độ cao, cùng trục Y & cùng màu (KHÔNG ép rộng width!)
     if (
         getattr(args, "optimize_boxes", False)
         or getattr(args, "box_font_size", None) is not None
@@ -977,6 +989,7 @@ def cmd_studio_render(args: argparse.Namespace, settings: DouyinSettings, overri
             gopt["text_color"] = str(args.box_color)
         if getattr(args, "lock_box_width", False):
             gopt["lock_width"] = True
+            gopt["tight_width"] = False
 
     # Chế độ test nhanh: cắt tùy ý thời điểm & thời lượng video trước khi render (không ghi đè bản _final.mp4!)
     test_start = getattr(args, "test_start", None)
@@ -1296,13 +1309,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_sr.add_argument("--badge", default=None, help="Gắn nhãn tập trên banner (vd 'PHẦN 1')")
     p_sr.add_argument("--no-ocr", action="store_true", help="Tắt lớp che chữ cháy OCR")
     p_sr.add_argument("--no-tts-cache", action="store_true", help="Bỏ qua cache TTS cục bộ và gọi tổng hợp lại toàn bộ giọng đọc")
-    p_sr.add_argument("--optimize-boxes", action="store_true", help="Global Optimization: đồng bộ tất cả hộp chữ đang bật về cùng cỡ chữ, cùng độ cao, cùng trục Y & cùng màu")
-    p_sr.add_argument("--box-font-size", type=int, default=None, help="Cỡ chữ cố định toàn cục khi bật Global Optimization (vd 36)")
-    p_sr.add_argument("--box-height", type=int, default=None, help="Độ cao textbox cố định toàn cục (px trên 1080x1920, vd 76)")
+    p_sr.add_argument("--optimize-boxes", action="store_true", help="Global Optimization (Hướng A): đồng bộ cỡ chữ 42px, độ cao, trục Y & màu toàn video; KHÔNG ép rộng width (hộp Việt luôn ôm sát chữ!)")
+    p_sr.add_argument("--box-font-size", type=int, default=None, help="Cỡ chữ cố định toàn cục khi bật Global Optimization (mặc định 42)")
+    p_sr.add_argument("--box-height", type=int, default=None, help="Độ cao textbox cố định toàn cục (px trên 1080x1920, vd 78)")
     p_sr.add_argument("--box-y", type=int, default=None, help="Tọa độ Y cố định toàn cục (px trên 1080x1920, vd 1440)")
     p_sr.add_argument("--box-bg", default=None, help="Màu nền textbox toàn cục (vd '#FFFFFF' hoặc '#111827')")
     p_sr.add_argument("--box-color", default=None, help="Màu chữ textbox toàn cục (vd '#111827' hoặc '#FFFFFF')")
-    p_sr.add_argument("--lock-box-width", action="store_true", help="Khóa luôn cùng 1 chiều rộng textbox cho mọi câu")
+    p_sr.add_argument("--lock-box-width", action="store_true", help="Khóa chiều rộng cố định toàn cục (chỉ dùng khi cố tình muốn thanh ngang bằng nhau; mặc định tắt để hộp ôm sát chữ)")
+    p_sr.add_argument("--split-max-chars", type=int, default=None, help="Trần ký tự mỗi nhịp khi tự tách câu dài theo thời gian (mặc định 38)")
+    p_sr.add_argument("--no-split-cues", action="store_true", help="Tắt tự tách câu tiếng Việt quá dài theo thời gian")
+    p_sr.add_argument("--no-blur-chinese", action="store_true", help="Tắt Lớp 1 làm mờ chọn lọc vùng chữ Trung phụ đề")
+    p_sr.add_argument("--blur-strength", type=int, default=None, help="Độ mờ Lớp 1 che chữ Trung (4..30, mặc định 14)")
     p_sr.add_argument("--test-start", default=None, help="Chế độ test nhanh: mốc bắt đầu cắt video (giây hoặc MM:SS, vd 30 hoặc 0:30)")
     p_sr.add_argument("--test-duration", default=None, help="Chế độ test nhanh: thời lượng đoạn cắt tính bằng giây (vd 15)")
     p_sr.add_argument("--test-end", default=None, help="Chế độ test nhanh: mốc kết thúc đoạn cắt (giây hoặc MM:SS, thay cho --test-duration)")
