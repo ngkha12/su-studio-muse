@@ -640,8 +640,8 @@ def _batch_synthesize_edge_cues(
     tmp_dir: Path,
     speed_mult: float,
     cache_dir: Optional[Path] = None,
-    batch_size: int = 22,
-    max_batch_chars: int = 1600,
+    batch_size: int = 12,
+    max_batch_chars: int = 900,
 ) -> dict[int, Path]:
     """Gộp 15–22 câu cùng giọng Edge-TTS vào 1 lần gọi WebSocket duy nhất bằng SentenceBoundary -> cắt thẳng WAV từng câu.
 
@@ -692,7 +692,11 @@ def _batch_synthesize_edge_cues(
         if cur_b:
             batches.append(cur_b)
 
+        consecutive_batch_fails = 0
         for b_num, batch in enumerate(batches):
+            if consecutive_batch_fails >= 2:
+                # Server Microsoft Edge-TTS đang chặn/lag -> dừng sớm batch để không treo nhiều phút
+                break
             # Đảm bảo mỗi câu kết thúc bằng dấu chấm/hỏi/than để Edge-TTS luôn phát SentenceBoundary rõ ràng
             prepped_texts: list[str] = []
             for _, raw_t in batch:
@@ -710,7 +714,7 @@ def _batch_synthesize_edge_cues(
             ok_batch = False
 
             for proxy_url in proxy_attempts:
-                for attempt in range(4):
+                for attempt in range(2):
                     try:
                         async def _run_batch(px: Optional[str]) -> tuple[bytes, list[tuple[float, float, str]]]:
                             connector = aiohttp.TCPConnector(family=socket.AF_INET, ssl=ssl_ctx)
@@ -725,8 +729,8 @@ def _batch_synthesize_edge_cues(
                                     boundary="SentenceBoundary",
                                     connector=connector,
                                     proxy=px,
-                                    connect_timeout=10,
-                                    receive_timeout=45,
+                                    connect_timeout=8,
+                                    receive_timeout=18,
                                 )
                                 async for chunk in comm.stream():
                                     if chunk["type"] == "audio":
@@ -743,21 +747,23 @@ def _batch_synthesize_edge_cues(
                                 await connector.close()
                             return bytes(buf), b_list
 
-                        raw_audio, bounds = asyncio.run(asyncio.wait_for(_run_batch(proxy_url), timeout=55.0))
+                        raw_audio, bounds = asyncio.run(asyncio.wait_for(_run_batch(proxy_url), timeout=20.0))
                         if len(raw_audio) > 500 and bounds:
                             batch_mp3.write_bytes(raw_audio)
                             ok_batch = True
                             break
                     except Exception:
-                        if attempt < 3:
-                            time.sleep(1.2 * (attempt + 1))
+                        if attempt < 1:
+                            time.sleep(1.0)
                             continue
                         break
                 if ok_batch:
                     break
 
             if not ok_batch or not batch_mp3.exists():
+                consecutive_batch_fails += 1
                 continue
+            consecutive_batch_fails = 0
 
             # Giải mã cả lô MP3 -> 1 file WAV 44.1kHz stereo rồi cắt thẳng theo SentenceBoundary bằng Python (0ms/câu!)
             subprocess.run(
