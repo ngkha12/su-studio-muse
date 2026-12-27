@@ -9,6 +9,9 @@ tests
 __pycache__
 *.pyc
 .env
+douyin/.env
+douyin/workspace
+douyin/tests
 frontend/node_modules
 frontend/dist
 livestream
