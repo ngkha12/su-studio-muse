@@ -2273,12 +2273,12 @@ def render_studio_video(
         if synth_jobs:
             uncached_jobs: list[tuple[int, str, str]] = []
             for j_idx, j_txt, j_vid in synth_jobs:
-                out_w = tmp_dir / f"cue_{j_idx:03d}.wav"
+                cue_out_wav = tmp_dir / f"cue_{j_idx:03d}.wav"
                 c_hit = False
                 if tts_cache_dir is not None and not tts_force_refresh:
                     cpath = tts_cache_dir / f"{tts_cache_key(j_txt, j_vid, voice_speed)}.wav"
                     if _is_valid_cached_wav(cpath):
-                        shutil.copy2(cpath, out_w)
+                        shutil.copy2(cpath, cue_out_wav)
                         c_hit = True
                 if c_hit:
                     synth_hits[j_idx] = True
