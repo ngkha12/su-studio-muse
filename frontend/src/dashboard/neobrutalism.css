@@ -347,9 +347,87 @@
     font-weight: 900;
     color: #000000;
   }
+  .dy-tikhub-head {
+    padding: 16px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    background: var(--panel);
+    border-bottom: 2.5px solid var(--neo-border);
+  }
   .dy-tikhub-body {
-    padding: 16px 20px 20px;
+    padding: 14px 20px 18px;
     background: var(--soft);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .dy-sub-accordion {
+    background: var(--panel);
+    border: 2px solid var(--neo-border);
+    border-radius: 6px;
+    box-shadow: 2px 2px 0 0 var(--neo-border);
+    overflow: hidden;
+  }
+  .dy-sub-acc-bar {
+    width: 100%;
+    border: 0;
+    background: var(--panel);
+    color: var(--text);
+    padding: 11px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    cursor: pointer;
+    font: inherit;
+    text-align: left;
+  }
+  .dy-sub-accordion.open .dy-sub-acc-bar {
+    border-bottom: 2px solid var(--neo-border);
+  }
+  .dy-sub-acc-bar:hover {
+    background: var(--soft);
+  }
+  .dy-sub-acc-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 14px;
+    font-weight: 900;
+  }
+  .dy-sub-acc-body {
+    padding: 14px;
+    background: var(--soft);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .dy-date-filter-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .dy-date-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    font-weight: 800;
+    color: var(--secondary);
+  }
+  .dy-date-input {
+    height: 36px;
+    padding: 0 10px;
+    background: var(--panel);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 800;
+    box-sizing: border-box;
   }
   .dy-select {
     display: inline-flex !important;

@@ -179,7 +179,10 @@ export default function Douyin({ request }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [expanded, setExpanded] = useState(() => new Set(['food']));
-  const [tikhubOpen, setTikhubOpen] = useState(false);
+  const [tikhubEpOpen, setTikhubEpOpen] = useState(false);
+  const [tikhubHistoryOpen, setTikhubHistoryOpen] = useState(false);
+  const [runFromDate, setRunFromDate] = useState('');
+  const [runToDate, setRunToDate] = useState('');
   const [proposedTab, setProposedTab] = useState('balanced'); // balanced | food | life_aff | pets
   const [proposedSub, setProposedSub] = useState('all');
   const [activeBucket, setActiveBucket] = useState('inbox'); // inbox | rendered | rejected
@@ -263,6 +266,21 @@ export default function Douyin({ request }) {
   const tikhubLive = data?.tikhub_live || {};
   const kpis = data?.kpis || {};
   const proposed = data?.proposed_posts || { summary_note: '', balanced: [], by_cluster: [] };
+
+  // Lọc bảng Lịch sử thu thập theo khoảng ngày (Từ ngày -> Đến ngày theo giờ VN)
+  const filteredTikhubRuns = useMemo(() => {
+    if (!runFromDate && !runToDate) return tikhubRuns;
+    return tikhubRuns.filter((r) => {
+      if (!r.started_at) return false;
+      const d = new Date(r.started_at);
+      if (Number.isNaN(d.getTime())) return false;
+      // Quy đổi sang YYYY-MM-DD theo múi giờ Việt Nam (UTC+7)
+      const vnIso = new Date(d.getTime() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+      if (runFromDate && vnIso < runFromDate) return false;
+      if (runToDate && vnIso > runToDate) return false;
+      return true;
+    });
+  }, [tikhubRuns, runFromDate, runToDate]);
 
   // Danh sách kênh hiển thị trong dropdown lọc kênh (tự lọc theo Chủ đề đang chọn)
   const channelOptions = useMemo(() => {
@@ -498,31 +516,24 @@ export default function Douyin({ request }) {
         </div>
       </section>
 
-      {/* KHỐI TIKHUB (CÓ TIÊU ĐỀ SECTION RIÊNG RÕ RÀNG, EXPAND / THU GỌN DẠNG BẢNG) */}
+      {/* KHỐI TIKHUB: Khung tổng quan cố định (không đóng/mở), bên trong gồm 2 bảng con đóng/mở độc lập */}
       <section aria-label="TikHub">
         <div className="dy-section-head" style={{ marginBottom: 12 }}>
           <h2>TikHub</h2>
         </div>
 
-        <div className={`dy-cluster dy-tikhub-box${tikhubOpen ? ' open' : ''}`}>
-          <button
-            type="button"
-            className="dy-cluster-bar"
-            onClick={() => setTikhubOpen((v) => !v)}
-            aria-expanded={tikhubOpen}
-          >
+        <div className="dy-cluster dy-tikhub-box open">
+          <div className="dy-tikhub-head">
             <div className="dy-cluster-title">
               <span className="dy-cluster-dot" style={{ background: 'var(--neo-coral)' }}>
                 <PulseIcon weight="bold" />
               </span>
               <div>
-                <div className="dy-cluster-name">
-                  Lịch sử thu thập ({tikhubRuns.length} đợt gần nhất)
-                </div>
+                <div className="dy-cluster-name">Tổng quan API & Chi phí</div>
                 <div className="dy-cluster-desc">
                   {tikhubLive.ok
-                    ? `Dữ liệu trực tiếp từ TikHub (${tikhubLive.daily_date || 'hôm nay'}) · Free credit: $${Number(tikhubLive.free_credit || 0).toFixed(4)}`
-                    : 'Chi tiết lượt gọi API, số video kéo về và chi phí theo từng đợt'}
+                    ? `Đồng bộ trực tiếp từ TikHub (${tikhubLive.daily_date || 'hôm nay'}) · Free credit: $${Number(tikhubLive.free_credit || 0).toFixed(4)}`
+                    : 'Theo dõi tài khoản, lượt gọi API và lịch sử các đợt thu thập'}
                 </div>
               </div>
             </div>
@@ -548,109 +559,179 @@ export default function Douyin({ request }) {
                   <span className="dy-meta-tag t-muted">${Number(kpis.estimated_cost_usd || 0).toFixed(3)}</span>
                 </>
               )}
-              <span className="dy-caret-icon">
-                {tikhubOpen ? <CaretDownIcon weight="bold" /> : <CaretRightIcon weight="bold" />}
-              </span>
             </div>
-          </button>
+          </div>
 
-          {tikhubOpen && (
-            <div className="dy-tikhub-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-              {tikhubLive.ok && (tikhubLive.endpoints || []).length > 0 && (
-                <div>
-                  <div style={{ fontWeight: 900, fontSize: 13, marginBottom: 8 }}>
-                    Thống kê trực tiếp từ TikHub theo endpoint ({tikhubLive.daily_date})
+          <div className="dy-tikhub-body">
+            {/* BẢNG CON 1: THỐNG KÊ TRỰC TIẾP THEO ENDPOINT (EXPAND / THU GỌN) */}
+            {tikhubLive.ok && (
+              <div className={`dy-sub-accordion${tikhubEpOpen ? ' open' : ''}`}>
+                <button
+                  type="button"
+                  className="dy-sub-acc-bar"
+                  onClick={() => setTikhubEpOpen((v) => !v)}
+                  aria-expanded={tikhubEpOpen}
+                >
+                  <div className="dy-sub-acc-title">
+                    <span>Thống kê trực tiếp theo endpoint</span>
+                    <span className="dy-meta-tag t-wait">
+                      {(tikhubLive.endpoints || []).length} endpoint · {tikhubLive.daily_date || 'hôm nay'}
+                    </span>
                   </div>
+                  <span className="dy-caret-icon">
+                    {tikhubEpOpen ? <CaretDownIcon weight="bold" /> : <CaretRightIcon weight="bold" />}
+                  </span>
+                </button>
+
+                {tikhubEpOpen && (
+                  <div className="dy-sub-acc-body">
+                    {(tikhubLive.endpoints || []).length === 0 ? (
+                      <div className="dy-empty">Chưa có lượt gọi nào trong ngày.</div>
+                    ) : (
+                      <div className="dy-table-scroll">
+                        <table className="dy-table" style={{ minWidth: 520 }}>
+                          <colgroup>
+                            <col />
+                            <col style={{ width: 120 }} />
+                          </colgroup>
+                          <thead>
+                            <tr>
+                              <th>Endpoint TikHub</th>
+                              <th>Lượt gọi</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {tikhubLive.endpoints.map((ep) => (
+                              <tr key={ep.endpoint}>
+                                <td style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12 }}>
+                                  {ep.endpoint}
+                                </td>
+                                <td className="dy-cell-nowrap" style={{ fontWeight: 900 }}>
+                                  {ep.calls} lượt
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* BẢNG CON 2: LỊCH SỬ THU THẬP (EXPAND / THU GỌN + BỘ LỌC TỪ NGÀY -> ĐẾN NGÀY) */}
+            <div className={`dy-sub-accordion${tikhubHistoryOpen ? ' open' : ''}`}>
+              <button
+                type="button"
+                className="dy-sub-acc-bar"
+                onClick={() => setTikhubHistoryOpen((v) => !v)}
+                aria-expanded={tikhubHistoryOpen}
+              >
+                <div className="dy-sub-acc-title">
+                  <span>Lịch sử thu thập</span>
+                  <span className="dy-meta-tag t-muted">{filteredTikhubRuns.length} đợt</span>
+                </div>
+                <span className="dy-caret-icon">
+                  {tikhubHistoryOpen ? <CaretDownIcon weight="bold" /> : <CaretRightIcon weight="bold" />}
+                </span>
+              </button>
+
+              {tikhubHistoryOpen && (
+                <div className="dy-sub-acc-body">
+                  <div className="dy-date-filter-bar">
+                    <div className="dy-date-field">
+                      <label htmlFor="dy-run-from">Từ ngày</label>
+                      <input
+                        id="dy-run-from"
+                        type="date"
+                        className="dy-date-input"
+                        value={runFromDate}
+                        onChange={(e) => setRunFromDate(e.target.value)}
+                      />
+                    </div>
+                    <div className="dy-date-field">
+                      <label htmlFor="dy-run-to">Đến ngày</label>
+                      <input
+                        id="dy-run-to"
+                        type="date"
+                        className="dy-date-input"
+                        value={runToDate}
+                        onChange={(e) => setRunToDate(e.target.value)}
+                      />
+                    </div>
+                    {(runFromDate || runToDate) && (
+                      <button
+                        type="button"
+                        className="dy-btn-sm accent dy-clear-filter"
+                        onClick={() => {
+                          setRunFromDate('');
+                          setRunToDate('');
+                        }}
+                      >
+                        Xóa lọc <XIcon weight="bold" />
+                      </button>
+                    )}
+                  </div>
+
                   <div className="dy-table-scroll">
-                    <table className="dy-table" style={{ minWidth: 520 }}>
-                      <colgroup>
-                        <col />
-                        <col style={{ width: 130 }} />
-                      </colgroup>
-                      <thead>
-                        <tr>
-                          <th>Endpoint TikHub</th>
-                          <th>Lượt gọi hôm nay</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {tikhubLive.endpoints.map((ep) => (
-                          <tr key={ep.endpoint}>
-                            <td style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12 }}>
-                              {ep.endpoint}
-                            </td>
-                            <td className="dy-cell-nowrap" style={{ fontWeight: 900 }}>
-                              {ep.calls} lượt
-                            </td>
+                    {filteredTikhubRuns.length === 0 ? (
+                      <div className="dy-empty">Không có đợt thu thập nào trong khoảng ngày đã chọn.</div>
+                    ) : (
+                      <table className="dy-table">
+                        <colgroup>
+                          <col style={{ width: 135 }} />
+                          <col />
+                          <col style={{ width: 120 }} />
+                          <col style={{ width: 105 }} />
+                          <col style={{ width: 115 }} />
+                          <col style={{ width: 115 }} />
+                        </colgroup>
+                        <thead>
+                          <tr>
+                            <th>Thời gian</th>
+                            <th>Đợt quét</th>
+                            <th>Trạng thái</th>
+                            <th>Lượt gọi</th>
+                            <th>Video thu về</th>
+                            <th>Chi phí</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {filteredTikhubRuns.map((r) => (
+                            <tr key={r.id}>
+                              <td className="dy-cell-nowrap">{fmtDateTime(r.started_at)}</td>
+                              <td>
+                                <div className="dy-cell-clip" title={r.scope_vi}>
+                                  {r.scope_vi}
+                                </div>
+                              </td>
+                              <td>
+                                <span
+                                  className={`dy-meta-tag${
+                                    r.status === 'ok' ? ' t-done' : r.status === 'partial' ? ' t-wait' : ' t-muted'
+                                  }`}
+                                >
+                                  {r.status_vi}
+                                </span>
+                              </td>
+                              <td className="dy-cell-nowrap" style={{ fontWeight: 800 }}>
+                                {r.requests} lượt
+                              </td>
+                              <td className="dy-cell-nowrap">{r.videos_seen} video</td>
+                              <td className="dy-cell-nowrap" style={{ fontWeight: 800 }}>
+                                {r.exact_cost ? '' : '~'}${Number(r.cost_usd || 0).toFixed(r.exact_cost ? 4 : 3)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
                   </div>
                 </div>
               )}
-
-              <div>
-                <div style={{ fontWeight: 900, fontSize: 13, marginBottom: 8 }}>
-                  Lịch sử các đợt thu thập
-                </div>
-                <div className="dy-table-scroll">
-                  {tikhubRuns.length === 0 ? (
-                    <div className="dy-empty">Chưa có lịch sử thu thập.</div>
-                  ) : (
-                    <table className="dy-table">
-                      <colgroup>
-                        <col style={{ width: 135 }} />
-                        <col />
-                        <col style={{ width: 120 }} />
-                        <col style={{ width: 105 }} />
-                        <col style={{ width: 115 }} />
-                        <col style={{ width: 115 }} />
-                      </colgroup>
-                      <thead>
-                        <tr>
-                          <th>Thời gian</th>
-                          <th>Đợt quét</th>
-                          <th>Trạng thái</th>
-                          <th>Lượt gọi</th>
-                          <th>Video thu về</th>
-                          <th>Chi phí</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {tikhubRuns.map((r) => (
-                          <tr key={r.id}>
-                            <td className="dy-cell-nowrap">{fmtDateTime(r.started_at)}</td>
-                            <td>
-                              <div className="dy-cell-clip" title={r.scope_vi}>
-                                {r.scope_vi}
-                              </div>
-                            </td>
-                            <td>
-                              <span
-                                className={`dy-meta-tag${
-                                  r.status === 'ok' ? ' t-done' : r.status === 'partial' ? ' t-wait' : ' t-muted'
-                                }`}
-                              >
-                                {r.status_vi}
-                              </span>
-                            </td>
-                            <td className="dy-cell-nowrap" style={{ fontWeight: 800 }}>
-                              {r.requests} lượt
-                            </td>
-                            <td className="dy-cell-nowrap">{r.videos_seen} video</td>
-                            <td className="dy-cell-nowrap" style={{ fontWeight: 800 }}>
-                              {r.exact_cost ? '' : '~'}${Number(r.cost_usd || 0).toFixed(r.exact_cost ? 4 : 3)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-              </div>
             </div>
-          )}
+          </div>
         </div>
       </section>
 
