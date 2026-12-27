@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import array
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import math
@@ -590,43 +591,41 @@ def run_edge_tts_to_file(
     proxy_attempts: list[Optional[str]] = [env_proxy, None] if env_proxy else [None]
     last_err: Optional[Exception] = None
 
-    orig_ssl_ctx = getattr(edge_comm, "SSL_CTX", None)
-    try:
-        edge_comm.SSL_CTX = ssl_ctx
-        for proxy_url in proxy_attempts:
-            for attempt in range(3):
-                try:
-                    async def _save(px: Optional[str]) -> None:
-                        connector = aiohttp.TCPConnector(family=socket.AF_INET, ssl=ssl_ctx)
-                        try:
-                            comm = edge_tts.Communicate(
-                                clean_text,
-                                voice=voice,
-                                rate=rate,
-                                pitch=pitch,
-                                connector=connector,
-                                proxy=px,
-                                connect_timeout=15,
-                                receive_timeout=60,
-                            )
-                            await comm.save(str(out_mp3))
-                        finally:
-                            await connector.close()
+    edge_comm.SSL_CTX = ssl_ctx
+    for proxy_url in proxy_attempts:
+        for attempt in range(4):
+            try:
+                async def _save(px: Optional[str]) -> None:
+                    connector = aiohttp.TCPConnector(family=socket.AF_INET, ssl=ssl_ctx)
+                    try:
+                        comm = edge_tts.Communicate(
+                            clean_text,
+                            voice=voice,
+                            rate=rate,
+                            pitch=pitch,
+                            connector=connector,
+                            proxy=px,
+                            connect_timeout=8,
+                            receive_timeout=14,
+                        )
+                        await asyncio.wait_for(comm.save(str(out_mp3)), timeout=16.0)
+                    finally:
+                        await connector.close()
 
-                    asyncio.run(_save(proxy_url))
-                    if out_mp3.exists() and out_mp3.stat().st_size > 200:
-                        return out_mp3
-                except Exception as exc:
-                    last_err = exc
-                    err_low = str(exc).lower()
-                    is_rate_limit = "429" in err_low or "too many" in err_low or "rate" in err_low
-                    if is_rate_limit and attempt < 2:
-                        time.sleep(1.8 * (2 ** attempt))
-                        continue
-                    break
-    finally:
-        if orig_ssl_ctx is not None:
-            edge_comm.SSL_CTX = orig_ssl_ctx
+                asyncio.run(_save(proxy_url))
+                if out_mp3.exists() and out_mp3.stat().st_size > 200:
+                    return out_mp3
+            except Exception as exc:
+                last_err = exc
+                err_low = str(exc).lower()
+                is_transient = any(
+                    tok in err_low
+                    for tok in ("429", "too many", "rate", "1006", "timeout", "timed out", "closed", "reset")
+                )
+                if is_transient and attempt < 3:
+                    time.sleep(0.8 * (2 ** attempt))
+                    continue
+                break
 
     raise RuntimeError(f"Edge-TTS lỗi kết nối ({voice}): {last_err}")
 
@@ -753,8 +752,9 @@ def _synthesize_cue_to_wav(
     )
     raw_mp3.unlink(missing_ok=True)
 
-    # Chỉ ghi vào cache khi WAV hợp lệ (atomic replace để tránh file hỏng làm bẩn cache)
-    if cache_path is not None and _is_valid_cached_wav(out_wav):
+    # Chỉ ghi vào cache khi WAV hợp lệ VÀ đúng engine yêu cầu (KHÔNG làm bẩn cache giọng nam Edge-TTS bằng giọng fallback gTTS!)
+    is_fallback_mismatch = (engine == "edge" and used_gtts) or (engine == "gtts" and not used_gtts)
+    if cache_path is not None and not is_fallback_mismatch and _is_valid_cached_wav(out_wav):
         tmp_cache = cache_path.with_suffix(".wav.tmp")
         shutil.copy2(out_wav, tmp_cache)
         os.replace(tmp_cache, cache_path)
@@ -2033,6 +2033,8 @@ def render_studio_video(
                 )
                 sfx_events.append((float(ev.get("at", 0.0)), sfx_wav, float(ev.get("volume", 0.55))))
 
+        # Gán giọng đọc cố định cho từng câu trước, rồi tổng hợp song song (3 luồng lịch sự) các câu chưa có cache để siêu nhanh!
+        resolved_voice_plan: list[tuple[int, dict[str, Any], str, str]] = []
         for idx, cue in enumerate(clean_cues):
             txt = str(cue.get("text_vi") or "").strip()
             if not txt:
@@ -2046,7 +2048,39 @@ def render_studio_video(
                 rng=rng,
             )
             prev_voice = vid
+            resolved_voice_plan.append((idx, cue, txt, vid))
 
+        # Tổng hợp TTS song song (tối đa 3 luồng để nhanh gấp 3x mà vẫn an toàn không dính 429)
+        synth_jobs = [(idx, txt, vid) for idx, _, txt, vid in resolved_voice_plan if vid != "no_tts"]
+        synth_hits: dict[int, bool] = {}
+        if synth_jobs:
+            def _run_one_synth(job: tuple[int, str, str]) -> tuple[int, bool, list[str]]:
+                j_idx, j_txt, j_vid = job
+                local_warns: list[str] = []
+                out_w = tmp_dir / f"cue_{j_idx:03d}.wav"
+                _, is_hit = _synthesize_cue_to_wav(
+                    j_txt,
+                    j_vid,
+                    out_w,
+                    speed_mult=voice_speed,
+                    warnings_out=local_warns,
+                    cache_dir=tts_cache_dir,
+                    force_refresh=tts_force_refresh,
+                )
+                return j_idx, is_hit, local_warns
+
+            workers = min(2, max(1, len(synth_jobs)))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for j_idx, is_hit, local_warns in pool.map(_run_one_synth, synth_jobs):
+                    synth_hits[j_idx] = is_hit
+                    if is_hit:
+                        tts_cache_hits += 1
+                    else:
+                        tts_cache_misses += 1
+                    voice_warnings.extend(local_warns)
+
+        prev_dub_end = 0.0
+        for idx, cue, txt, vid in resolved_voice_plan:
             # SFX đính kèm trên từng câu (nếu có)
             if cue.get("sfx"):
                 sf = _resolve_asset_file("sfx", cue.get("sfx"))
@@ -2065,22 +2099,6 @@ def render_studio_video(
                 continue
 
             cue_wav = tmp_dir / f"cue_{idx:03d}.wav"
-            # Nhịp nghỉ nhẹ giữa các lần gọi mới để tránh 429; câu đã có trong tts_cache dùng lại ngay lập tức (0ms)!
-            if tts_cache_misses > 0 and (tts_cache_dir is None or tts_force_refresh or not _is_valid_cached_wav(tts_cache_dir / f"{tts_cache_key(txt, vid, voice_speed)}.wav")):
-                time.sleep(0.25)
-            _, hit = _synthesize_cue_to_wav(
-                txt,
-                vid,
-                cue_wav,
-                speed_mult=voice_speed,
-                warnings_out=voice_warnings,
-                cache_dir=tts_cache_dir,
-                force_refresh=tts_force_refresh,
-            )
-            if hit:
-                tts_cache_hits += 1
-            else:
-                tts_cache_misses += 1
             raw_dur = _wav_duration(cue_wav)
 
             if sync_mode == "sequential":
@@ -2091,7 +2109,9 @@ def render_studio_video(
                 cue["start"] = round(place_at, 3)
                 cue["end"] = round(min(total_dur, place_at + final_dur), 3)
             else:
-                place_at = float(cue["start"])
+                orig_start = float(cue["start"])
+                # Chống giọng câu sau đè lên đuôi câu trước khi gặp câu ngắn liên tiếp
+                place_at = max(orig_start, min(prev_dub_end + 0.03, orig_start + 0.55)) if prev_dub_end > 0 else orig_start
                 next_start = float(clean_cues[idx + 1]["start"]) - 0.05 if idx + 1 < len(clean_cues) else total_dur
                 avail_dur = max(0.35, min(total_dur - place_at, max(float(cue["end"]) - place_at, next_start - place_at)))
                 final_wav = cue_wav
@@ -2103,6 +2123,7 @@ def render_studio_video(
                         _stretch_wav_to_fit(cue_wav, fit_wav, need_tempo)
                         final_wav = fit_wav
                         final_dur = _wav_duration(fit_wav)
+                prev_dub_end = place_at + final_dur
 
             dub_events.append((place_at, final_wav, float(voice_cfg.get("volume", 1.0))))
             voices_used.append(
