@@ -630,6 +630,217 @@ def run_edge_tts_to_file(
     raise RuntimeError(f"Edge-TTS lỗi kết nối ({voice}): {last_err}")
 
 
+def _norm_tts_match(s: str) -> str:
+    return re.sub(r"[^\w]", "", str(s or "").lower())
+
+
+def _batch_synthesize_edge_cues(
+    jobs: list[tuple[int, str, str]],
+    *,
+    tmp_dir: Path,
+    speed_mult: float,
+    cache_dir: Optional[Path] = None,
+    batch_size: int = 22,
+    max_batch_chars: int = 1600,
+) -> dict[int, Path]:
+    """Gộp 15–22 câu cùng giọng Edge-TTS vào 1 lần gọi WebSocket duy nhất bằng SentenceBoundary -> cắt thẳng WAV từng câu.
+
+    Giảm ~95% số kết nối Edge-TTS (172 câu chỉ tốn ~8 lượt gọi thay vì 172 lượt), tránh bị Microsoft chặn 1006/429
+    và tự lưu từng câu vào tts_cache/ để lần render sau đạt 100% cache hit!
+    """
+    import aiohttp  # type: ignore
+    import edge_tts  # type: ignore
+    import edge_tts.communicate as edge_comm  # type: ignore
+
+    results: dict[int, Path] = {}
+    if not jobs:
+        return results
+
+    # Nhóm theo voice_id (chỉ áp dụng cho các persona dùng engine == "edge")
+    by_voice: dict[str, list[tuple[int, str]]] = {}
+    for j_idx, j_txt, j_vid in jobs:
+        persona = STUDIO_VOICE_PERSONAS.get(j_vid)
+        if not persona or persona.get("engine") != "edge":
+            continue
+        by_voice.setdefault(j_vid, []).append((j_idx, " ".join(str(j_txt or "").split())))
+
+    ssl_ctx = _build_edge_tts_ssl_context()
+    edge_comm.SSL_CTX = ssl_ctx
+    env_proxy = _detect_proxy_url()
+    proxy_attempts: list[Optional[str]] = [env_proxy, None] if env_proxy else [None]
+
+    for voice_id, items in by_voice.items():
+        persona = STUDIO_VOICE_PERSONAS[voice_id]
+        base_pct = int(persona.get("rate_offset_pct", 0))
+        extra_pct = int(round((float(speed_mult) - 1.0) * 100))
+        total_pct = max(-35, min(60, base_pct + extra_pct))
+        rate_str = f"{total_pct:+d}%"
+        pitch_str = str(persona.get("pitch") or "+0Hz")
+        edge_voice = str(persona.get("edge_voice") or "vi-VN-NamMinhNeural")
+
+        # Chia nhóm theo batch_size và max_batch_chars
+        batches: list[list[tuple[int, str]]] = []
+        cur_b: list[tuple[int, str]] = []
+        cur_chars = 0
+        for item in items:
+            if cur_b and (len(cur_b) >= batch_size or cur_chars + len(item[1]) > max_batch_chars):
+                batches.append(cur_b)
+                cur_b = []
+                cur_chars = 0
+            cur_b.append(item)
+            cur_chars += len(item[1]) + 2
+        if cur_b:
+            batches.append(cur_b)
+
+        for b_num, batch in enumerate(batches):
+            # Đảm bảo mỗi câu kết thúc bằng dấu chấm/hỏi/than để Edge-TTS luôn phát SentenceBoundary rõ ràng
+            prepped_texts: list[str] = []
+            for _, raw_t in batch:
+                t = raw_t.rstrip()
+                if t.endswith((",", ";", ":", "—", "–")):
+                    t = t[:-1].rstrip() + "."
+                elif not t.endswith((".", "!", "?", "…")):
+                    t = t + "."
+                prepped_texts.append(t)
+            joined = "\n".join(prepped_texts)
+
+            batch_mp3 = tmp_dir / f"edge_batch_{voice_id}_{b_num:03d}.mp3"
+            batch_wav = tmp_dir / f"edge_batch_{voice_id}_{b_num:03d}.wav"
+            bounds: list[tuple[float, float, str]] = []
+            ok_batch = False
+
+            for proxy_url in proxy_attempts:
+                for attempt in range(4):
+                    try:
+                        async def _run_batch(px: Optional[str]) -> tuple[bytes, list[tuple[float, float, str]]]:
+                            connector = aiohttp.TCPConnector(family=socket.AF_INET, ssl=ssl_ctx)
+                            buf = bytearray()
+                            b_list: list[tuple[float, float, str]] = []
+                            try:
+                                comm = edge_tts.Communicate(
+                                    joined,
+                                    voice=edge_voice,
+                                    rate=rate_str,
+                                    pitch=pitch_str,
+                                    boundary="SentenceBoundary",
+                                    connector=connector,
+                                    proxy=px,
+                                    connect_timeout=10,
+                                    receive_timeout=45,
+                                )
+                                async for chunk in comm.stream():
+                                    if chunk["type"] == "audio":
+                                        buf.extend(chunk["data"])
+                                    elif chunk["type"] == "SentenceBoundary":
+                                        b_list.append(
+                                            (
+                                                float(chunk["offset"]) / 1e7,
+                                                float(chunk["duration"]) / 1e7,
+                                                str(chunk.get("text") or ""),
+                                            )
+                                        )
+                            finally:
+                                await connector.close()
+                            return bytes(buf), b_list
+
+                        raw_audio, bounds = asyncio.run(asyncio.wait_for(_run_batch(proxy_url), timeout=55.0))
+                        if len(raw_audio) > 500 and bounds:
+                            batch_mp3.write_bytes(raw_audio)
+                            ok_batch = True
+                            break
+                    except Exception:
+                        if attempt < 3:
+                            time.sleep(1.2 * (attempt + 1))
+                            continue
+                        break
+                if ok_batch:
+                    break
+
+            if not ok_batch or not batch_mp3.exists():
+                continue
+
+            # Giải mã cả lô MP3 -> 1 file WAV 44.1kHz stereo rồi cắt thẳng theo SentenceBoundary bằng Python (0ms/câu!)
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-i", str(batch_mp3),
+                    "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le",
+                    str(batch_wav),
+                ],
+                check=True,
+                capture_output=True,
+                timeout=60,
+            )
+            batch_mp3.unlink(missing_ok=True)
+
+            with wave.open(str(batch_wav), "rb") as wf:
+                sr = wf.getframerate() or 44100
+                n_ch = wf.getnchannels()
+                sw = wf.getsampwidth()
+                total_frames = wf.getnframes()
+                all_pcm = wf.readframes(total_frames)
+            bytes_per_frame = n_ch * sw
+
+            # Khớp từng câu trong batch với 1 hoặc nhiều SentenceBoundary liên tiếp
+            bi = 0
+            for (j_idx, orig_txt), prep_txt in zip(batch, prepped_texts):
+                target_norm = _norm_tts_match(prep_txt)
+                if not target_norm or bi >= len(bounds):
+                    continue
+                acc_norm = ""
+                start_bi = bi
+                end_bi = bi
+                matched = False
+                while bi < len(bounds):
+                    acc_norm += _norm_tts_match(bounds[bi][2])
+                    end_bi = bi
+                    bi += 1
+                    if acc_norm == target_norm:
+                        matched = True
+                        break
+                    if len(acc_norm) >= len(target_norm) and (
+                        target_norm in acc_norm or acc_norm.startswith(target_norm[: max(4, len(target_norm) - 2)])
+                    ):
+                        matched = True
+                        break
+                    if len(acc_norm) > len(target_norm) + 8:
+                        break
+                if not matched:
+                    # Khôi phục con trỏ nếu lệch để câu này rơi về per-cue fallback an toàn
+                    bi = start_bi
+                    continue
+
+                seg_start = max(0.0, bounds[start_bi][0] - 0.02)
+                seg_end = bounds[end_bi][0] + bounds[end_bi][1] + 0.04
+                if end_bi + 1 < len(bounds):
+                    seg_end = min(seg_end, bounds[end_bi + 1][0])
+                f0 = max(0, min(total_frames, int(round(seg_start * sr))))
+                f1 = max(f0, min(total_frames, int(round(seg_end * sr))))
+                if f1 - f0 < int(sr * 0.06):
+                    continue
+
+                cue_wav = tmp_dir / f"cue_{j_idx:03d}.wav"
+                with wave.open(str(cue_wav), "wb") as out_wf:
+                    out_wf.setnchannels(n_ch)
+                    out_wf.setsampwidth(sw)
+                    out_wf.setframerate(sr)
+                    out_wf.writeframes(all_pcm[f0 * bytes_per_frame : f1 * bytes_per_frame])
+
+                if _is_valid_cached_wav(cue_wav):
+                    results[j_idx] = cue_wav
+                    if cache_dir is not None:
+                        cache_dir.mkdir(parents=True, exist_ok=True)
+                        cpath = cache_dir / f"{tts_cache_key(orig_txt, voice_id, speed_mult)}.wav"
+                        tmp_c = cpath.with_suffix(".wav.tmp")
+                        shutil.copy2(cue_wav, tmp_c)
+                        os.replace(tmp_c, cpath)
+
+            batch_wav.unlink(missing_ok=True)
+            if b_num + 1 < len(batches):
+                time.sleep(0.8)
+
+    return results
+
+
 def tts_cache_key(text: str, voice_id: str, speed_mult: float = 1.15) -> str:
     """Sinh khóa SHA-256 ổn định cho từng câu thoại (đổi chữ/giọng/tốc độ mới gọi lại TTS; sửa textbox dùng lại 100% cache)."""
     persona = STUDIO_VOICE_PERSONAS.get(voice_id) or STUDIO_VOICE_PERSONAS["nam_hong_bien"]
@@ -2050,34 +2261,71 @@ def render_studio_video(
             prev_voice = vid
             resolved_voice_plan.append((idx, cue, txt, vid))
 
-        # Tổng hợp TTS song song (tối đa 3 luồng để nhanh gấp 3x mà vẫn an toàn không dính 429)
+        # Tổng hợp TTS: ưu tiên cache -> gộp lô Edge-TTS SentenceBoundary (giảm 95% kết nối!) -> fallback từng câu cho phần sót
         synth_jobs = [(idx, txt, vid) for idx, _, txt, vid in resolved_voice_plan if vid != "no_tts"]
         synth_hits: dict[int, bool] = {}
         if synth_jobs:
-            def _run_one_synth(job: tuple[int, str, str]) -> tuple[int, bool, list[str]]:
-                j_idx, j_txt, j_vid = job
-                local_warns: list[str] = []
+            uncached_jobs: list[tuple[int, str, str]] = []
+            for j_idx, j_txt, j_vid in synth_jobs:
                 out_w = tmp_dir / f"cue_{j_idx:03d}.wav"
-                _, is_hit = _synthesize_cue_to_wav(
-                    j_txt,
-                    j_vid,
-                    out_w,
-                    speed_mult=voice_speed,
-                    warnings_out=local_warns,
-                    cache_dir=tts_cache_dir,
-                    force_refresh=tts_force_refresh,
-                )
-                return j_idx, is_hit, local_warns
+                c_hit = False
+                if tts_cache_dir is not None and not tts_force_refresh:
+                    cpath = tts_cache_dir / f"{tts_cache_key(j_txt, j_vid, voice_speed)}.wav"
+                    if _is_valid_cached_wav(cpath):
+                        shutil.copy2(cpath, out_w)
+                        c_hit = True
+                if c_hit:
+                    synth_hits[j_idx] = True
+                    tts_cache_hits += 1
+                else:
+                    uncached_jobs.append((j_idx, j_txt, j_vid))
 
-            workers = min(2, max(1, len(synth_jobs)))
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                for j_idx, is_hit, local_warns in pool.map(_run_one_synth, synth_jobs):
-                    synth_hits[j_idx] = is_hit
-                    if is_hit:
-                        tts_cache_hits += 1
-                    else:
+            # Nếu có >= 4 câu Edge-TTS chưa cache -> gộp lô SentenceBoundary (22 câu/request, nhanh gấp 10x & 0 bị chặn IP!)
+            batched_done: dict[int, Path] = {}
+            edge_uncached = [
+                j for j in uncached_jobs
+                if (STUDIO_VOICE_PERSONAS.get(j[2]) or {}).get("engine") == "edge"
+            ]
+            if len(edge_uncached) >= 4:
+                try:
+                    batched_done = _batch_synthesize_edge_cues(
+                        edge_uncached,
+                        tmp_dir=tmp_dir,
+                        speed_mult=voice_speed,
+                        cache_dir=tts_cache_dir,
+                    )
+                    for done_idx in batched_done:
+                        synth_hits[done_idx] = False
                         tts_cache_misses += 1
-                    voice_warnings.extend(local_warns)
+                except Exception as exc:
+                    voice_warnings.append(f"Edge-TTS batch lỗi nhẹ ({str(exc)[:100]}) -> chuyển sang từng câu")
+
+            remaining_jobs = [j for j in uncached_jobs if j[0] not in batched_done]
+            if remaining_jobs:
+                def _run_one_synth(job: tuple[int, str, str]) -> tuple[int, bool, list[str]]:
+                    j_idx, j_txt, j_vid = job
+                    local_warns: list[str] = []
+                    out_w = tmp_dir / f"cue_{j_idx:03d}.wav"
+                    _, is_hit = _synthesize_cue_to_wav(
+                        j_txt,
+                        j_vid,
+                        out_w,
+                        speed_mult=voice_speed,
+                        warnings_out=local_warns,
+                        cache_dir=tts_cache_dir,
+                        force_refresh=tts_force_refresh,
+                    )
+                    return j_idx, is_hit, local_warns
+
+                workers = min(2, max(1, len(remaining_jobs)))
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    for j_idx, is_hit, local_warns in pool.map(_run_one_synth, remaining_jobs):
+                        synth_hits[j_idx] = is_hit
+                        if is_hit:
+                            tts_cache_hits += 1
+                        else:
+                            tts_cache_misses += 1
+                        voice_warnings.extend(local_warns)
 
         prev_dub_end = 0.0
         for idx, cue, txt, vid in resolved_voice_plan:
