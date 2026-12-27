@@ -6,7 +6,7 @@ import copy
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from dotenv import load_dotenv
 import yaml
@@ -62,7 +62,14 @@ class DouyinSettings:
     """Thiết lập runtime cho toàn bộ pipeline Douyin (TikHub -> Supabase -> Telegram -> Pre-Dubbing)."""
 
     douyin_dir: Path = DOUYIN_DIR
-    workspace_dir: Path = WORKSPACE_DIR
+    workspace_dir: Path = field(
+        default_factory=lambda: Path(os.getenv("DOUYIN_WORKSPACE_DIR", str(WORKSPACE_DIR))).expanduser()
+    )
+    output_dir: Optional[Path] = field(
+        default_factory=lambda: Path(os.getenv("DOUYIN_OUTPUT_DIR", "").strip()).expanduser()
+        if os.getenv("DOUYIN_OUTPUT_DIR", "").strip()
+        else None
+    )
     state_dir: Path = STATE_DIR
 
     # Tầng 1: TikHub API (không cần nick Douyin, không cần Cookie, không cần Docker)
@@ -114,13 +121,19 @@ class DouyinSettings:
     )
     scoring_cfg: dict[str, Any] = field(default_factory=lambda: copy.deepcopy(_load_yaml(CONFIG_DIR / "scoring.yaml")))
 
+    @property
+    def done_dir(self) -> Path:
+        """Thư mục đích mặc định lưu video thành phẩm (ưu tiên DOUYIN_OUTPUT_DIR nếu đã đặt trong .env)."""
+        return self.output_dir if self.output_dir is not None else (self.workspace_dir / "done")
+
     def ensure_dirs(self) -> None:
-        """Tạo sẵn các thư mục làm việc cục bộ trên VM."""
+        """Tạo sẵn các thư mục làm việc cục bộ."""
         for d in (
             self.workspace_dir,
             self.workspace_dir / "inbox",
             self.workspace_dir / "ready_for_dub",
             self.workspace_dir / "done",
+            self.done_dir,
             self.workspace_dir / "reports",
             self.state_dir,
         ):

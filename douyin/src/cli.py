@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -1009,15 +1010,28 @@ def cmd_studio_render(args: argparse.Namespace, settings: DouyinSettings, overri
         (spec.get("test_slice") or {}).get("duration") is not None
         or (spec.get("test_slice") or {}).get("end") is not None
     )
-    if args.out:
-        out_mp4 = Path(args.out)
-    elif is_test_slice:
+    if is_test_slice:
         ts_c = spec.get("test_slice") or {}
         tag_s = str(ts_c.get("start", 0)).replace(":", "m")
         tag_d = str(ts_c.get("duration") or ts_c.get("end") or "15").replace(":", "m")
-        out_mp4 = settings.workspace_dir / "done" / f"{label}_test_{tag_s}_{tag_d}.mp4"
+        default_filename = f"{label}_test_{tag_s}_{tag_d}.mp4"
     else:
-        out_mp4 = settings.workspace_dir / "done" / f"{label}_final.mp4"
+        default_filename = f"{label}_final.mp4"
+
+    if args.out:
+        raw_out = str(args.out).strip()
+        p_out = Path(raw_out).expanduser()
+        if raw_out.endswith(("/", os.sep)) or p_out.is_dir() or p_out.suffix.lower() != ".mp4":
+            out_mp4 = p_out / default_filename
+        else:
+            out_mp4 = p_out
+    elif getattr(args, "out_dir", None):
+        out_mp4 = Path(str(args.out_dir)).expanduser() / default_filename
+    elif overrides.get("output_dir"):
+        out_mp4 = Path(str(overrides["output_dir"])).expanduser() / default_filename
+    else:
+        out_mp4 = settings.done_dir / default_filename
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
     manifest = render_studio_video(
         spec,
         out_mp4=out_mp4,
@@ -1301,7 +1315,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_sr = sub.add_parser("studio-render", help="Phòng Studio Edit: dựng video thành phẩm 1080x1920 từ edit_spec.json")
     p_sr.add_argument("target", help="Mã DY-XXXXXX, thư mục bundle hoặc file .mp4")
     p_sr.add_argument("--spec", default=None, help="Đường dẫn edit_spec.json tùy chỉnh")
-    p_sr.add_argument("--out", default=None, help="Đường dẫn xuất file _final.mp4")
+    p_sr.add_argument("--out", default=None, help="Đường dẫn file _final.mp4 hoặc thư mục lưu thành phẩm")
+    p_sr.add_argument("--out-dir", default=None, help="Thư mục cục bộ lưu video thành phẩm (ghi đè DOUYIN_OUTPUT_DIR cho lượt chạy này)")
     p_sr.add_argument("--voice", default=None, help="Ghi đè nhanh giọng đọc (nam_hong_bien, nu_ke_chuyen, chi_google_speed, ba_hang_xom, khua_tau_hai, ong_chu_tram_cam, mix_rule, no_tts)")
     p_sr.add_argument("--bgm", default=None, help="Trộn thêm nhạc nền từ assets/bgm/ (vd wii_shop_chill_story)")
     p_sr.add_argument("--speed", type=float, default=None, help="Tốc độ video (vd 1.08)")
