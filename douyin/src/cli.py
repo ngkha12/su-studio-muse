@@ -979,6 +979,8 @@ def cmd_studio_render(args: argparse.Namespace, settings: DouyinSettings, overri
     # Shortcut CLI overrides tiện cho Muse
     if args.voice:
         spec.setdefault("voice", {})["mode"] = args.voice
+    if getattr(args, "voice_pitch", None) is not None:
+        spec.setdefault("voice", {})["pitch"] = float(args.voice_pitch)
     if args.bgm:
         spec.setdefault("audio", {})["bgm_track"] = args.bgm
     if args.speed is not None:
@@ -1407,6 +1409,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sr.add_argument("--out-dir", default=None, help="Thư mục gốc cục bộ lưu video (tự động phân vào <Kênh TikTok>/<Kênh Douyin>/)")
     p_sr.add_argument("--flat-output", action="store_true", help="Lưu phẳng trực tiếp vào thư mục đích, không chia subfolder theo kênh")
     p_sr.add_argument("--voice", default=None, help="Ghi đè nhanh giọng đọc (nam_hong_bien, nu_ke_chuyen, chi_google_speed, ba_hang_xom, khua_tau_hai, ong_chu_tram_cam, mix_rule, no_tts)")
+    p_sr.add_argument("--voice-pitch", type=float, default=None, help="Nâng/hạ cao độ giọng (0.75..1.40; chi_google_speed mặc định 1.12 nghe chìa, 1.0 là giọng gốc, 1.16-1.20 siêu nhây)")
     p_sr.add_argument("--bgm", default=None, help="Trộn thêm nhạc nền từ assets/bgm/ (vd wii_shop_chill_story)")
     p_sr.add_argument("--speed", type=float, default=None, help="Tốc độ video (vd 1.08)")
     p_sr.add_argument("--banner", default=None, help="Bật tiêu đề ghim trên đầu video")

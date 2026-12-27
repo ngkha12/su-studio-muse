@@ -65,11 +65,12 @@ STUDIO_VOICE_PERSONAS: dict[str, dict[str, Any]] = {
     },
     "chi_google_speed": {
         "id": "chi_google_speed",
-        "label": "Chị Google Vô Tri",
+        "label": "Chị Google Vô Tri (Lên Pitch Chìa)",
         "engine": "gtts",
         "edge_voice": "vi-VN-HoaiMyNeural",
         "rate_offset_pct": 4,
         "pitch": "+0Hz",
+        "pitch_mult": 1.12,
     },
     "ba_hang_xom": {
         "id": "ba_hang_xom",
@@ -392,6 +393,7 @@ def build_default_edit_spec(
             "mode": "nam_hong_bien",      # 6 persona giống Threads + mix_rule + no_tts
             "allowed_voices": [],
             "speed": 1.15,                # Hệ số tốc độ nói (0.7..1.6)
+            "pitch": None,                # None = theo persona (chi_google_speed mặc định 1.12 nghe chìa); chỉnh 0.75..1.40 (vd 1.0 gốc, 1.12 chìa, 1.18 nhây)
             "max_fit_atempo": 1.45,       # Tự nén tempo vừa khít mốc giây gốc
             "volume": 1.0,
             "sync_mode": "fit_window",    # fit_window | sequential
@@ -847,14 +849,30 @@ def _batch_synthesize_edge_cues(
     return results
 
 
-def tts_cache_key(text: str, voice_id: str, speed_mult: float = 1.15) -> str:
-    """Sinh khóa SHA-256 ổn định cho từng câu thoại (đổi chữ/giọng/tốc độ mới gọi lại TTS; sửa textbox dùng lại 100% cache)."""
+def _resolve_effective_pitch_mult(voice_id: str, pitch_mult: Optional[float] = None) -> float:
+    persona = STUDIO_VOICE_PERSONAS.get(voice_id) or STUDIO_VOICE_PERSONAS["nam_hong_bien"]
+    raw = pitch_mult if pitch_mult is not None else persona.get("pitch_mult", 1.0)
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        val = 1.0
+    return max(0.75, min(1.40, val))
+
+
+def tts_cache_key(
+    text: str,
+    voice_id: str,
+    speed_mult: float = 1.15,
+    pitch_mult: Optional[float] = None,
+) -> str:
+    """Sinh khóa SHA-256 ổn định cho từng câu thoại (đổi chữ/giọng/tốc độ/pitch mới gọi lại TTS; sửa textbox dùng lại 100% cache)."""
     persona = STUDIO_VOICE_PERSONAS.get(voice_id) or STUDIO_VOICE_PERSONAS["nam_hong_bien"]
     clean_text = " ".join(str(text or "").split())
     base_pct = int(persona.get("rate_offset_pct", 0))
     extra_pct = int(round((float(speed_mult) - 1.0) * 100))
     total_pct = max(-35, min(60, base_pct + extra_pct))
-    payload = {
+    eff_pitch = _resolve_effective_pitch_mult(voice_id, pitch_mult)
+    payload: dict[str, Any] = {
         "v": 1,
         "text": clean_text,
         "voice_id": voice_id,
@@ -864,6 +882,8 @@ def tts_cache_key(text: str, voice_id: str, speed_mult: float = 1.15) -> str:
         "pitch": str(persona.get("pitch") or "+0Hz"),
         "speed_mult": round(float(speed_mult), 3),
     }
+    if abs(eff_pitch - 1.0) >= 0.01:
+        payload["pitch_mult"] = round(eff_pitch, 3)
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()[:20]
 
@@ -883,18 +903,20 @@ def _synthesize_cue_to_wav(
     out_wav: Path,
     *,
     speed_mult: float = 1.15,
+    pitch_mult: Optional[float] = None,
     warnings_out: Optional[list[str]] = None,
     cache_dir: Optional[Path] = None,
     force_refresh: bool = False,
 ) -> tuple[Path, bool]:
-    """Sinh 1 câu thoại tiếng Việt ra WAV chuẩn 44.1kHz stereo (có cache theo nội dung+giọng để sửa textbox không gọi lại TTS/429).
+    """Sinh 1 câu thoại tiếng Việt ra WAV chuẩn 44.1kHz stereo (hỗ trợ nâng pitch chìa cho gTTS + cache SHA-256).
 
     Trả về `(out_wav, cache_hit)`.
     """
+    eff_pitch = _resolve_effective_pitch_mult(voice_id, pitch_mult)
     cache_path: Optional[Path] = None
     if cache_dir is not None:
         cache_dir.mkdir(parents=True, exist_ok=True)
-        cache_path = cache_dir / f"{tts_cache_key(text, voice_id, speed_mult)}.wav"
+        cache_path = cache_dir / f"{tts_cache_key(text, voice_id, speed_mult, eff_pitch)}.wav"
         if not force_refresh and _is_valid_cached_wav(cache_path):
             shutil.copy2(cache_path, out_wav)
             return out_wav, True
@@ -951,10 +973,22 @@ def _synthesize_cue_to_wav(
             _run_gtts()
             used_gtts = True
 
-    # Chuẩn hóa sang WAV 44.1kHz stereo (nếu gTTS thì áp speed_mult qua atempo)
-    af_parts = ["silenceremove=start_periods=1:start_threshold=-45dB:stop_periods=-1:stop_duration=0.12:stop_threshold=-45dB"]
-    if used_gtts and abs(float(speed_mult) - 1.0) >= 0.03:
+    # Chuẩn hóa sang WAV 44.1kHz stereo + nâng/hạ pitch mượt (asetrate + aresample + bù atempo giữ nguyên tốc độ!)
+    af_parts: list[str] = []
+    if abs(eff_pitch - 1.0) >= 0.01:
+        shifted_sr = int(round(44100 * eff_pitch))
+        target_tempo = (float(speed_mult) if used_gtts else 1.0) / eff_pitch
+        af_parts.extend(
+            [
+                "aresample=44100",
+                f"asetrate={shifted_sr}",
+                "aresample=44100",
+                _format_atempo_chain(target_tempo),
+            ]
+        )
+    elif used_gtts and abs(float(speed_mult) - 1.0) >= 0.03:
         af_parts.append(_format_atempo_chain(float(speed_mult)))
+    af_parts.append("silenceremove=start_periods=1:start_threshold=-45dB:stop_periods=-1:stop_duration=0.12:stop_threshold=-45dB")
 
     subprocess.run(
         [
@@ -2325,6 +2359,8 @@ def render_studio_video(
         voice_mode = str(voice_cfg.get("mode") or "nam_hong_bien")
         allowed_voices = list(voice_cfg.get("allowed_voices") or [])
         voice_speed = float(voice_cfg.get("speed") or 1.15)
+        voice_pitch_raw = voice_cfg.get("pitch")
+        voice_pitch = float(voice_pitch_raw) if voice_pitch_raw is not None else None
         max_fit_atempo = max(1.0, min(2.0, float(voice_cfg.get("max_fit_atempo") or 1.45)))
         sync_mode = str(voice_cfg.get("sync_mode") or "fit_window").lower()
         tts_cache_enabled = bool(voice_cfg.get("cache_enabled", True))
@@ -2380,7 +2416,7 @@ def render_studio_video(
                 cue_out_wav = tmp_dir / f"cue_{j_idx:03d}.wav"
                 c_hit = False
                 if tts_cache_dir is not None and not tts_force_refresh:
-                    cpath = tts_cache_dir / f"{tts_cache_key(j_txt, j_vid, voice_speed)}.wav"
+                    cpath = tts_cache_dir / f"{tts_cache_key(j_txt, j_vid, voice_speed, voice_pitch)}.wav"
                     if _is_valid_cached_wav(cpath):
                         shutil.copy2(cpath, cue_out_wav)
                         c_hit = True
@@ -2390,11 +2426,12 @@ def render_studio_video(
                 else:
                     uncached_jobs.append((j_idx, j_txt, j_vid))
 
-            # Nếu có >= 4 câu Edge-TTS chưa cache -> gộp lô SentenceBoundary (22 câu/request, nhanh gấp 10x & 0 bị chặn IP!)
+            # Nếu có >= 4 câu Edge-TTS chưa cache -> gộp lô SentenceBoundary (nhanh gấp 10x & 0 bị chặn IP!)
             batched_done: dict[int, Path] = {}
             edge_uncached = [
                 j for j in uncached_jobs
                 if (STUDIO_VOICE_PERSONAS.get(j[2]) or {}).get("engine") == "edge"
+                and abs(_resolve_effective_pitch_mult(j[2], voice_pitch) - 1.0) < 0.01
             ]
             if len(edge_uncached) >= 4:
                 try:
@@ -2421,6 +2458,7 @@ def render_studio_video(
                         j_vid,
                         out_w,
                         speed_mult=voice_speed,
+                        pitch_mult=voice_pitch,
                         warnings_out=local_warns,
                         cache_dir=tts_cache_dir,
                         force_refresh=tts_force_refresh,
