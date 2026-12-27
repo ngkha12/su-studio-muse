@@ -83,15 +83,20 @@ def sample_video_frames(
     video_path: Path,
     frames_dir: Path,
     *,
-    sample_fps: float = 1.0,
-    max_frames: int = 80,
+    sample_fps: float = 1.5,
+    max_frames: int = 450,
+    max_width: int = 480,
 ) -> list[tuple[float, Path]]:
-    """Trích các khung hình đại diện bằng ffmpeg (tự giãn fps nếu video quá dài)."""
+    """Trích khung hình bằng ffmpeg (thu gọn <=480px giúp RapidOCR quét dày 1.5fps nhanh gấp 3-4 lần!)."""
     frames_dir.mkdir(parents=True, exist_ok=True)
     _, _, duration = _probe_video_geometry(video_path)
     eff_fps = float(sample_fps)
     if duration > 0 and duration * eff_fps > max_frames:
-        eff_fps = max(0.15, max_frames / duration)
+        eff_fps = max(0.25, max_frames / duration)
+
+    vf = f"fps={eff_fps:.4f}"
+    if max_width and int(max_width) > 0:
+        vf += f",scale='min({int(max_width)},iw)':-2"
 
     pattern = str(frames_dir / "frame_%04d.jpg")
     subprocess.run(
@@ -101,14 +106,14 @@ def sample_video_frames(
             "-i",
             str(video_path),
             "-vf",
-            f"fps={eff_fps:.4f}",
+            vf,
             "-q:v",
             "3",
             pattern,
         ],
         check=True,
         capture_output=True,
-        timeout=180,
+        timeout=240,
     )
     files = sorted(frames_dir.glob("frame_*.jpg"))
     step = 1.0 / max(eff_fps, 0.01)
@@ -793,15 +798,49 @@ def align_ocr_with_whisper(
     aligned_detections: list[dict[str, Any]] = []
     kept_total = 0
     rejected_total = 0
+    dynamic_y_jumps = 0
     for fd, tagged in per_frame_tagged:
+        ts = float(fd.get("ts", 0.0))
+        zh_win = _window_zh_at(ts)
+        w_cjk_set = set(_extract_cjk(zh_win))
+        frame_has_in_band_match = any(
+            ok and (band_y1 <= ((float(b["y1"]) + float(b["y2"])) / 2.0) <= band_y2)
+            for b, ok, _ in tagged
+        )
         kept_boxes: list[dict[str, Any]] = []
         for b, ok, score in tagged:
-            cy = (float(b["y1"]) + float(b["y2"])) / 2.0
+            bx1, by1, bx2, by2 = float(b["x1"]), float(b["y1"]), float(b["x2"]), float(b["y2"])
+            bw = max(1.0, bx2 - bx1)
+            bh = max(1.0, by2 - by1)
+            cx_pct = ((bx1 + bx2) / 2.0) / max(frame_w, 1)
+            cy = (by1 + by2) / 2.0
+            cy_pct = cy / max(frame_h, 1)
             in_band = band_y1 <= cy <= band_y2
-            # Giữ khi: (1) khớp thẳng Whisper và nằm gần dải phụ đề, HOẶC (2) nằm chặt trong lõi dải phụ đề đã khóa (trường hợp OCR đọc sai 1-2 ký tự ở câu ngắn)
-            in_tight_core = abs(cy - med_y) <= max(med_h * 1.15, frame_h * 0.03)
-            if (ok and in_band) or (in_tight_core and len(_extract_cjk(str(b.get("text") or ""))) >= 1):
-                kept_boxes.append({**b, "whisper_matched": ok, "whisper_score": score})
+            in_tight_core = abs(cy - med_y) <= max(med_h * 1.25, frame_h * 0.035)
+            is_centered_subtitle_shape = (
+                0.08 <= cy_pct <= 0.90
+                and abs(cx_pct - 0.5) <= 0.36
+                and bw >= bh * 1.05
+            )
+            o_cjk = _extract_cjk(str(b.get("text") or ""))
+            char_overlap_ratio = (
+                sum(1 for ch in o_cjk if ch in w_cjk_set) / float(len(o_cjk))
+                if o_cjk
+                else 0.0
+            )
+            # 1. Nằm trong dải Y* và khớp Whisper -> GIỮ
+            # 2. Nhảy trục Y (Dynamic-Y): CHỈ giữ khi frame đó không có phụ đề trong dải Y* VÀ khớp thật mạnh (>= 55% ký tự)
+            #    (loại tuyệt đối bao bì như "康师傅红烧牛肉面" chỉ tình cờ trùng 2 chữ "牛肉" với lời nói!)
+            # 3. Nằm chặt trong lõi dải Y* đã khóa (căn giữa, có >= 2 chữ Hán) -> GIỮ để cứu đoạn Whisper sót!
+            if ok and in_band:
+                kept_boxes.append({**b, "whisper_matched": True, "whisper_score": score, "dynamic_y_jump": False})
+                kept_total += 1
+            elif ok and (not frame_has_in_band_match) and char_overlap_ratio >= 0.55 and is_centered_subtitle_shape:
+                dynamic_y_jumps += 1
+                kept_boxes.append({**b, "whisper_matched": True, "whisper_score": score, "dynamic_y_jump": True})
+                kept_total += 1
+            elif in_tight_core and is_centered_subtitle_shape and len(o_cjk) >= 2:
+                kept_boxes.append({**b, "whisper_matched": False, "whisper_score": score, "dynamic_y_jump": False})
                 kept_total += 1
             else:
                 rejected_total += 1
@@ -812,6 +851,7 @@ def align_ocr_with_whisper(
         "reason": "aligned",
         "confirmed_boxes": kept_total,
         "rejected_scene_boxes": rejected_total,
+        "dynamic_y_jumps": dynamic_y_jumps,
         "locked_y_band": [round(band_y1, 1), round(band_y2, 1)],
         "aligned_detections": aligned_detections,
     }
@@ -1283,8 +1323,10 @@ def _run_rapidocr_on_frames(
     frames: list[tuple[float, Path]],
     *,
     min_confidence: float = 0.55,
+    target_w: Optional[int] = None,
+    target_h: Optional[int] = None,
 ) -> tuple[list[dict[str, Any]], str]:
-    """Chạy RapidOCR (ONNX CPU siêu nhẹ) trên danh sách frame."""
+    """Chạy RapidOCR (ONNX CPU siêu nhẹ) trên danh sách frame và tự quy đổi tọa độ về khung video gốc."""
     try:
         from rapidocr_onnxruntime import RapidOCR  # type: ignore
     except ImportError:
@@ -1292,6 +1334,17 @@ def _run_rapidocr_on_frames(
 
     engine = RapidOCR()
     detections: list[dict[str, Any]] = []
+    sx, sy = 1.0, 1.0
+    if frames and target_w and target_h:
+        try:
+            with Image.open(frames[0][1]) as probe_im:
+                pw, ph = probe_im.size
+            if pw > 0 and ph > 0:
+                sx = float(target_w) / float(pw)
+                sy = float(target_h) / float(ph)
+        except Exception:
+            sx, sy = 1.0, 1.0
+
     for ts, fp in frames:
         res, _ = engine(str(fp))
         boxes: list[dict[str, Any]] = []
@@ -1305,9 +1358,138 @@ def _run_rapidocr_on_frames(
             if bbox is None:
                 continue
             x1, y1, x2, y2 = bbox
-            boxes.append({"x1": x1, "y1": y1, "x2": x2, "y2": y2, "text": text, "conf": round(conf, 3)})
+            boxes.append(
+                {
+                    "x1": round(x1 * sx, 1),
+                    "y1": round(y1 * sy, 1),
+                    "x2": round(x2 * sx, 1),
+                    "y2": round(y2 * sy, 1),
+                    "text": text,
+                    "conf": round(conf, 3),
+                }
+            )
         detections.append({"ts": ts, "frame": str(fp), "boxes": boxes})
     return detections, "rapidocr_onnx"
+
+
+def _cjk_similarity(a: str, b: str) -> float:
+    ca, cb = _extract_cjk(a), _extract_cjk(b)
+    if not ca or not cb:
+        return 0.0
+    if ca in cb or cb in ca:
+        return 1.0
+    sa, sb = set(ca), set(cb)
+    return len(sa & sb) / float(max(1, min(len(sa), len(sb))))
+
+
+def rescue_whisper_gaps_with_ocr(
+    segments_zh: list[dict[str, Any]],
+    aligned_detections: list[dict[str, Any]],
+    *,
+    video_duration: float = 0.0,
+    min_gap_sec: float = 2.0,
+    sample_fps: float = 1.5,
+) -> tuple[list[dict[str, Any]], int]:
+    """Cứu các đoạn hội thoại hiện trường mà Groq Whisper bỏ sót bằng chính chữ cháy OCR đọc được trên dải phụ đề.
+
+    Xử lý cả 2 trường hợp:
+    1. Khoảng trống giữa 2 câu Whisper >= min_gap_sec.
+    2. Câu Whisper bị kéo dài bất thường (vd 12 chữ mà kéo 14.3 giây) che lấp thoại hiện trường ở phần đuôi!
+    """
+    if not aligned_detections:
+        return list(segments_zh or []), 0
+
+    step_sec = 1.0 / max(0.25, float(sample_fps))
+    sorted_dets = sorted(aligned_detections, key=lambda d: float(d.get("ts", 0.0)))
+    ordered_segs = sorted((dict(s) for s in (segments_zh or [])), key=lambda s: float(s.get("start", 0.0)))
+
+    # Gom danh sách các khoảng thời gian cần kiểm tra cứu hộ: (win_start, win_end, owner_seg_idx_or_None)
+    windows: list[tuple[float, float, Optional[int]]] = []
+    cursor = 0.0
+    for s_idx, seg in enumerate(ordered_segs):
+        s0 = float(seg.get("start", 0.0))
+        s1 = float(seg.get("end", s0))
+        if s0 - cursor >= min_gap_sec:
+            windows.append((cursor, s0, None))
+        # Phát hiện câu Whisper bị giãn đuôi bất thường (chứa thoại bị bỏ sót ở phần sau)
+        cjk_len = len(_extract_cjk(str(seg.get("text_zh") or "")))
+        est_speech = max(2.2, cjk_len / 3.5)
+        if (s1 - s0) > max(6.0, est_speech + 3.0):
+            tail_start = s0 + est_speech + 0.45
+            if s1 - tail_start >= min_gap_sec:
+                windows.append((tail_start, s1 - 0.15, s_idx))
+        cursor = max(cursor, s1)
+
+    if video_duration > 0 and video_duration - cursor >= min_gap_sec:
+        windows.append((cursor, video_duration, None))
+
+    if not windows:
+        return ordered_segs, 0
+
+    rescued: list[dict[str, Any]] = []
+    for w0, w1, owner_idx in windows:
+        owner_zh = str(ordered_segs[owner_idx].get("text_zh") or "") if owner_idx is not None else ""
+        # Gom các câu OCR liên tiếp có chữ Hán trong [w0, w1]
+        runs: list[dict[str, Any]] = []
+        for fd in sorted_dets:
+            ts = float(fd.get("ts", 0.0))
+            if ts < w0 or ts > w1:
+                continue
+            cjk_boxes = [b for b in (fd.get("boxes") or []) if len(_extract_cjk(str(b.get("text") or ""))) >= 2]
+            if not cjk_boxes:
+                continue
+            # Sắp từ trái sang phải ghép dòng chữ phụ đề tại giây ts
+            cjk_boxes.sort(key=lambda b: (float(b["y1"]), float(b["x1"])))
+            line_txt = " ".join(str(b.get("text") or "").strip() for b in cjk_boxes).strip()
+            if len(_extract_cjk(line_txt)) < 2:
+                continue
+            # Nếu vẫn là chữ của chính câu Whisper chủ (owner_zh) thì không cứu trùng
+            if owner_zh and _cjk_similarity(line_txt, owner_zh) >= 0.45:
+                continue
+            if runs and (ts - runs[-1]["last_ts"] <= step_sec * 1.8) and _cjk_similarity(line_txt, runs[-1]["text"]) >= 0.55:
+                runs[-1]["last_ts"] = ts
+                runs[-1]["hits"] += 1
+                if len(_extract_cjk(line_txt)) > len(_extract_cjk(runs[-1]["text"])):
+                    runs[-1]["text"] = line_txt
+            else:
+                runs.append({"first_ts": ts, "last_ts": ts, "hits": 1, "text": line_txt})
+
+        valid_runs = [
+            r for r in runs
+            if r["hits"] >= 2 or (len(_extract_cjk(r["text"])) >= 4 and step_sec >= 0.85)
+        ]
+        if not valid_runs:
+            continue
+
+        # Nếu đây là đuôi bị kéo dài của câu Whisper -> cắt gọn đuôi câu Whisper ngay trước câu cứu hộ đầu tiên!
+        if owner_idx is not None:
+            first_r_start = max(float(ordered_segs[owner_idx]["start"]) + 1.5, valid_runs[0]["first_ts"] - step_sec * 0.4)
+            ordered_segs[owner_idx]["end"] = round(min(float(ordered_segs[owner_idx]["end"]), first_r_start - 0.05), 3)
+
+        for r_i, run in enumerate(valid_runs):
+            r_start = max(w0, round(run["first_ts"] - step_sec * 0.35, 3))
+            next_limit = (valid_runs[r_i + 1]["first_ts"] - step_sec * 0.35 - 0.03) if r_i + 1 < len(valid_runs) else w1
+            r_end = min(w1, next_limit, round(run["last_ts"] + max(step_sec * 0.85, 0.9), 3))
+            if r_end <= r_start + 0.35:
+                r_end = min(w1, next_limit, round(r_start + 1.2, 3))
+            if r_end > r_start + 0.25:
+                rescued.append(
+                    {
+                        "id": 0,
+                        "start": round(r_start, 3),
+                        "end": round(r_end, 3),
+                        "text_zh": run["text"],
+                        "ocr_rescued": True,
+                    }
+                )
+
+    if not rescued:
+        return ordered_segs, 0
+
+    combined = sorted(ordered_segs + rescued, key=lambda s: (float(s["start"]), float(s["end"])))
+    for new_id, seg in enumerate(combined, start=1):
+        seg["id"] = new_id
+    return combined, len(rescued)
 
 
 def build_chinese_blur_spans(
@@ -1317,14 +1499,15 @@ def build_chinese_blur_spans(
     frame_h: int,
     locked_y_band: Optional[list[float]] = None,
     reference_band: Optional[dict[str, Any]] = None,
-    sample_fps: float = 1.0,
+    sample_fps: float = 1.5,
     pad_x: int = 20,
     pad_y: int = 10,
 ) -> list[dict[str, Any]]:
-    """Tạo danh sách khoảng làm mờ chữ Trung gốc (Lớp 1) bám sát đúng giây chữ Trung xuất hiện trong dải Y* đã khóa.
+    """Tạo danh sách khoảng làm mờ chữ Trung gốc (Lớp 1) bám sát đúng giây & hỗ trợ Dynamic-Y (sub gốc nhảy vị trí Y!).
 
-    - Chỉ lấy các hộp nằm trong dải phụ đề Y* thật (tuyệt đối KHÔNG đụng chữ bao bì/biển hiệu phía trên).
-    - Gộp các frame liên tiếp có vùng chữ Trung gần giống nhau thành 1 khoảng [start, end) mượt mà.
+    - Giữ các hộp trong dải Y* đã khóa HOẶC các hộp khớp chéo Whisper dù nhảy sang trục Y khác.
+    - Không bao giờ kéo 1 vệt mờ mù quáng xuyên qua các cảnh trống không có chữ Trung!
+    - Tách riêng các dải Y khác nhau trên cùng 1 frame và chỉ gộp các frame liên tiếp trùng tọa độ (x, y).
     """
     if not frame_detections:
         return []
@@ -1336,7 +1519,7 @@ def build_chinese_blur_spans(
     else:
         y_lo, y_hi = frame_h * 0.55, frame_h * 0.90
 
-    step_sec = 1.0 / max(0.5, float(sample_fps))
+    step_sec = 1.0 / max(0.25, float(sample_fps))
     raw_spans: list[dict[str, Any]] = []
     sorted_dets = sorted(frame_detections, key=lambda d: float(d.get("ts", 0.0)))
 
@@ -1344,65 +1527,83 @@ def build_chinese_blur_spans(
         ts = float(fd.get("ts", 0.0))
         next_ts = float(sorted_dets[idx + 1].get("ts", ts + step_sec)) if idx + 1 < len(sorted_dets) else (ts + step_sec)
         t0 = max(0.0, ts - step_sec * 0.35)
-        t1 = max(t0 + 0.15, min(next_ts, ts + step_sec * 1.15))
+        t1 = max(t0 + 0.15, min(next_ts, ts + step_sec * 1.05))
 
-        in_band = [
+        valid_boxes = [
             b for b in (fd.get("boxes") or [])
-            if y_lo <= ((float(b["y1"]) + float(b["y2"])) / 2.0) <= y_hi
+            if (y_lo <= ((float(b["y1"]) + float(b["y2"])) / 2.0) <= y_hi) or bool(b.get("whisper_matched"))
         ]
-        if not in_band:
+        if not valid_boxes:
             continue
-        x1 = max(0, int(math.floor(min(float(b["x1"]) for b in in_band))) - pad_x)
-        y1 = max(0, int(math.floor(min(float(b["y1"]) for b in in_band))) - pad_y)
-        x2 = min(frame_w, int(math.ceil(max(float(b["x2"]) for b in in_band))) + pad_x)
-        y2 = min(frame_h, int(math.ceil(max(float(b["y2"]) for b in in_band))) + pad_y)
-        if x2 - x1 < 16 or y2 - y1 < 16:
-            continue
-        src_text = " ".join(str(b.get("text") or "").strip() for b in in_band if str(b.get("text") or "").strip())
-        raw_spans.append(
-            {
-                "start": round(t0, 3),
-                "end": round(t1, 3),
-                "coord_space": "source",
-                "x": x1,
-                "y": y1,
-                "x2": x2,
-                "y2": y2,
-                "w": x2 - x1,
-                "h": y2 - y1,
-                "source_text": src_text,
-            }
-        )
 
-    # Gộp các khoảng liên tiếp có tọa độ gần trùng nhau (sai lệch <= 32px) để giảm số filter FFmpeg & tránh nháy
+        # Gom theo cụm dọc Y để nếu có 2 dải Y khác nhau sẽ mờ riêng từng dải thay vì kéo 1 hộp khổng lồ!
+        valid_boxes.sort(key=lambda b: (float(b["y1"]) + float(b["y2"])) / 2.0)
+        y_groups: list[list[dict[str, Any]]] = []
+        for b in valid_boxes:
+            b_cy = (float(b["y1"]) + float(b["y2"])) / 2.0
+            b_h = max(12.0, float(b["y2"]) - float(b["y1"]))
+            placed = False
+            for grp in y_groups:
+                g_cy = sum((float(x["y1"]) + float(x["y2"])) / 2.0 for x in grp) / len(grp)
+                g_h = max(max(12.0, float(x["y2"]) - float(x["y1"])) for x in grp)
+                if abs(b_cy - g_cy) <= max(b_h, g_h) * 1.8:
+                    grp.append(b)
+                    placed = True
+                    break
+            if not placed:
+                y_groups.append([b])
+
+        for grp in y_groups:
+            x1 = max(0, int(math.floor(min(float(b["x1"]) for b in grp))) - pad_x)
+            y1 = max(0, int(math.floor(min(float(b["y1"]) for b in grp))) - pad_y)
+            x2 = min(frame_w, int(math.ceil(max(float(b["x2"]) for b in grp))) + pad_x)
+            y2 = min(frame_h, int(math.ceil(max(float(b["y2"]) for b in grp))) + pad_y)
+            if x2 - x1 < 16 or y2 - y1 < 16:
+                continue
+            src_text = " ".join(str(b.get("text") or "").strip() for b in grp if str(b.get("text") or "").strip())
+            raw_spans.append(
+                {
+                    "start": round(t0, 3),
+                    "end": round(t1, 3),
+                    "coord_space": "source",
+                    "x": x1,
+                    "y": y1,
+                    "x2": x2,
+                    "y2": y2,
+                    "w": x2 - x1,
+                    "h": y2 - y1,
+                    "source_text": src_text,
+                    "dynamic_y": any(bool(b.get("dynamic_y_jump")) for b in grp),
+                }
+            )
+
+    # Gộp các khoảng liên tiếp có tọa độ (x, y) gần trùng nhau (tránh nháy & giảm số filter FFmpeg)
     merged: list[dict[str, Any]] = []
     for sp in raw_spans:
-        if not merged:
+        merged_into = False
+        # Tìm span kết thúc gần nhất trùng dải Y để gộp mượt
+        for prev in reversed(merged[-3:]):
+            close_time = sp["start"] <= prev["end"] + step_sec * 0.70 and sp["start"] >= prev["start"] - 0.05
+            close_geo = (
+                abs(sp["x"] - prev["x"]) <= 44
+                and abs(sp["x2"] - prev["x2"]) <= 44
+                and abs(sp["y"] - prev["y"]) <= 24
+                and abs(sp["y2"] - prev["y2"]) <= 24
+            )
+            if close_time and close_geo:
+                prev["end"] = max(prev["end"], sp["end"])
+                prev["x"] = min(prev["x"], sp["x"])
+                prev["y"] = min(prev["y"], sp["y"])
+                prev["x2"] = max(prev["x2"], sp["x2"])
+                prev["y2"] = max(prev["y2"], sp["y2"])
+                prev["w"] = prev["x2"] - prev["x"]
+                prev["h"] = prev["y2"] - prev["y"]
+                if sp.get("source_text") and sp["source_text"] not in prev.get("source_text", ""):
+                    prev["source_text"] = (prev.get("source_text", "") + " | " + sp["source_text"]).strip(" |")[:160]
+                merged_into = True
+                break
+        if not merged_into:
             merged.append(sp)
-            continue
-        prev = merged[-1]
-        close_time = sp["start"] <= prev["end"] + step_sec * 0.65
-        close_geo = (
-            abs(sp["x"] - prev["x"]) <= 40
-            and abs(sp["x2"] - prev["x2"]) <= 40
-            and abs(sp["y"] - prev["y"]) <= 24
-            and abs(sp["y2"] - prev["y2"]) <= 24
-        )
-        if close_time and close_geo:
-            prev["end"] = max(prev["end"], sp["end"])
-            prev["x"] = min(prev["x"], sp["x"])
-            prev["y"] = min(prev["y"], sp["y"])
-            prev["x2"] = max(prev["x2"], sp["x2"])
-            prev["y2"] = max(prev["y2"], sp["y2"])
-            prev["w"] = prev["x2"] - prev["x"]
-            prev["h"] = prev["y2"] - prev["y"]
-        else:
-            if sp["start"] < prev["end"]:
-                prev["end"] = round(sp["start"], 3)
-            if prev["end"] > prev["start"] + 0.05:
-                merged.append(sp)
-            else:
-                merged[-1] = sp
     return merged
 
 
@@ -1411,13 +1612,13 @@ def detect_burned_text_mask(
     video_path: Path,
     out_dir: Path,
     segments: Optional[list[dict[str, Any]]] = None,
-    sample_fps: float = 1.0,
-    max_frames: int = 80,
+    sample_fps: float = 1.5,
+    max_frames: int = 450,
     style_overrides: Optional[dict[str, Any]] = None,
     gemini_api_key: Optional[str] = None,
     gemini_model: str = "gemini-2.5-flash",
 ) -> dict[str, Any]:
-    """Quét OCR siết chặt (loại UI nhỏ) -> xuất ocr_mask.json + ocr_mask_preview.jpg (hộp trắng bo tròn sát khung đỏ)."""
+    """Quét OCR dày 1.5fps (thu gọn 480px siêu nhanh) + Dynamic-Y + OCR-Gap Rescue -> xuất ocr_mask.json & preview."""
     out_dir.mkdir(parents=True, exist_ok=True)
     style = merge_textbox_style(style_overrides)
     frame_w, frame_h, duration = _probe_video_geometry(video_path)
@@ -1426,8 +1627,19 @@ def detect_burned_text_mask(
     mask_json_path = out_dir / "ocr_mask.json"
 
     try:
-        frames = sample_video_frames(video_path, frames_tmp, sample_fps=sample_fps, max_frames=max_frames)
-        detections, engine_name = _run_rapidocr_on_frames(frames)
+        frames = sample_video_frames(
+            video_path,
+            frames_tmp,
+            sample_fps=sample_fps,
+            max_frames=max_frames,
+            max_width=480,
+        )
+        eff_fps = (len(frames) / duration) if (duration > 0.2 and frames) else float(sample_fps)
+        detections, engine_name = _run_rapidocr_on_frames(
+            frames,
+            target_w=frame_w,
+            target_h=frame_h,
+        )
 
         if engine_name == "missing_rapidocr":
             payload = {
@@ -1443,7 +1655,7 @@ def detect_burned_text_mask(
             mask_json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
             return {"mask_path": str(mask_json_path), "preview_path": None, "data": payload}
 
-        # Khớp chéo OCR × Whisper theo giây để loại sạch chữ bao bì sản phẩm / biển hiệu / UI trước khi gom vùng!
+        # Khớp chéo OCR × Whisper theo giây (hỗ trợ Dynamic-Y khi sub gốc nhảy lên/xuống & loại sạch chữ bao bì/sticker!)
         whisper_align = align_ocr_with_whisper(
             detections,
             segments or [],
@@ -1462,40 +1674,60 @@ def detect_burned_text_mask(
             reference_band=zones["subtitle_zone_box"],
             style=style,
         )
+        # Dùng source_dets (đã giữ cả hộp Dynamic-Y khớp Whisper) để build blur spans chính xác từng giây!
         chinese_blur_spans = build_chinese_blur_spans(
-            filtered_dets,
+            source_dets,
             frame_w=frame_w,
             frame_h=frame_h,
             locked_y_band=whisper_align.get("locked_y_band"),
             reference_band=zones["subtitle_zone_box"],
-            sample_fps=sample_fps,
+            sample_fps=eff_fps,
         )
 
-        # Chọn frame có chữ phụ đề thật rõ nhất làm ảnh preview (đè sát từng khung đỏ OCR)
+        # Trích đúng 1 frame độ phân giải gốc tại mốc rõ nhất để vẽ ảnh preview sắc nét
         best_frame_rec = max(filtered_dets, key=lambda d: len(d.get("boxes") or []), default=None)
         preview_written: Optional[str] = None
         red_box_covers: list[dict[str, Any]] = []
-        if best_frame_rec and Path(best_frame_rec["frame"]).exists():
-            _, red_box_covers = _draw_preview_image(
-                Path(best_frame_rec["frame"]),
-                best_frame_rec.get("boxes") or [],
-                style,
-                preview_path,
-                gemini_api_key=gemini_api_key,
-                gemini_model=gemini_model,
-            )
-            preview_written = str(preview_path)
+        if best_frame_rec:
+            fullres_frame = frames_tmp / "_preview_fullres.jpg"
+            try:
+                subprocess.run(
+                    [
+                        "ffmpeg", "-y",
+                        "-ss", f"{float(best_frame_rec.get('ts', 0.0)):.3f}",
+                        "-i", str(video_path),
+                        "-frames:v", "1", "-q:v", "2",
+                        str(fullres_frame),
+                    ],
+                    check=True,
+                    capture_output=True,
+                    timeout=30,
+                )
+            except Exception:
+                fullres_frame = Path(best_frame_rec["frame"])
+            if fullres_frame.exists():
+                _, red_box_covers = _draw_preview_image(
+                    fullres_frame,
+                    best_frame_rec.get("boxes") or [],
+                    style,
+                    preview_path,
+                    gemini_api_key=gemini_api_key,
+                    gemini_model=gemini_model,
+                )
+                preview_written = str(preview_path)
 
         payload = {
             "engine": engine_name,
             "status": "ok",
             "video": {"width": frame_w, "height": frame_h, "duration_seconds": round(duration, 3)},
             "sampled_frames": len(frames),
+            "effective_fps": round(eff_fps, 3),
             "whisper_alignment": {
                 "enabled": whisper_align["enabled"],
                 "reason": whisper_align["reason"],
                 "confirmed_boxes": whisper_align["confirmed_boxes"],
                 "rejected_scene_boxes": whisper_align["rejected_scene_boxes"],
+                "dynamic_y_jumps": whisper_align.get("dynamic_y_jumps", 0),
                 "locked_y_band": whisper_align["locked_y_band"],
             },
             "chinese_blur_spans": chinese_blur_spans,
@@ -1509,7 +1741,15 @@ def detect_burned_text_mask(
             "preview_image": preview_written,
         }
         mask_json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        return {"mask_path": str(mask_json_path), "preview_path": preview_written, "data": payload}
+        # Đính kèm aligned_detections (chỉ trong bộ nhớ, không ghi phình file JSON) để predub cứu đoạn Whisper sót!
+        return {
+            "mask_path": str(mask_json_path),
+            "preview_path": preview_written,
+            "data": payload,
+            "aligned_detections": [
+                {"ts": d["ts"], "boxes": d.get("boxes") or []} for d in source_dets
+            ],
+        }
     finally:
         shutil.rmtree(frames_tmp, ignore_errors=True)
 

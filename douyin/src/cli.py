@@ -19,8 +19,8 @@ from .analyzer import (
 )
 from .config import DouyinSettings, parse_window_hours
 from .douyin_client import BudgetExceededError, TikHubClient
-from .ocr_mask import detect_burned_text_mask, render_masked_video
-from .predub import prepare_predub_bundle, split_predub_bundle
+from .ocr_mask import detect_burned_text_mask, render_masked_video, rescue_whisper_gaps_with_ocr
+from .predub import prepare_predub_bundle, split_predub_bundle, translate_and_compress_segments, write_srt
 from .studio_editor import (
     build_default_edit_spec,
     get_studio_catalog,
@@ -824,10 +824,12 @@ def cmd_ocr_mask(args: argparse.Namespace, settings: DouyinSettings, overrides: 
             raise FileNotFoundError(f"Chưa tìm thấy source.mp4 cho {short_code}.")
 
     meta_path = out_dir / "meta.json"
+    meta_doc: dict[str, Any] = {}
     segments: list[dict[str, Any]] = []
     if meta_path.exists():
         try:
-            segments = list(json.loads(meta_path.read_text(encoding="utf-8")).get("segments") or [])
+            meta_doc = json.loads(meta_path.read_text(encoding="utf-8"))
+            segments = list(meta_doc.get("segments") or [])
         except Exception:
             pass
 
@@ -841,8 +843,43 @@ def cmd_ocr_mask(args: argparse.Namespace, settings: DouyinSettings, overrides: 
         gemini_api_key=settings.gemini_api_key,
         gemini_model=settings.gemini_model,
     )
-    masked_mp4: Optional[str] = None
     data = res.get("data") or {}
+
+    # Tùy chọn `--rescue-gaps`: cứu các câu Whisper bỏ sót trong bundle/part bằng chữ OCR đọc được -> dịch sang tiếng Việt & cập nhật SRT + meta.json!
+    rescued_count = 0
+    if getattr(args, "rescue_gaps", False) and res.get("aligned_detections"):
+        eff_fps = float(data.get("effective_fps") or args.fps or 1.5)
+        vid_dur = float((data.get("video") or {}).get("duration_seconds") or 0.0)
+        merged_zh, rescued_count = rescue_whisper_gaps_with_ocr(
+            segments,
+            res["aligned_detections"],
+            video_duration=vid_dur,
+            sample_fps=eff_fps,
+        )
+        if rescued_count > 0:
+            # Chỉ gọi Gemini dịch riêng các câu mới được cứu hộ (giữ nguyên 100% câu Việt cũ đã có!)
+            to_translate = [s for s in merged_zh if s.get("ocr_rescued")]
+            if to_translate and settings.gemini_api_key:
+                tr = translate_and_compress_segments(
+                    to_translate,
+                    {"title": meta_doc.get("title_vi") or meta_doc.get("title_zh") or out_dir.name},
+                    settings,
+                )
+                vi_map = {int(s["id"]): str(s.get("text_vi") or s["text_zh"]) for s in tr.get("segments") or []}
+                for s in merged_zh:
+                    if s.get("ocr_rescued"):
+                        s["text_vi"] = vi_map.get(int(s["id"]), s["text_zh"])
+            else:
+                for s in merged_zh:
+                    if not s.get("text_vi"):
+                        s["text_vi"] = s["text_zh"]
+            write_srt(merged_zh, out_dir / "script_zh.srt", text_key="text_zh")
+            write_srt(merged_zh, out_dir / "script_vi.srt", text_key="text_vi")
+            meta_doc["segments"] = merged_zh
+            meta_doc["ocr_rescued_cues"] = int(meta_doc.get("ocr_rescued_cues") or 0) + rescued_count
+            meta_path.write_text(json.dumps(meta_doc, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    masked_mp4: Optional[str] = None
     sub_box = data.get("subtitle_zone_box")
     render_box = sub_box or data.get("header_zone_box") or ((data.get("red_box_covers") or [None])[0])
     if args.render_masked and render_box:
@@ -863,6 +900,11 @@ def cmd_ocr_mask(args: argparse.Namespace, settings: DouyinSettings, overrides: 
         "preview_path": res["preview_path"],
         "masked_mp4": masked_mp4,
         "status": data.get("status"),
+        "sampled_frames": data.get("sampled_frames"),
+        "effective_fps": data.get("effective_fps"),
+        "chinese_blur_spans_count": len(data.get("chinese_blur_spans") or []),
+        "dynamic_y_jumps": (data.get("whisper_alignment") or {}).get("dynamic_y_jumps", 0),
+        "ocr_rescued_cues": rescued_count,
         "textbox_style": data.get("textbox_style"),
         "red_box_covers": data.get("red_box_covers") or [],
         "subtitle_zone_box": sub_box,
@@ -1346,9 +1388,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_rc.add_argument("--slot", choices=["morning", "noon", "afternoon", "all"], default="all")
     p_rc.add_argument("--refresh", action="store_true")
 
-    p_ocr = sub.add_parser("ocr-mask", help="OCR nhận diện vùng chữ cháy -> hộp bo tròn nền trắng chữ đen ôm sát khung đỏ")
-    p_ocr.add_argument("target", help="Mã DY-XXXXXX, thư mục bundle hoặc file .mp4")
-    p_ocr.add_argument("--fps", type=float, default=1.0, help="Tần suất lấy mẫu frame/giây (mặc định 1.0)")
+    p_ocr = sub.add_parser("ocr-mask", help="OCR nhận diện vùng chữ cháy dày 1.5fps + Dynamic-Y + tùy chọn cứu câu Whisper sót")
+    p_ocr.add_argument("target", help="Mã DY-XXXXXX, thư mục bundle/part hoặc file .mp4")
+    p_ocr.add_argument("--fps", type=float, default=1.5, help="Tần suất lấy mẫu frame/giây (mặc định 1.5)")
+    p_ocr.add_argument("--rescue-gaps", action="store_true", help="Tự cứu các đoạn Whisper bỏ sót bằng chữ OCR đọc được, dịch Việt & cập nhật SRT/meta.json")
     p_ocr.add_argument("--render-masked", choices=["rounded", "solid", "frosted"], default=None, help="Xuất sẵn video đã đè hộp che (mặc định nên dùng rounded)")
 
     sub.add_parser("studio-catalog", help="Xem danh mục 6 giọng đọc giống Threads, font, BGM & SFX của Phòng Studio Edit")

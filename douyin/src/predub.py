@@ -14,7 +14,7 @@ from typing import Any, Optional
 import httpx
 
 from .config import DouyinSettings
-from .ocr_mask import detect_burned_text_mask
+from .ocr_mask import detect_burned_text_mask, rescue_whisper_gaps_with_ocr
 
 
 def format_srt_timestamp(seconds: float) -> str:
@@ -379,6 +379,32 @@ def prepare_predub_bundle(
     stereo_wav, asr_mp3 = extract_audio_tracks(target_mp4, bundle_dir)
     bgm_info = separate_bgm_with_demucs(stereo_wav, bundle_dir, enabled=settings.enable_demucs)
     segments_zh, asr_engine = transcribe_audio(asr_mp3, settings)
+
+    # Quét OCR dày 1.5fps + Dynamic-Y TRƯỚC khi dịch để tự cứu các đoạn thoại hiện trường mà Whisper bỏ sót!
+    ocr_info: dict[str, Any] = {"mask_path": None, "preview_path": None, "data": {}, "aligned_detections": []}
+    ocr_rescued_count = 0
+    try:
+        ocr_info = detect_burned_text_mask(
+            video_path=target_mp4,
+            out_dir=bundle_dir,
+            segments=segments_zh,
+            sample_fps=1.5,
+            gemini_api_key=settings.gemini_api_key,
+            gemini_model=settings.gemini_model,
+        )
+        aligned_dets = ocr_info.get("aligned_detections") or []
+        eff_fps = float((ocr_info.get("data") or {}).get("effective_fps") or 1.5)
+        vid_dur = float(((ocr_info.get("data") or {}).get("video") or {}).get("duration_seconds") or 0.0)
+        if aligned_dets:
+            segments_zh, ocr_rescued_count = rescue_whisper_gaps_with_ocr(
+                segments_zh,
+                aligned_dets,
+                video_duration=vid_dur,
+                sample_fps=eff_fps,
+            )
+    except Exception:
+        pass
+
     translated = translate_and_compress_segments(segments_zh, video_record, settings)
     segments_all = translated["segments"]
 
@@ -391,17 +417,6 @@ def prepare_predub_bundle(
             segments_all, bundle_dir / "dub_draft.mp3", settings.edge_tts_voice
         )
 
-    # Tự động quét OCR tìm vùng chữ cháy tiếng Trung -> sinh khung Textbox che phủ (>= vùng chữ) cho Template
-    ocr_info: dict[str, Any] = {"mask_path": None, "preview_path": None, "data": {}}
-    try:
-        ocr_info = detect_burned_text_mask(
-            video_path=target_mp4,
-            out_dir=bundle_dir,
-            segments=segments_all,
-        )
-    except Exception:
-        pass
-
     # Dọn file trung gian nặng không cần thiết
     for tmp in (stereo_wav, asr_mp3):
         if tmp.exists():
@@ -413,11 +428,14 @@ def prepare_predub_bundle(
         "short_code": short_code,
         "share_url": video_record.get("share_url"),
         "author_name": video_record.get("author_name"),
+        "author_sec_uid": video_record.get("author_sec_uid"),
+        "source_query": video_record.get("source_query"),
         "niche": video_record.get("niche"),
         "duration_seconds": video_record.get("duration_seconds"),
         "viral_score": video_record.get("viral_score"),
         "low_fan_ratio": video_record.get("low_fan_ratio"),
         "title_zh": video_record.get("title"),
+        "ocr_rescued_cues": ocr_rescued_count,
         "hook_vi": translated["hook_vi"],
         "summary_vi": translated["summary_vi"],
         "caption_vi": translated["caption_vi"],

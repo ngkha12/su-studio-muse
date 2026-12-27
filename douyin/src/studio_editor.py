@@ -1655,7 +1655,7 @@ def _apply_selective_blur_spans(
     out_w: int,
     out_h: int,
     blur_strength: int = 14,
-    chunk_size: int = 16,
+    chunk_size: int = 24,
 ) -> Path:
     """Lớp 1 (Hướng A): Làm mờ mịn (boxblur) CHỈ đúng vùng chữ Trung phụ đề theo mốc giây [t0, t1).
 

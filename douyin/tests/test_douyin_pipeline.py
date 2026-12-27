@@ -1682,6 +1682,69 @@ class DouyinPipelineTest(unittest.TestCase):
         # Tại t=3.5s (giọng đã đọc xong từ 1.5s): hộp trắng phải TẮT HẲN (< 40), KHÔNG kéo dài tới 5.5s!
         self.assertLess(_probe_pill_brightness(3.50), 40)
 
+    def test_dynamic_y_subtitle_blur_and_ocr_gap_rescue(self) -> None:
+        from douyin.src.ocr_mask import (
+            align_ocr_with_whisper,
+            build_chinese_blur_spans,
+            rescue_whisper_gaps_with_ocr,
+        )
+
+        # 1. Dynamic-Y: sub thường ở y=950, riêng giây 3.0 nhảy lên y=600 khớp Whisper; chữ bao bì 红薯粉条 không khớp -> phải LOẠI!
+        dets = [
+            {"ts": 1.0, "boxes": [{"x1": 140, "y1": 940, "x2": 580, "y2": 990, "text": "这次我们接到社区的任务"}]},
+            {"ts": 2.0, "boxes": [{"x1": 150, "y1": 942, "x2": 570, "y2": 992, "text": "改善大爷的居住环境"}]},
+            {
+                "ts": 3.0,
+                "boxes": [
+                    {"x1": 140, "y1": 590, "x2": 580, "y2": 640, "text": "突然跳到中间的字幕"},  # nhảy Y nhưng khớp Whisper -> GIỮ!
+                    {"x1": 120, "y1": 420, "x2": 360, "y2": 480, "text": "红薯粉条"},          # bao bì không khớp -> LOẠI!
+                ],
+            },
+            {"ts": 5.0, "boxes": []},  # cảnh trống không chữ -> 0 blur!
+        ]
+        segs = [
+            {"id": 1, "start": 0.5, "end": 1.8, "text_zh": "这次我们接到社区的任务"},
+            {"id": 2, "start": 1.8, "end": 2.6, "text_zh": "改善大爷的居住环境"},
+            {"id": 3, "start": 2.7, "end": 3.8, "text_zh": "突然跳到中间的字幕"},
+        ]
+        aligned = align_ocr_with_whisper(dets, segs, frame_w=720, frame_h=1280)
+        self.assertEqual(aligned["dynamic_y_jumps"], 1)
+        self.assertEqual(aligned["rejected_scene_boxes"], 1)
+
+        spans = build_chinese_blur_spans(
+            aligned["aligned_detections"],
+            frame_w=720,
+            frame_h=1280,
+            locked_y_band=aligned["locked_y_band"],
+            sample_fps=1.0,
+        )
+        # Có ít nhất 1 span ở dải chuẩn y≈940 và 1 span riêng nhảy lên y≈590 (không bị gộp kéo 1 cục từ 590..990!)
+        self.assertTrue(any(sp["y"] < 650 and sp["h"] < 120 and sp.get("dynamic_y") for sp in spans))
+        self.assertTrue(any(sp["y"] > 880 and sp["h"] < 120 for sp in spans))
+        # Tại ts=5.0s (cảnh trống): không có blur span nào đè qua giây 5.0!
+        self.assertFalse(any(sp["start"] <= 5.0 <= sp["end"] for sp in spans))
+
+        # 2. OCR-Gap Rescue: Whisper kéo dài câu 1 từ 0..14.26s dù chỉ có 10 chữ, bỏ sót thoại hiện trường ở giây 7..9!
+        whisper_segs = [
+            {"id": 1, "start": 0.0, "end": 14.26, "text_zh": "这次我们接到社区的任务"},
+            {"id": 2, "start": 14.26, "end": 16.16, "text_zh": "改善大爷的居住环境"},
+        ]
+        ocr_dets = [
+            {"ts": 1.0, "boxes": [{"x1": 140, "y1": 940, "x2": 580, "y2": 990, "text": "这次我们接到社区的任务"}]},
+            {"ts": 7.0, "boxes": [{"x1": 140, "y1": 940, "x2": 580, "y2": 990, "text": "你徒手怎么弄的通嘛你抓"}]},
+            {"ts": 7.7, "boxes": [{"x1": 140, "y1": 940, "x2": 580, "y2": 990, "text": "你徒手怎么弄的通嘛你抓"}]},
+            {"ts": 8.4, "boxes": [{"x1": 140, "y1": 940, "x2": 580, "y2": 990, "text": "你徒手怎么弄的通嘛你抓"}]},
+            {"ts": 15.0, "boxes": [{"x1": 140, "y1": 940, "x2": 580, "y2": 990, "text": "改善大爷的居住环境"}]},
+        ]
+        merged_segs, rescued_n = rescue_whisper_gaps_with_ocr(
+            whisper_segs, ocr_dets, video_duration=17.0, sample_fps=1.5
+        )
+        self.assertEqual(rescued_n, 1)
+        self.assertEqual(len(merged_segs), 3)
+        self.assertLess(merged_segs[0]["end"], 7.0)  # Câu 1 đã được cắt gọn đuôi thừa!
+        self.assertTrue(merged_segs[1].get("ocr_rescued"))
+        self.assertIn("你徒手", merged_segs[1]["text_zh"])
+
 
 if __name__ == "__main__":
     unittest.main()
