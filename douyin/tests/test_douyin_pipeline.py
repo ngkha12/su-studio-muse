@@ -1600,6 +1600,88 @@ class DouyinPipelineTest(unittest.TestCase):
         self.assertLess(rgb_21[0], 60)
         self.assertLess(rgb_28[1], 40)
 
+    def test_subtitle_locks_to_actual_dub_audio_duration_not_long_whisper_window(self) -> None:
+        import subprocess
+        from unittest.mock import patch
+        from PIL import Image
+        from douyin.src.studio_editor import render_studio_video
+
+        td = Path(self._tmp.name) / "dub_sync_test"
+        td.mkdir(parents=True, exist_ok=True)
+        src_mp4 = td / "source.mp4"
+        subprocess.run(
+            [
+                "ffmpeg", "-y",
+                "-f", "lavfi", "-i", "color=c=0x101010:s=720x1280:d=6.0:r=30",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=6.0",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                str(src_mp4),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+
+        # Giả lập giọng TTS đọc câu 1 chỉ tốn đúng 1.5 giây dù Whisper mở khung tới 5.5 giây!
+        def fake_synth(text: str, voice_id: str, out_wav: Path, **_kw: object) -> tuple[Path, bool]:
+            subprocess.run(
+                [
+                    "ffmpeg", "-y",
+                    "-f", "lavfi", "-i", "sine=frequency=520:duration=1.5",
+                    "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le",
+                    str(out_wav),
+                ],
+                check=True,
+                capture_output=True,
+                timeout=15,
+            )
+            return out_wav, False
+
+        spec = {
+            "source_video": str(src_mp4),
+            "target": "DY-SYNC1",
+            "voice": {"mode": "chi_google_speed", "cache_enabled": False},
+            "subtitles": {"enabled": False},
+            "ocr_mask": {
+                "enabled": True,
+                "mode": "auto",
+                "blur_chinese_layer": {"enabled": False, "spans": []},
+                "global_optimize": {"enabled": True, "font_size": 42, "h": 80, "y": 1400},
+            },
+            "cues": [
+                {
+                    "id": 1,
+                    "start": 0.0,
+                    "end": 5.5,
+                    "text_vi": "Câu mở đầu giọng đọc chỉ mất một giây rưỡi.",
+                    "box": {"enabled": True, "coord_space": "output", "x": 120, "y": 1400, "w": 840, "h": 80},
+                }
+            ],
+        }
+        out_mp4 = td / "DY-SYNC1_final.mp4"
+        with patch("douyin.src.studio_editor._synthesize_cue_to_wav", side_effect=fake_synth):
+            manifest = render_studio_video(spec, out_mp4=out_mp4, work_dir=td)
+
+        self.assertEqual(manifest["status"], "ok")
+        self.assertAlmostEqual(manifest["voices_used"][0]["end"], 1.5, delta=0.15)
+
+        def _probe_pill_brightness(ts: float) -> int:
+            jpg = td / f"sync_{ts:.2f}.png"
+            subprocess.run(
+                ["ffmpeg", "-y", "-ss", f"{ts:.2f}", "-i", str(out_mp4), "-frames:v", "1", str(jpg)],
+                check=True,
+                capture_output=True,
+                timeout=15,
+            )
+            im = Image.open(jpg).convert("RGB")
+            # Lấy điểm trên mép nền trắng của pill ở y=1412 (cùng vùng hộp y=1400..1480, x=540)
+            return sum(im.getpixel((540, 1410))) // 3
+
+        # Tại t=0.6s (đang đọc): hộp trắng phải HIỆN (> 200)
+        self.assertGreater(_probe_pill_brightness(0.60), 190)
+        # Tại t=3.5s (giọng đã đọc xong từ 1.5s): hộp trắng phải TẮT HẲN (< 40), KHÔNG kéo dài tới 5.5s!
+        self.assertLess(_probe_pill_brightness(3.50), 40)
+
 
 if __name__ == "__main__":
     unittest.main()

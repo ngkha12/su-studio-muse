@@ -1006,7 +1006,7 @@ def cmd_studio_render(args: argparse.Namespace, settings: DouyinSettings, overri
             ts_cfg["duration"] = 15
         spec["test_slice"] = ts_cfg
 
-    # Đọc meta.json trong bundle để luôn nhận diện được kênh & category ngay cả khi chạy offline từ thư mục local
+    # Đọc meta.json trong bundle (và kế thừa từ meta.json cha nếu đây là thư mục split parts/part_XX_PX!)
     bundle_meta: dict[str, Any] = {}
     meta_file = bundle_dir / "meta.json"
     if meta_file.exists():
@@ -1014,6 +1014,25 @@ def cmd_studio_render(args: argparse.Namespace, settings: DouyinSettings, overri
             bundle_meta = json.loads(meta_file.read_text(encoding="utf-8"))
         except Exception:
             bundle_meta = {}
+    parent_meta_file = bundle_dir.parent.parent / "meta.json"
+    if (
+        bundle_dir.parent.name == "parts"
+        and parent_meta_file.exists()
+        and not bundle_meta.get("author_name")
+        and not bundle_meta.get("author_sec_uid")
+    ):
+        try:
+            pmeta = json.loads(parent_meta_file.read_text(encoding="utf-8"))
+            for mk in ("author_name", "author_sec_uid", "source_query", "niche", "short_code"):
+                if pmeta.get(mk) and not bundle_meta.get(mk):
+                    bundle_meta[mk] = pmeta[mk]
+        except Exception:
+            pass
+
+    # Đặt tên file rõ ràng theo mã video gốc + phần (vd DY-2XA4DE_P1_final.mp4 thay vì part_01_P1_final.mp4 dễ đè nhau!)
+    parent_code = str(bundle_meta.get("parent_short_code") or "").strip()
+    part_lbl = str(bundle_meta.get("part_label") or "").strip()
+    file_label = f"{parent_code}_{part_lbl}" if (parent_code and part_lbl and not label.startswith(parent_code)) else label
 
     is_test_slice = bool((spec.get("test_slice") or {}).get("enabled")) or (
         (spec.get("test_slice") or {}).get("duration") is not None
@@ -1023,9 +1042,9 @@ def cmd_studio_render(args: argparse.Namespace, settings: DouyinSettings, overri
         ts_c = spec.get("test_slice") or {}
         tag_s = str(ts_c.get("start", 0)).replace(":", "m")
         tag_d = str(ts_c.get("duration") or ts_c.get("end") or "15").replace(":", "m")
-        default_filename = f"{label}_test_{tag_s}_{tag_d}.mp4"
+        default_filename = f"{file_label}_test_{tag_s}_{tag_d}.mp4"
     else:
-        default_filename = f"{label}_final.mp4"
+        default_filename = f"{file_label}_final.mp4"
 
     flat_output = bool(getattr(args, "flat_output", False))
     route_info: Optional[dict[str, Optional[str]]] = None

@@ -681,8 +681,13 @@ def split_predub_bundle(
             )
 
         part_meta = {
+            "short_code": meta.get("short_code") or bundle_dir.name,
             "parent_short_code": meta.get("short_code") or bundle_dir.name,
             "aweme_id": meta.get("aweme_id"),
+            "author_name": meta.get("author_name"),
+            "author_sec_uid": meta.get("author_sec_uid"),
+            "source_query": meta.get("source_query"),
+            "niche": meta.get("niche"),
             "part_index": idx,
             "total_parts": total_parts,
             "part_label": label,
@@ -703,6 +708,35 @@ def split_predub_bundle(
         }
         part_meta_path = part_dir / "meta.json"
         part_meta_path.write_text(json.dumps(part_meta, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        # Chép & dời mốc ocr_mask.json sang từng phần nếu gói gốc đã quét OCR (tránh phải quét OCR lại!)
+        parent_ocr = bundle_dir / "ocr_mask.json"
+        if parent_ocr.exists():
+            try:
+                p_ocr = json.loads(parent_ocr.read_text(encoding="utf-8"))
+                shifted_blur: list[dict[str, Any]] = []
+                for sp in p_ocr.get("chinese_blur_spans") or []:
+                    if not isinstance(sp, dict):
+                        continue
+                    sp0 = float(sp.get("start", 0.0))
+                    sp1 = float(sp.get("end", sp0))
+                    if sp1 <= start_s + 0.03 or sp0 >= end_s - 0.03:
+                        continue
+                    ns = max(0.0, round(sp0 - start_s, 3))
+                    ne = min(round(end_s - start_s, 3), round(sp1 - start_s, 3))
+                    if ne > ns + 0.03:
+                        shifted_blur.append({**sp, "start": ns, "end": ne})
+                part_ocr_payload = {
+                    **p_ocr,
+                    "chinese_blur_spans": shifted_blur,
+                    "per_cue_boxes": [],
+                }
+                (part_dir / "ocr_mask.json").write_text(
+                    json.dumps(part_ocr_payload, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+            except Exception:
+                pass
         outputs.append(
             {
                 "part_index": idx,

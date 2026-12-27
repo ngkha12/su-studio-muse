@@ -2438,6 +2438,7 @@ def render_studio_video(
                         voice_warnings.extend(local_warns)
 
         prev_dub_end = 0.0
+        actual_audio_spans: dict[int, tuple[float, float]] = {}
         for idx, cue, txt, vid in resolved_voice_plan:
             # SFX đính kèm trên từng câu (nếu có)
             if cue.get("sfx"):
@@ -2483,6 +2484,7 @@ def render_studio_video(
                         final_dur = _wav_duration(fit_wav)
                 prev_dub_end = place_at + final_dur
 
+            actual_audio_spans[idx] = (round(place_at, 3), round(min(total_dur, place_at + final_dur), 3))
             dub_events.append((place_at, final_wav, float(voice_cfg.get("volume", 1.0))))
             voices_used.append(
                 {
@@ -2569,10 +2571,27 @@ def render_studio_video(
         avoid_dup = bool(sub_cfg.get("avoid_duplicate_when_ocr_active", True))
         cue_boxes_drawn = 0
 
+        sync_sub_to_audio = bool(voice_cfg.get("sync_subtitles_to_audio", True))
+        sorted_audio_idxs = sorted(actual_audio_spans.keys())
+        next_audio_start_by_idx: dict[int, float] = {}
+        for pos, a_idx in enumerate(sorted_audio_idxs):
+            if pos + 1 < len(sorted_audio_idxs):
+                next_audio_start_by_idx[a_idx] = actual_audio_spans[sorted_audio_idxs[pos + 1]][0]
+
         resolved_cue_entries: list[dict[str, Any]] = []
         for idx, cue in enumerate(clean_cues):
-            t0 = max(0.0, float(cue["start"]))
-            t1 = min(total_dur, float(cue["end"]))
+            orig_t0 = max(0.0, float(cue["start"]))
+            orig_t1 = min(total_dur, float(cue["end"]))
+            if sync_sub_to_audio and idx in actual_audio_spans:
+                # Khóa mốc chữ phụ đề khớp 1-1 từng mili-giây theo đúng thời gian giọng dub thực tế!
+                a_t0, a_t1 = actual_audio_spans[idx]
+                t0 = max(0.0, a_t0)
+                t1 = min(total_dur, a_t1)
+                nxt_a0 = next_audio_start_by_idx.get(idx)
+                if nxt_a0 is not None and t1 > nxt_a0 - 0.015:
+                    t1 = max(t0 + 0.05, nxt_a0 - 0.015)
+            else:
+                t0, t1 = orig_t0, orig_t1
             if t1 <= t0 + 0.02:
                 continue
             txt = str(cue.get("text_vi") or "").strip()
@@ -2634,6 +2653,8 @@ def render_studio_video(
                     "cue": cue,
                     "t0": t0,
                     "t1": t1,
+                    "orig_t0": orig_t0,
+                    "orig_t1": orig_t1,
                     "text": txt,
                     "boxes": scaled_cboxes,
                 }
@@ -2642,7 +2663,7 @@ def render_studio_video(
         # Global Optimization (option bật cho kênh narrative): đồng bộ cỡ chữ 42px, độ cao, trục Y & màu (KHÔNG ép rộng width!)
         global_opt_cfg = ocr_cfg.get("global_optimize") if isinstance(ocr_cfg.get("global_optimize"), dict) else {}
         global_opt_enabled = bool(global_opt_cfg.get("enabled", False))
-        # Chụp nhanh tọa độ hộp OCR gốc trước khi thu gọn chiều rộng -> làm dự phòng cho Lớp 1 blur nếu spec cũ chưa có chinese_blur_spans
+        # Chụp nhanh tọa độ hộp OCR gốc trước khi thu gọn chiều rộng -> làm dự phòng cho Lớp 1 blur theo mốc video gốc
         pre_tight_cue_bounds: list[dict[str, Any]] = []
         disabled_intervals: list[tuple[float, float]] = []
         for entry in resolved_cue_entries:
@@ -2650,8 +2671,8 @@ def render_studio_video(
                 for b in entry["boxes"]:
                     pre_tight_cue_bounds.append(
                         {
-                            "start": entry["t0"],
-                            "end": entry["t1"],
+                            "start": entry["orig_t0"],
+                            "end": entry["orig_t1"],
                             "x": int(b["x"]),
                             "y": int(b["y"]),
                             "w": int(b["w"]),
@@ -2660,7 +2681,7 @@ def render_studio_video(
                         }
                     )
             else:
-                disabled_intervals.append((entry["t0"], entry["t1"]))
+                disabled_intervals.append((entry["orig_t0"], entry["orig_t1"]))
 
         global_opt_summary: Optional[dict[str, Any]] = None
         if global_opt_enabled:
