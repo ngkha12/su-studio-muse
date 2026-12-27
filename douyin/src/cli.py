@@ -276,6 +276,8 @@ def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dic
     hot_saved = 0
     budget_hit = False
     resolved_tags: list[Any] = []
+    bal_before_snap = client.get_balance_snapshot()
+    bal_before = bal_before_snap.get("balance") if isinstance(bal_before_snap, dict) else None
 
     try:
         if "search" in billboards:
@@ -461,13 +463,19 @@ def cmd_crawl(args: argparse.Namespace, settings: DouyinSettings, overrides: dic
 
     run_kind = "weekly" if run_label == "weekly" else ("daily" if 24 in windows else "hourly")
     run_status = "partial" if budget_hit else ("ok" if (seen_map or hot_saved > 0) else "partial")
+    bal_after_snap = client.get_balance_snapshot()
+    bal_after = bal_after_snap.get("balance") if isinstance(bal_after_snap, dict) else None
+    cost_note = ""
+    if bal_before is not None and bal_after is not None:
+        real_cost = max(0.0, round(bal_before - bal_after, 4))
+        cost_note = f"; cost={real_cost:.4f}; bal={bal_after:.4f}"
     store.log_crawl_run(
         run_kind=run_kind,
         status=run_status,
         videos_seen=len(seen_map),
         shortlisted_count=len(shortlisted),
         notes=(
-            f"slot={run_label}; req={client.run_requests_used}; "
+            f"slot={run_label}; req={client.run_requests_used}{cost_note}; "
             f"windows={windows}; hot={hot_saved}; dl={len(downloaded_codes)}; mode={preview_mode}"
         ),
     )

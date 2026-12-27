@@ -449,6 +449,22 @@ class TikHubClient:
             self.budget.record(path, cost=1)
         return payload if isinstance(payload, dict) else {"data": payload}
 
+    def get_balance_snapshot(self) -> Optional[dict[str, Any]]:
+        """Đọc số dư ví thực tế từ TikHub (`get_user_info`, 0đ) để đối soát chi phí chính xác từng đợt."""
+        if not self.api_key:
+            return None
+        try:
+            info = self._request_json("GET", "/api/v1/tikhub/user/get_user_info", billable=False)
+            user_data = info.get("user_data") if isinstance(info.get("user_data"), dict) else None
+            data = user_data or (info.get("data") if isinstance(info.get("data"), dict) else info)
+            return {
+                "email": data.get("email"),
+                "balance": float(data["balance"]) if data.get("balance") is not None else None,
+                "free_credit": float(data["free_credit"]) if data.get("free_credit") is not None else None,
+            }
+        except Exception:
+            return None
+
     def check_health(self) -> dict[str, Any]:
         """Kiểm tra TIKHUB_API_KEY, số dư ví và ngân sách request hôm nay (0đ)."""
         out: dict[str, Any] = {
@@ -465,7 +481,8 @@ class TikHubClient:
             return out
         try:
             info = self._request_json("GET", "/api/v1/tikhub/user/get_user_info", billable=False)
-            data = info.get("data") if isinstance(info.get("data"), dict) else info
+            user_data = info.get("user_data") if isinstance(info.get("user_data"), dict) else None
+            data = user_data or (info.get("data") if isinstance(info.get("data"), dict) else info)
             out["user_info"] = {
                 "email": data.get("email"),
                 "balance": data.get("balance"),

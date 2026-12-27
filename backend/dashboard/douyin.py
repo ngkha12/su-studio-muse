@@ -67,7 +67,83 @@ DEFAULT_CLUSTERS: dict[str, dict[str, Any]] = {
 
 router = APIRouter(prefix="/douyin")
 _AUTH_TOKEN_CACHE: tuple[str, float] = ("", 0.0)
+_TIKHUB_LIVE_CACHE: tuple[dict[str, Any], float] = ({}, 0.0)
 _DOTENV_LOADED = False
+
+
+def _fetch_tikhub_live(*, force_refresh: bool = False) -> dict[str, Any]:
+    """Kéo trực tiếp số dư & thống kê sử dụng thật từ TikHub API (cache 3 phút để tránh gọi dày khi F5)."""
+    global _TIKHUB_LIVE_CACHE
+    _load_dotenv_if_needed()
+    api_key = os.getenv("TIKHUB_API_KEY", "").strip()
+    base_url = os.getenv("TIKHUB_API_BASE", "https://api.tikhub.io").strip().rstrip("/")
+    if not api_key:
+        return {"ok": False, "reason": "missing_api_key"}
+
+    now = time.time()
+    if not force_refresh and _TIKHUB_LIVE_CACHE[0] and _TIKHUB_LIVE_CACHE[1] > now:
+        return _TIKHUB_LIVE_CACHE[0]
+
+    headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
+    out: dict[str, Any] = {
+        "ok": False,
+        "balance": None,
+        "free_credit": None,
+        "email": None,
+        "api_key_name": None,
+        "daily_date": None,
+        "daily_usage_usd": None,
+        "daily_balance_spend_usd": None,
+        "daily_free_credit_spend_usd": None,
+        "daily_requests": None,
+        "daily_paid_requests": None,
+        "last_request_at": None,
+        "endpoints": [],
+        "fetched_at": now,
+    }
+    try:
+        with httpx.Client(base_url=base_url, headers=headers, timeout=12.0) as client:
+            r_info = client.get("/api/v1/tikhub/user/get_user_info")
+            if r_info.status_code == 200:
+                j_info = r_info.json() or {}
+                ud = j_info.get("user_data") if isinstance(j_info.get("user_data"), dict) else (j_info.get("data") or {})
+                kd = j_info.get("api_key_data") if isinstance(j_info.get("api_key_data"), dict) else {}
+                if ud.get("balance") is not None:
+                    out["balance"] = round(float(ud["balance"]), 4)
+                if ud.get("free_credit") is not None:
+                    out["free_credit"] = round(float(ud["free_credit"]), 4)
+                out["email"] = ud.get("email")
+                out["api_key_name"] = kd.get("api_key_name")
+                out["ok"] = True
+
+            r_usage = client.get("/api/v1/tikhub/user/get_user_daily_usage")
+            if r_usage.status_code == 200:
+                j_u = r_usage.json() or {}
+                du = j_u.get("data") if isinstance(j_u.get("data"), dict) else {}
+                out["daily_date"] = du.get("date")
+                if du.get("usage") is not None:
+                    out["daily_usage_usd"] = round(float(du["usage"]), 4)
+                if du.get("balance_usage") is not None:
+                    out["daily_balance_spend_usd"] = round(float(du["balance_usage"]), 4)
+                if du.get("free_credit_usage") is not None:
+                    out["daily_free_credit_spend_usd"] = round(float(du["free_credit_usage"]), 4)
+                if du.get("total_request_per_day") is not None:
+                    out["daily_requests"] = int(du["total_request_per_day"])
+                if du.get("paid_request_per_day") is not None:
+                    out["daily_paid_requests"] = int(du["paid_request_per_day"])
+                out["last_request_at"] = du.get("last_requests_time")
+                uri_counts = du.get("uri_counts") if isinstance(du.get("uri_counts"), dict) else {}
+                out["endpoints"] = [
+                    {"endpoint": ep, "calls": int(cnt)}
+                    for ep, cnt in sorted(uri_counts.items(), key=lambda kv: int(kv[1]), reverse=True)
+                ]
+                out["ok"] = True
+    except Exception as exc:
+        out["error"] = str(exc)[:180]
+
+    if out["ok"]:
+        _TIKHUB_LIVE_CACHE = (out, now + 180.0)
+    return out
 
 
 def _load_dotenv_if_needed() -> None:
@@ -440,7 +516,12 @@ def _build_proposed_posts(
     }
 
 
-def build_douyin_dashboard_payload() -> dict[str, Any]:
+def _parse_exact_cost_from_notes(notes: Any) -> Optional[float]:
+    m = re.search(r"\bcost=(\d+(?:\.\d+)?)\b", str(notes or ""))
+    return round(float(m.group(1)), 4) if m else None
+
+
+def build_douyin_dashboard_payload(*, refresh_tikhub: bool = False) -> dict[str, Any]:
     """Tổng hợp toàn bộ dữ liệu cho Tab 4 Douyin Studio (Manifest + 3 cụm chủ đề + 3 section kho video + Proposed Posts + chi phí TikHub)."""
     seed_cfg = _load_yaml(SEED_YAML)
     scoring_cfg = _load_yaml(SCORING_YAML)
@@ -579,7 +660,10 @@ def build_douyin_dashboard_payload() -> dict[str, Any]:
             }
         )
 
-    # Tính chi phí & request TikHub đã dùng (tổng hợp cả Supabase crawl_runs + local tikhub_budget.json)
+    # Kéo số dư & chi tiêu THẬT trực tiếp từ TikHub API (fallback sang ước tính chỉ khi chưa cấu hình TIKHUB_API_KEY)
+    tikhub_live = _fetch_tikhub_live(force_refresh=refresh_tikhub)
+
+    # Tính chi phí & request TikHub (ưu tiên số liệu thật từ TikHub API; log crawl_runs hiển thị lịch sử từng đợt)
     runs_req_sum = sum(_estimate_run_requests(r) for r in runs)
     today_vn = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 7 * 3600))
     runs_today_sum = sum(
@@ -587,18 +671,27 @@ def build_douyin_dashboard_payload() -> dict[str, Any]:
         for r in runs
         if str(r.get("started_at") or "").startswith(today_vn)
     )
-    today_used = max(int(budget_file.get("used") or 0), runs_today_sum)
-    today_date = str(budget_file.get("date") or today_vn)
+    today_used = (
+        int(tikhub_live["daily_requests"])
+        if tikhub_live.get("ok") and tikhub_live.get("daily_requests") is not None
+        else max(int(budget_file.get("used") or 0), runs_today_sum)
+    )
+    today_date = str(tikhub_live.get("daily_date") or budget_file.get("date") or today_vn)
     daily_max = int((scoring_cfg.get("budget") or {}).get("daily_max_requests", 30))
     total_requests = max(runs_req_sum, today_used)
-    est_cost_usd = round(total_requests * TIKHUB_UNIT_COST_USD, 3)
-    today_cost_usd = round(today_used * TIKHUB_UNIT_COST_USD, 3)
+    est_cost_usd = round(total_requests * TIKHUB_UNIT_COST_USD, 4)
+    today_cost_usd = (
+        float(tikhub_live["daily_balance_spend_usd"])
+        if tikhub_live.get("ok") and tikhub_live.get("daily_balance_spend_usd") is not None
+        else round(today_used * TIKHUB_UNIT_COST_USD, 4)
+    )
     last_crawl_at = runs[0].get("started_at") if runs else None
 
     # Danh sách lịch sử chạy TikHub phục vụ bảng Theo dõi TikHub (expand/collapse)
     tikhub_runs: list[dict[str, Any]] = []
     for idx, r in enumerate(runs[:40]):
         req_n = _estimate_run_requests(r)
+        exact_cost = _parse_exact_cost_from_notes(r.get("notes"))
         raw_st = str(r.get("status") or "ok").strip().lower()
         st_vi = "Thành công" if raw_st == "ok" else ("Một phần" if raw_st == "partial" else "Lỗi")
         tikhub_runs.append(
@@ -610,8 +703,9 @@ def build_douyin_dashboard_payload() -> dict[str, Any]:
                 "status_vi": st_vi,
                 "requests": req_n,
                 "exact_req": bool(re.search(r"\breq=\d+\b", str(r.get("notes") or ""))),
+                "exact_cost": exact_cost is not None,
                 "videos_seen": int(r.get("videos_seen") or 0),
-                "cost_usd": round(req_n * TIKHUB_UNIT_COST_USD, 3),
+                "cost_usd": exact_cost if exact_cost is not None else round(req_n * TIKHUB_UNIT_COST_USD, 4),
             }
         )
 
@@ -633,10 +727,16 @@ def build_douyin_dashboard_payload() -> dict[str, Any]:
             "budget_date": today_date,
             "estimated_cost_usd": est_cost_usd,
             "today_cost_usd": today_cost_usd,
+            "tikhub_live": bool(tikhub_live.get("ok")),
+            "tikhub_balance_usd": tikhub_live.get("balance"),
+            "tikhub_free_credit_usd": tikhub_live.get("free_credit"),
+            "tikhub_daily_spend_usd": tikhub_live.get("daily_balance_spend_usd"),
+            "tikhub_daily_requests": tikhub_live.get("daily_requests"),
             "unit_cost_usd": TIKHUB_UNIT_COST_USD,
             "last_crawl_at": last_crawl_at,
         },
         "clusters": cluster_list,
+        "tikhub_live": tikhub_live,
         "tikhub_runs": tikhub_runs,
         "proposed_posts": proposed_posts,
         "videos": norm_videos,
@@ -644,8 +744,8 @@ def build_douyin_dashboard_payload() -> dict[str, Any]:
 
 
 @router.get("")
-async def get_douyin_dashboard():
-    return await asyncio.to_thread(build_douyin_dashboard_payload)
+async def get_douyin_dashboard(refresh: int = 0):
+    return await asyncio.to_thread(build_douyin_dashboard_payload, refresh_tikhub=bool(refresh))
 
 
 class StatusUpdateBody(BaseModel):
