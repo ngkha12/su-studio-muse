@@ -1498,6 +1498,108 @@ class DouyinPipelineTest(unittest.TestCase):
         self.assertTrue((base / "Xóm Bốn Chân" / "Đoàn Tử Vị Sữa Chua").is_dir())
         self.assertTrue((base / "Xem Là Cuốn" / "Lão Ba Bình Trắc - Test đồ").is_dir())
 
+    def test_chunked_gemini_translation_and_single_pass_concat_overlay_timing(self) -> None:
+        import subprocess
+        from unittest.mock import patch
+        from PIL import Image
+        from douyin.src.predub import translate_and_compress_segments
+        from douyin.src.studio_editor import _apply_overlays_single_pass_concat
+
+        # 1. Dịch video dài 140 câu -> tự chia 3 lô (55 + 55 + 30), dịch đủ 140/140 câu (0 cụt đuôi tiếng Trung!)
+        segs_140 = [
+            {"id": i, "start": float(i - 1) * 2.0, "end": float(i) * 2.0, "text_zh": f"第{i}句测试"}
+            for i in range(1, 141)
+        ]
+        call_sizes: list[int] = []
+
+        def fake_gemini(_url: str, _key: str, prompt: str, **_kw: object) -> dict:
+            marker = "Dữ liệu segments:\n"
+            payload = json.loads(prompt.split(marker, 1)[1])
+            call_sizes.append(len(payload))
+            res: dict = {
+                "segments": [{"id": x["id"], "text_vi": f"Câu Việt số {x['id']}"} for x in payload]
+            }
+            if payload and payload[0]["id"] == 1:
+                res.update(
+                    {
+                        "hook_vi": "Hook mở đầu cuốn!",
+                        "summary_vi": "Tóm tắt chuẩn",
+                        "caption_vi": "Caption chuẩn",
+                        "hashtags_vi": ["xuhuong"],
+                    }
+                )
+            return res
+
+        self.settings.gemini_api_key = "fake-gemini-key"
+        with patch("douyin.src.predub._call_gemini_json_with_retry", side_effect=fake_gemini):
+            tr = translate_and_compress_segments(segs_140, {"title": "Long 16m video"}, self.settings, batch_size=55)
+
+        self.assertEqual(call_sizes, [55, 55, 30])
+        self.assertEqual(tr["translation_batches"], 3)
+        self.assertEqual(tr["translation_errors"], [])
+        self.assertEqual(len(tr["segments"]), 140)
+        self.assertEqual(tr["segments"][0]["text_vi"], "Câu Việt số 1")
+        self.assertEqual(tr["segments"][-1]["text_vi"], "Câu Việt số 140")
+
+        # 2. Kiểm tra chính xác từng mili-giây của 1-pass concat overlay stream (pixel đỏ ở 0.9s, nền tối ở 1.5s, pixel xanh ở 2.1s!)
+        td = Path(self._tmp.name) / "concat_ov_test"
+        td.mkdir(parents=True, exist_ok=True)
+        base_mp4 = td / "base.mp4"
+        out_mp4 = td / "out.mp4"
+        subprocess.run(
+            [
+                "ffmpeg", "-y",
+                "-f", "lavfi", "-i", "color=c=0x101010:s=360x640:d=3.0:r=30",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                str(base_mp4),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+        red_png = td / "red.png"
+        green_png = td / "green.png"
+        img_r = Image.new("RGBA", (360, 640), (0, 0, 0, 0))
+        img_r.paste((240, 20, 20, 255), [80, 260, 280, 380])
+        img_r.save(red_png)
+        img_g = Image.new("RGBA", (360, 640), (0, 0, 0, 0))
+        img_g.paste((20, 230, 20, 255), [80, 260, 280, 380])
+        img_g.save(green_png)
+
+        _apply_overlays_single_pass_concat(
+            base_mp4,
+            [],
+            [(red_png, 0.5, 1.3), (green_png, 1.7, 2.5)],
+            out_mp4,
+            tmp_dir=td,
+        )
+        self.assertTrue(out_mp4.exists())
+
+        def _sample_center_rgb(ts: float) -> tuple[int, int, int]:
+            jpg = td / f"probe_{ts:.2f}.png"
+            subprocess.run(
+                ["ffmpeg", "-y", "-ss", f"{ts:.2f}", "-i", str(out_mp4), "-frames:v", "1", str(jpg)],
+                check=True,
+                capture_output=True,
+                timeout=15,
+            )
+            return Image.open(jpg).convert("RGB").getpixel((180, 320))
+
+        rgb_01 = _sample_center_rgb(0.10)  # Nền tối trước overlay 1
+        rgb_09 = _sample_center_rgb(0.90)  # Overlay 1 ĐỎ
+        rgb_15 = _sample_center_rgb(1.50)  # Khoảng trống trong suốt giữa 2 overlay
+        rgb_21 = _sample_center_rgb(2.10)  # Overlay 2 XANH LÁ
+        rgb_28 = _sample_center_rgb(2.80)  # Nền tối sau overlay 2
+
+        self.assertLess(rgb_01[0], 40)
+        self.assertGreater(rgb_09[0], 180)
+        self.assertLess(rgb_09[1], 60)
+        self.assertLess(rgb_15[0], 40)
+        self.assertLess(rgb_15[1], 40)
+        self.assertGreater(rgb_21[1], 170)
+        self.assertLess(rgb_21[0], 60)
+        self.assertLess(rgb_28[1], 40)
+
 
 if __name__ == "__main__":
     unittest.main()

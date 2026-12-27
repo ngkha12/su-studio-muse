@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
+import time
 from typing import Any, Optional
 
 import httpx
@@ -162,12 +164,61 @@ def transcribe_audio(asr_mp3: Path, settings: DouyinSettings) -> tuple[list[dict
     return [], "none"
 
 
+def _call_gemini_json_with_retry(
+    url: str,
+    api_key: str,
+    prompt: str,
+    *,
+    timeout_sec: float = 90.0,
+    max_attempts: int = 3,
+) -> dict[str, Any]:
+    """Gọi Gemini generateContent JSON có retry backoff (chịu lỗi 429/5xx/cắt JSON) cho video dài."""
+    last_err: Optional[Exception] = None
+    for attempt in range(max_attempts):
+        try:
+            with httpx.Client(timeout=timeout_sec) as client:
+                resp = client.post(
+                    url,
+                    params={"key": api_key},
+                    json={
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {
+                            "temperature": 0.35,
+                            "maxOutputTokens": 8192,
+                            "responseMimeType": "application/json",
+                        },
+                    },
+                )
+                resp.raise_for_status()
+                body = resp.json()
+            raw_text = (
+                body.get("candidates", [{}])[0]
+                .get("content", {})
+                .get("parts", [{}])[0]
+                .get("text", "{}")
+            ).strip()
+            # Gỡ hàng rào markdown nếu model vô tình bọc ```json ... ```
+            if raw_text.startswith("```"):
+                raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.IGNORECASE | re.DOTALL).strip()
+            parsed = json.loads(raw_text)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception as exc:
+            last_err = exc
+            if attempt < max_attempts - 1:
+                time.sleep(1.5 * (2 ** attempt))
+                continue
+    raise RuntimeError(f"Gemini JSON thất bại sau {max_attempts} lần thử: {last_err}")
+
+
 def translate_and_compress_segments(
     segments_zh: list[dict[str, Any]],
     video_record: dict[str, Any],
     settings: DouyinSettings,
+    *,
+    batch_size: int = 55,
 ) -> dict[str, Any]:
-    """Dịch & nén độ dài câu Trung -> Việt tự nhiên chuẩn văn nói TikTok bằng Gemini API (free tier)."""
+    """Dịch & nén độ dài câu Trung -> Việt tự nhiên chuẩn văn nói TikTok bằng Gemini API (chia lô 55 câu/request cho video dài 15-30p!)."""
     if not segments_zh:
         return {
             "hook_vi": str(video_record.get("title") or "")[:90],
@@ -179,88 +230,119 @@ def translate_and_compress_segments(
         }
 
     if not settings.gemini_api_key:
-        # Không có GEMINI_API_KEY -> giữ nguyên text_zh để Muse AI tự dịch trực tiếp ở round cuối
-        fallback_segs = [
-            {**s, "text_vi": s["text_zh"]}
-            for s in segments_zh
-        ]
+        fallback_segs = [{**s, "text_vi": s["text_zh"]} for s in segments_zh]
         return {
             "hook_vi": segments_zh[0]["text_zh"][:90],
-            "summary_vi": "Chưa cấu hình GEMINI_API_KEY — Muse AI hãy dịch trực tiếp từ script_zh.srt.",
+            "summary_vi": "Chưa cấu hình GEMINI_API_KEY — hãy dịch trực tiếp từ script_zh.srt.",
             "caption_vi": str(video_record.get("title") or ""),
             "hashtags_vi": ["xuhuong"],
             "segments": fallback_segs,
             "translator": "passthrough",
         }
 
-    compact_input = [
-        {
-            "id": s["id"],
-            "start": s["start"],
-            "end": s["end"],
-            "max_words_vi": max(4, int(round((s["end"] - s["start"]) * 4.2))),
-            "text_zh": s["text_zh"],
-        }
-        for s in segments_zh
-    ]
-    prompt = (
-        "Bạn là biên kịch TikTok Việt Nam chuyên chuyển thể video Douyin.\n"
-        "Hãy dịch mảng segments tiếng Trung dưới đây sang tiếng Việt văn nói tự nhiên, bắt tai, KHÔNG dịch cứng.\n"
-        "QUY TẮC BẮT BUỘC:\n"
-        "1. Câu đầu tiên (hook 3 giây đầu) phải cực gọn và giữ chân người xem.\n"
-        "2. Mỗi câu dịch `text_vi` phải nén độ dài xấp xỉ `max_words_vi` từ để khi dubbing không bị nói gấp.\n"
-        "3. Giữ nguyên `id`, `start`, `end` của từng segment.\n"
-        "4. Trả về DUY NHẤT một JSON object hợp lệ (không bọc markdown) có các khóa:\n"
-        '   {"hook_vi": "...", "summary_vi": "...", "caption_vi": "...", "hashtags_vi": ["..."], '
-        '"segments": [{"id": 1, "start": 0.0, "end": 2.5, "text_vi": "..."}]}\n\n'
-        f"Tiêu đề gốc Douyin: {video_record.get('title', '')}\n"
-        f"Dữ liệu segments:\n{json.dumps(compact_input, ensure_ascii=False)}"
-    )
-
     url = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
         f"{settings.gemini_model}:generateContent"
     )
-    with httpx.Client(timeout=90.0) as client:
-        resp = client.post(
-            url,
-            params={"key": settings.gemini_api_key},
-            json={
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {
-                    "temperature": 0.4,
-                    "responseMimeType": "application/json",
-                },
-            },
-        )
-        resp.raise_for_status()
-        body = resp.json()
+    eff_batch = max(10, int(batch_size or 55))
+    batches = [segments_zh[i : i + eff_batch] for i in range(0, len(segments_zh), eff_batch)]
 
-    raw_text = (
-        body.get("candidates", [{}])[0]
-        .get("content", {})
-        .get("parts", [{}])[0]
-        .get("text", "{}")
-    )
-    parsed = json.loads(raw_text)
-    vi_by_id = {int(s["id"]): str(s.get("text_vi") or "").strip() for s in parsed.get("segments") or [] if "id" in s}
+    vi_by_id: dict[int, str] = {}
+    hook_vi = ""
+    summary_vi = ""
+    caption_vi = ""
+    hashtags_vi: list[str] = []
+    batch_errors: list[str] = []
+
+    def _translate_chunk(chunk: list[dict[str, Any]], *, include_meta: bool) -> dict[str, Any]:
+        compact = [
+            {
+                "id": s["id"],
+                "max_words_vi": max(4, int(round((float(s["end"]) - float(s["start"])) * 4.2))),
+                "text_zh": s["text_zh"],
+            }
+            for s in chunk
+        ]
+        if include_meta:
+            schema_desc = (
+                '{"hook_vi": "...", "summary_vi": "...", "caption_vi": "...", "hashtags_vi": ["..."], '
+                '"segments": [{"id": 1, "text_vi": "..."}]}'
+            )
+        else:
+            schema_desc = '{"segments": [{"id": 56, "text_vi": "..."}]}'
+
+        prompt = (
+            "Bạn là biên kịch TikTok Việt Nam chuyên chuyển thể video Douyin.\n"
+            "Hãy dịch mảng segments tiếng Trung dưới đây sang tiếng Việt văn nói tự nhiên, bắt tai, KHÔNG dịch cứng.\n"
+            "QUY TẮC BẮT BUỘC:\n"
+            "1. Câu mở đầu phải cực gọn và giữ chân người xem.\n"
+            "2. Mỗi câu dịch `text_vi` nén độ dài xấp xỉ `max_words_vi` từ để khi dubbing không bị nói gấp.\n"
+            "3. Giữ nguyên ĐÚNG `id` của từng segment và dịch ĐỦ 100% mọi câu trong mảng.\n"
+            f"4. Trả về DUY NHẤT một JSON object hợp lệ (không bọc markdown): {schema_desc}\n\n"
+            f"Tiêu đề gốc Douyin: {video_record.get('title', '')}\n"
+            f"Dữ liệu segments:\n{json.dumps(compact, ensure_ascii=False)}"
+        )
+        return _call_gemini_json_with_retry(url, settings.gemini_api_key, prompt)
+
+    for b_idx, batch in enumerate(batches):
+        include_meta = b_idx == 0
+        try:
+            parsed = _translate_chunk(batch, include_meta=include_meta)
+        except Exception as exc:
+            # Nếu 1 lô quá nặng/cắt JSON -> tự chẻ đôi lô đó thành 2 nửa nhỏ hơn trước khi chịu thua!
+            if len(batch) >= 16:
+                mid = len(batch) // 2
+                sub_ok = False
+                for sub_i, sub_chunk in enumerate((batch[:mid], batch[mid:])):
+                    try:
+                        sub_parsed = _translate_chunk(sub_chunk, include_meta=(include_meta and sub_i == 0))
+                        if include_meta and sub_i == 0:
+                            hook_vi = str(sub_parsed.get("hook_vi") or "")[:140]
+                            summary_vi = str(sub_parsed.get("summary_vi") or "")[:280]
+                            caption_vi = str(sub_parsed.get("caption_vi") or "")[:400]
+                            hashtags_vi = [str(t).lstrip("#") for t in (sub_parsed.get("hashtags_vi") or [])][:10]
+                        for item in sub_parsed.get("segments") or []:
+                            if isinstance(item, dict) and "id" in item and str(item.get("text_vi") or "").strip():
+                                vi_by_id[int(item["id"])] = str(item["text_vi"]).strip()
+                        sub_ok = True
+                    except Exception as sub_exc:
+                        batch_errors.append(f"batch_{b_idx}_{sub_i}: {str(sub_exc)[:120]}")
+                if sub_ok:
+                    continue
+            batch_errors.append(f"batch_{b_idx}: {str(exc)[:120]}")
+            continue
+
+        if include_meta:
+            hook_vi = str(parsed.get("hook_vi") or "")[:140]
+            summary_vi = str(parsed.get("summary_vi") or "")[:280]
+            caption_vi = str(parsed.get("caption_vi") or "")[:400]
+            hashtags_vi = [str(t).lstrip("#") for t in (parsed.get("hashtags_vi") or [])][:10]
+        for item in parsed.get("segments") or []:
+            if isinstance(item, dict) and "id" in item and str(item.get("text_vi") or "").strip():
+                vi_by_id[int(item["id"])] = str(item["text_vi"]).strip()
+
+        if b_idx + 1 < len(batches):
+            time.sleep(0.4)
+
     merged_segments = [
         {
             "id": s["id"],
             "start": s["start"],
             "end": s["end"],
             "text_zh": s["text_zh"],
-            "text_vi": vi_by_id.get(s["id"], s["text_zh"]),
+            "text_vi": vi_by_id.get(int(s["id"]), s["text_zh"]),
         }
         for s in segments_zh
     ]
     return {
-        "hook_vi": str(parsed.get("hook_vi") or "")[:140],
-        "summary_vi": str(parsed.get("summary_vi") or "")[:280],
-        "caption_vi": str(parsed.get("caption_vi") or "")[:400],
-        "hashtags_vi": [str(t).lstrip("#") for t in (parsed.get("hashtags_vi") or [])][:10],
+        "hook_vi": hook_vi or str(merged_segments[0]["text_vi"])[:140],
+        "summary_vi": summary_vi or str(video_record.get("title") or "")[:280],
+        "caption_vi": caption_vi or str(video_record.get("title") or "")[:400],
+        "hashtags_vi": hashtags_vi or ["xuhuong"],
         "segments": merged_segments,
         "translator": f"gemini:{settings.gemini_model}",
+        "translation_batches": len(batches),
+        "translation_errors": batch_errors,
     }
 
 
