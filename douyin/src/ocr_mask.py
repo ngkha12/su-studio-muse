@@ -20,9 +20,9 @@ DEFAULT_FONT_PATH = REPO_ROOT / "assets" / "fonts" / "BeVietnamPro-ExtraBold.ttf
 # Style mặc định của Textbox (biên tập viên / Muse AI chỉnh thoải mái toàn cục hoặc từng hộp trong edit_spec.json)
 DEFAULT_TEXTBOX_STYLE: dict[str, Any] = {
     "layout_mode": "row_by_row", # "row_by_row" (mỗi dòng chữ cháy 1 hộp riêng) | "block"
-    "bg_color": "#FFFFFF",       # Nền trắng mặc định
+    "bg_color": "#F9DD4A",       # Nền vàng nổi bật RGB(249, 221, 74) mặc định
     "bg_opacity": 1.0,           # 0.0 -> 1.0 (1.0 = che kín tuyệt đối chữ cháy bên dưới)
-    "text_color": "#111827",     # Chữ đen mặc định
+    "text_color": "#000000",     # Chữ đen thuần mặc định
     "border_radius_px": 14,      # Bo tròn góc gọn tự nhiên cho từng dòng
     "border_color": None,        # Tùy chọn màu viền (vd "#E2E8F0"), None = không viền
     "border_width": 0,

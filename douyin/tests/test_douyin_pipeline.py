@@ -457,9 +457,9 @@ class DouyinPipelineTest(unittest.TestCase):
             merge_textbox_style,
         )
 
-        # 1. Mặc định style: bo tròn nền trắng chữ đen, sát vách chữ
-        self.assertEqual(DEFAULT_TEXTBOX_STYLE["bg_color"], "#FFFFFF")
-        self.assertEqual(DEFAULT_TEXTBOX_STYLE["text_color"], "#111827")
+        # 1. Mặc định style: bo tròn nền vàng #F9DD4A (RGB 249,221,74) chữ đen thuần #000000, sát vách chữ
+        self.assertEqual(DEFAULT_TEXTBOX_STYLE["bg_color"], "#F9DD4A")
+        self.assertEqual(DEFAULT_TEXTBOX_STYLE["text_color"], "#000000")
         self.assertGreater(DEFAULT_TEXTBOX_STYLE["border_radius_px"], 0)
         custom = merge_textbox_style({"bg_color": "#000000", "text_color": "#FACC15", "pad_x": 4})
         self.assertEqual(custom["bg_color"], "#000000")
@@ -1677,8 +1677,8 @@ class DouyinPipelineTest(unittest.TestCase):
             # Lấy điểm trên mép nền trắng của pill ở y=1412 (cùng vùng hộp y=1400..1480, x=540)
             return sum(im.getpixel((540, 1410))) // 3
 
-        # Tại t=0.6s (đang đọc): hộp trắng phải HIỆN (> 200)
-        self.assertGreater(_probe_pill_brightness(0.60), 190)
+        # Tại t=0.6s (đang đọc): hộp vàng #F9DD4A phải HIỆN (độ sáng trung bình ~181 > 150)
+        self.assertGreater(_probe_pill_brightness(0.60), 150)
         # Tại t=3.5s (giọng đã đọc xong từ 1.5s): hộp trắng phải TẮT HẲN (< 40), KHÔNG kéo dài tới 5.5s!
         self.assertLess(_probe_pill_brightness(3.50), 40)
 
@@ -1744,6 +1744,61 @@ class DouyinPipelineTest(unittest.TestCase):
         self.assertLess(merged_segs[0]["end"], 7.0)  # Câu 1 đã được cắt gọn đuôi thừa!
         self.assertTrue(merged_segs[1].get("ocr_rescued"))
         self.assertIn("你徒手", merged_segs[1]["text_zh"])
+
+    def test_single_pass_alphamerge_blur_handles_50_spans_fast_and_yellow_defaults(self) -> None:
+        import subprocess
+        import time
+        from douyin.src.studio_editor import (
+            STUDIO_VOICE_PERSONAS,
+            _apply_selective_blur_spans,
+            build_default_edit_spec,
+        )
+
+        # 1. Kiểm tra default giọng & màu mới: chi_google_speed (pitch 1.30, speed 1.35) + nền vàng #F9DD4A chữ đen #000000
+        self.assertEqual(STUDIO_VOICE_PERSONAS["chi_google_speed"]["pitch_mult"], 1.30)
+        self.assertEqual(STUDIO_VOICE_PERSONAS["chi_google_speed"]["default_speed"], 1.35)
+
+        td = Path(self._tmp.name) / "fast_blur_50"
+        td.mkdir(parents=True, exist_ok=True)
+        src_mp4 = td / "source.mp4"
+        out_mp4 = td / "blurred.mp4"
+        subprocess.run(
+            [
+                "ffmpeg", "-y",
+                "-f", "lavfi", "-i", "testsrc2=s=360x640:d=5.0:r=30",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                str(src_mp4),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+        spec = build_default_edit_spec(bundle_dir=td, video_path=src_mp4, target_label="DY-YEL1")
+        self.assertEqual(spec["voice"]["mode"], "chi_google_speed")
+        self.assertEqual(spec["voice"]["speed"], 1.35)
+        self.assertEqual(spec["voice"]["pitch"], 1.30)
+        self.assertEqual(spec["ocr_mask"]["global_optimize"]["bg_color"], "#F9DD4A")
+        self.assertEqual(spec["ocr_mask"]["global_optimize"]["text_color"], "#000000")
+        self.assertEqual(spec["subtitles"]["bg_color"], "#F9DD4A")
+        self.assertEqual(spec["subtitles"]["text_color"], "#000000")
+
+        # 2. 50 blur spans nhảy Y liên tục chạy qua 1-pass alphamerge PHẢI xong trong vài giây (không timeout 600s!)
+        many_spans = [
+            {
+                "start": round(i * 0.09, 3),
+                "end": round(i * 0.09 + 0.07, 3),
+                "x": 40,
+                "y": 420 if i % 2 == 0 else 280,
+                "w": 280,
+                "h": 44,
+            }
+            for i in range(50)
+        ]
+        t0 = time.time()
+        _apply_selective_blur_spans(src_mp4, many_spans, out_mp4, out_w=360, out_h=640, blur_strength=14)
+        elapsed = time.time() - t0
+        self.assertTrue(out_mp4.exists())
+        self.assertLess(elapsed, 15.0)
 
 
 if __name__ == "__main__":

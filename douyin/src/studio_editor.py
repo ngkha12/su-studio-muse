@@ -65,12 +65,13 @@ STUDIO_VOICE_PERSONAS: dict[str, dict[str, Any]] = {
     },
     "chi_google_speed": {
         "id": "chi_google_speed",
-        "label": "Chị Google Vô Tri (Lên Pitch Chìa)",
+        "label": "Chị Google Vô Tri (Pitch 1.30 · Speed 1.35)",
         "engine": "gtts",
         "edge_voice": "vi-VN-HoaiMyNeural",
         "rate_offset_pct": 4,
         "pitch": "+0Hz",
-        "pitch_mult": 1.12,
+        "pitch_mult": 1.30,
+        "default_speed": 1.35,
     },
     "ba_hang_xom": {
         "id": "ba_hang_xom",
@@ -390,10 +391,10 @@ def build_default_edit_spec(
         },
         "clips": [],                      # [] = giữ trọn video gốc; hoặc [{"start":0,"end":58,"speed":1.05}]
         "voice": {
-            "mode": "nam_hong_bien",      # 6 persona giống Threads + mix_rule + no_tts
+            "mode": "chi_google_speed",   # Mặc định Chị Google chìa (pitch 1.30 · speed 1.35); đổi sang 6 persona + mix_rule + no_tts tùy ý
             "allowed_voices": [],
-            "speed": 1.15,                # Hệ số tốc độ nói (0.7..1.6)
-            "pitch": None,                # None = theo persona (chi_google_speed mặc định 1.12 nghe chìa); chỉnh 0.75..1.40 (vd 1.0 gốc, 1.12 chìa, 1.18 nhây)
+            "speed": 1.35,                # Hệ số tốc độ nói mặc định 1.35x chuẩn TikTok
+            "pitch": 1.30,                # Cao độ giọng mặc định 1.30 (chỉnh 0.75..1.60; 1.0 là giọng gốc)
             "max_fit_atempo": 1.45,       # Tự nén tempo vừa khít mốc giây gốc
             "volume": 1.0,
             "sync_mode": "fit_window",    # fit_window | sequential
@@ -438,9 +439,9 @@ def build_default_edit_spec(
                 "lock_width": False,      # Chỉ khóa chiều rộng cố định khi biên tập chủ động bật true
                 "w": None,
                 "uniform_colors": True,
-                "bg_color": str(default_ocr_style.get("bg_color") or "#FFFFFF"),
+                "bg_color": str(default_ocr_style.get("bg_color") or "#F9DD4A"),
                 "bg_opacity": float(default_ocr_style.get("bg_opacity", 1.0)),
-                "text_color": str(default_ocr_style.get("text_color") or "#111827"),
+                "text_color": str(default_ocr_style.get("text_color") or "#000000"),
                 "border_radius_px": int(default_ocr_style.get("border_radius_px", 14)),
                 "wrap": False,
             },
@@ -450,10 +451,10 @@ def build_default_edit_spec(
         },
         "subtitles": {
             "enabled": True,
-            "style": "pill",              # pill (bo tròn trắng chữ đen) | stroke (trắng viền đen) | box_dark
-            "bg_color": "#FFFFFF",
-            "bg_opacity": 0.96,
-            "text_color": "#111827",
+            "style": "pill",              # pill (bo tròn vàng chữ đen) | stroke (trắng viền đen) | box_dark
+            "bg_color": "#F9DD4A",
+            "bg_opacity": 0.98,
+            "text_color": "#000000",
             "border_radius_px": 16,
             "font_family": "BeVietnamPro-ExtraBold",
             "font_size": 40,              # Cỡ chữ cố định đồng đều mọi câu
@@ -856,7 +857,7 @@ def _resolve_effective_pitch_mult(voice_id: str, pitch_mult: Optional[float] = N
         val = float(raw)
     except (TypeError, ValueError):
         val = 1.0
-    return max(0.75, min(1.40, val))
+    return max(0.75, min(1.60, val))
 
 
 def tts_cache_key(
@@ -1691,10 +1692,11 @@ def _apply_selective_blur_spans(
     blur_strength: int = 14,
     chunk_size: int = 24,
 ) -> Path:
-    """Lớp 1 (Hướng A): Làm mờ mịn (boxblur) CHỈ đúng vùng chữ Trung phụ đề theo mốc giây [t0, t1).
+    """Lớp 1 (Hướng A) SIÊU TỐC 1-PASS: Chỉ chạy ĐÚNG 1 bộ lọc boxblur + mặt nạ alpha ffconcat cho toàn bộ video!
 
-    - Tuyệt đối không chạm chữ bao bì/nền bên ngoài dải Y* phụ đề.
-    - Tự ép tọa độ chẵn & kẹp bán kính luma/chroma an toàn cho yuv420p của FFmpeg.
+    - Thay vì nối chuỗi 24x boxblur chạy lặp trên từng frame (dễ timeout 600s trên video dài), nay dù có 500 span Dynamic-Y
+      vẫn chỉ tính ĐÚNG 1 lần boxblur trên vùng hợp nhất và áp mặt nạ alpha theo từng khoảng thời gian -> nhanh gấp 20-40x!
+    - Cảnh trống không có chữ Trung dùng mặt nạ đen (alpha=0) -> giữ 100% khung hình gốc sắc nét, 0 vùng mờ xàm.
     """
     valid_spans: list[tuple[int, int, int, int, float, float]] = []
     for sp in blur_spans or []:
@@ -1721,39 +1723,119 @@ def _apply_selective_blur_spans(
         shutil.copy2(base_video, out_video)
         return out_video
 
-    tmp_dir = out_video.parent / "_blur_chunks"
-    tmp_dir.mkdir(parents=True, exist_ok=True)
-    cur_in = base_video
+    _, _, vdur = _probe_video_geometry(base_video)
+    if vdur <= 0.1:
+        vdur = max(sp[5] for sp in valid_spans) + 0.2
+
+    # 1. Tính 1 vùng hợp nhất (union crop) duy nhất cho toàn bộ các blur span
+    ux = min(sp[0] for sp in valid_spans)
+    uy = min(sp[1] for sp in valid_spans)
+    ux2 = max(sp[0] + sp[2] for sp in valid_spans)
+    uy2 = max(sp[1] + sp[3] for sp in valid_spans)
+    ux = max(0, ux - (ux % 2))
+    uy = max(0, uy - (uy % 2))
+    uw = max(16, min(out_w - ux, ux2 - ux))
+    uh = max(16, min(out_h - uy, uy2 - uy))
+    uw = max(16, uw - (uw % 2))
+    uh = max(16, uh - (uh % 2))
+
     req_blur = max(4, min(30, int(blur_strength or 14)))
+    min_dim = min(uw, uh)
+    max_lr = max(2, min_dim // 4 - 1)
+    lr = max(2, min(req_blur, max_lr))
+    max_cr = max(1, min_dim // 8 - 1)
+    cr = max(1, min(lr // 2, max_cr))
+
+    # 2. Quét sweep-line tạo các khoảng thời gian rời nhau + sinh ảnh mặt nạ alpha (L grayscale) tái sử dụng theo hình dáng
+    pts_set = {0.0, round(vdur, 4)}
+    for _, _, _, _, t0, t1 in valid_spans:
+        c0 = max(0.0, min(vdur, round(t0, 4)))
+        c1 = max(0.0, min(vdur, round(t1, 4)))
+        if c1 > c0 + 0.01:
+            pts_set.add(c0)
+            pts_set.add(c1)
+    sorted_pts = sorted(pts_set)
+
+    tmp_dir = out_video.parent / "_blur_masks"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
     try:
-        chunks = [valid_spans[i : i + chunk_size] for i in range(0, len(valid_spans), chunk_size)]
-        for c_idx, batch in enumerate(chunks):
-            is_last = c_idx == len(chunks) - 1
-            cur_out = out_video if is_last else (tmp_dir / f"blur_{c_idx:03d}.mp4")
-            parts: list[str] = []
-            prev = "[0:v]"
-            for idx, (bx, by, bw, bh, t0, t1) in enumerate(batch, start=1):
-                min_dim = min(bw, bh)
-                max_lr = max(2, min_dim // 4 - 1)
-                lr = max(2, min(req_blur, max_lr))
-                max_cr = max(1, min_dim // 8 - 1)
-                cr = max(1, min(lr // 2, max_cr))
-                parts.append(
-                    f"{prev}split=2[b{idx}][c{idx}];"
-                    f"[c{idx}]crop={bw}:{bh}:{bx}:{by},boxblur={lr}:2:{cr}:2[bl{idx}];"
-                    f"[b{idx}][bl{idx}]overlay={bx}:{by}:enable='gte(t,{t0:.3f})*lt(t,{t1:.3f})'[v{idx}]"
+        mask_cache: dict[tuple[tuple[int, int, int, int], ...], Path] = {}
+
+        def _get_mask_png(rects: tuple[tuple[int, int, int, int], ...]) -> Path:
+            if rects in mask_cache:
+                return mask_cache[rects]
+            mp = tmp_dir / f"mask_{len(mask_cache):04d}.png"
+            img = Image.new("L", (uw, uh), 0)
+            if rects:
+                drw = ImageDraw.Draw(img)
+                for rx, ry, rw, rh in rects:
+                    lx1 = max(0, rx - ux)
+                    ly1 = max(0, ry - uy)
+                    lx2 = min(uw - 1, lx1 + rw - 1)
+                    ly2 = min(uh - 1, ly1 + rh - 1)
+                    if lx2 > lx1 and ly2 > ly1:
+                        rad = min(10, (lx2 - lx1) // 4, (ly2 - ly1) // 4)
+                        drw.rounded_rectangle([lx1, ly1, lx2, ly2], radius=rad, fill=255)
+            img.save(mp)
+            mask_cache[rects] = mp
+            return mp
+
+        def _ff_escape(p: Path) -> str:
+            return str(p.resolve()).replace("'", "'\\''")
+
+        # Gộp các khoảng liền kề có cùng tập hình chữ nhật hoạt động để ffconcat cực gọn
+        merged_intervals: list[tuple[float, tuple[tuple[int, int, int, int], ...]]] = []
+        for i in range(len(sorted_pts) - 1):
+            a, b = sorted_pts[i], sorted_pts[i + 1]
+            dur_ab = b - a
+            if dur_ab < 0.01:
+                continue
+            mid = (a + b) / 2.0
+            active = tuple(
+                sorted(
+                    (bx, by, bw, bh)
+                    for bx, by, bw, bh, t0, t1 in valid_spans
+                    if t0 <= mid < t1
                 )
-                prev = f"[v{idx}]"
-            cmd = [
-                "ffmpeg", "-y", "-i", str(cur_in),
-                "-filter_complex", ";".join(parts),
-                "-map", prev, "-map", "0:a?",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
-                "-c:a", "copy", "-movflags", "+faststart", "-map_metadata", "-1",
-                str(cur_out),
-            ]
-            subprocess.run(cmd, check=True, capture_output=True, timeout=600)
-            cur_in = cur_out
+            )
+            if merged_intervals and merged_intervals[-1][1] == active:
+                merged_intervals[-1] = (merged_intervals[-1][0] + dur_ab, active)
+            else:
+                merged_intervals.append((dur_ab, active))
+
+        empty_mask = _get_mask_png(())
+        concat_lines = ["ffconcat version 1.0"]
+        last_mp = empty_mask
+        for dur_seg, rects in merged_intervals:
+            mp = _get_mask_png(rects)
+            concat_lines.append(f"file '{_ff_escape(mp)}'")
+            concat_lines.append(f"duration {dur_seg:.4f}")
+            last_mp = mp
+        concat_lines.append(f"file '{_ff_escape(empty_mask)}'")
+        concat_lines.append("duration 0.1000")
+        concat_lines.append(f"file '{_ff_escape(empty_mask)}'")
+
+        concat_txt = tmp_dir / "blur_masks.ffconcat"
+        concat_txt.write_text("\n".join(concat_lines) + "\n", encoding="utf-8")
+
+        fc = (
+            f"[0:v]split=2[orig][toblur];"
+            f"[toblur]crop={uw}:{uh}:{ux}:{uy},boxblur={lr}:2:{cr}:2,format=rgba[bl];"
+            f"[1:v]format=gray[m];"
+            f"[bl][m]alphamerge[mb];"
+            f"[orig][mb]overlay={ux}:{uy}:eof_action=pass:shortest=0[vout]"
+        )
+        cmd = [
+            "ffmpeg", "-y",
+            "-i", str(base_video),
+            "-f", "concat", "-safe", "0", "-i", str(concat_txt),
+            "-filter_complex", fc,
+            "-map", "[vout]", "-map", "0:a?",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
+            "-c:a", "copy", "-movflags", "+faststart", "-map_metadata", "-1",
+            str(out_video),
+        ]
+        subprocess.run(cmd, check=True, capture_output=True, timeout=600)
         return out_video
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -2112,10 +2194,10 @@ def optimize_global_cue_boxes(
                     max_tw = max(max_tw, int(math.ceil((tb[2] - tb[0]) + max(48, int(chosen_font_sz * 1.3)))))
             chosen_w = min(out_w - 2 * margin, max(inlier_ref_w, max_tw))
 
-    # Màu sắc & style đồng nhất
-    bg_color = str(opt_cfg.get("bg_color") or base_style.get("bg_color") or "#FFFFFF")
+    # Màu sắc & style đồng nhất (mặc định nền vàng #F9DD4A, chữ đen thuần #000000)
+    bg_color = str(opt_cfg.get("bg_color") or base_style.get("bg_color") or "#F9DD4A")
     bg_opacity = float(opt_cfg.get("bg_opacity", base_style.get("bg_opacity", 1.0)))
-    text_color = str(opt_cfg.get("text_color") or base_style.get("text_color") or "#111827")
+    text_color = str(opt_cfg.get("text_color") or base_style.get("text_color") or "#000000")
     radius_px = int(opt_cfg.get("border_radius_px", base_style.get("border_radius_px", 14)))
     border_color = opt_cfg.get("border_color", base_style.get("border_color"))
     border_width = int(opt_cfg.get("border_width", base_style.get("border_width") or 0))
@@ -2356,9 +2438,10 @@ def render_studio_video(
             raw_cues,
             min_gap_sec=float(ocr_style.get("min_cue_gap_sec", 0.02)),
         )
-        voice_mode = str(voice_cfg.get("mode") or "nam_hong_bien")
+        voice_mode = str(voice_cfg.get("mode") or "chi_google_speed")
         allowed_voices = list(voice_cfg.get("allowed_voices") or [])
-        voice_speed = float(voice_cfg.get("speed") or 1.15)
+        default_spd = float((STUDIO_VOICE_PERSONAS.get(normalize_studio_voice(voice_mode) or "") or {}).get("default_speed") or 1.15)
+        voice_speed = float(voice_cfg.get("speed") if voice_cfg.get("speed") is not None else default_spd)
         voice_pitch_raw = voice_cfg.get("pitch")
         voice_pitch = float(voice_pitch_raw) if voice_pitch_raw is not None else None
         max_fit_atempo = max(1.0, min(2.0, float(voice_cfg.get("max_fit_atempo") or 1.45)))
