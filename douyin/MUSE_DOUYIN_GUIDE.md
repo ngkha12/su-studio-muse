@@ -367,7 +367,7 @@ Phòng Studio Edit nhận 1 file **`edit_spec.json`** duy nhất và xuất ra *
 | Cờ CLI | Tác dụng |
 |---|---|
 | `--spec <path>` | Chỉ định file `edit_spec.json` cụ thể |
-| `--out <path>` / `--out-dir <folder>` | Chỉ định file `.mp4` hoặc thư mục đích lưu video thành phẩm (hoặc cài cố định 1 lần bằng `DOUYIN_OUTPUT_DIR=/duong/dan/folder` trong `douyin/.env`) |
+| `--out <path>` / `--out-dir <folder>` | Chỉ định file `.mp4` hoặc thư mục gốc lưu video — tự động chia vào `<Kênh TikTok>/<Kênh Douyin>/` (`Thèm Là Ăn`, `Xem Là Cuốn`, `Xóm Bốn Chân`; bản test vào `_tests/`). Cài cố định 1 lần bằng `DOUYIN_OUTPUT_DIR=/duong/dan/folder` trong `douyin/.env` (thêm `--flat-output` nếu muốn lưu phẳng) |
 | `--voice <id>` | Đổi nhanh giọng đọc (`nam_hong_bien`, `nu_ke_chuyen`, `khua_tau_hai`, `ba_hang_xom`, `ong_chu_tram_cam`, `chi_google_speed`, `mix_rule`, `no_tts`) |
 | `--bgm <track>` | Trộn thêm nhạc từ `assets/bgm/` |
 | `--speed <float>` | Chỉnh nhanh tốc độ video (vd `1.08`) |

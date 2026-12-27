@@ -1006,6 +1006,15 @@ def cmd_studio_render(args: argparse.Namespace, settings: DouyinSettings, overri
             ts_cfg["duration"] = 15
         spec["test_slice"] = ts_cfg
 
+    # Đọc meta.json trong bundle để luôn nhận diện được kênh & category ngay cả khi chạy offline từ thư mục local
+    bundle_meta: dict[str, Any] = {}
+    meta_file = bundle_dir / "meta.json"
+    if meta_file.exists():
+        try:
+            bundle_meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        except Exception:
+            bundle_meta = {}
+
     is_test_slice = bool((spec.get("test_slice") or {}).get("enabled")) or (
         (spec.get("test_slice") or {}).get("duration") is not None
         or (spec.get("test_slice") or {}).get("end") is not None
@@ -1018,19 +1027,34 @@ def cmd_studio_render(args: argparse.Namespace, settings: DouyinSettings, overri
     else:
         default_filename = f"{label}_final.mp4"
 
+    flat_output = bool(getattr(args, "flat_output", False))
+    route_info: Optional[dict[str, Optional[str]]] = None
     if args.out:
         raw_out = str(args.out).strip()
         p_out = Path(raw_out).expanduser()
         if raw_out.endswith(("/", os.sep)) or p_out.is_dir() or p_out.suffix.lower() != ".mp4":
-            out_mp4 = p_out / default_filename
+            if flat_output:
+                out_mp4 = p_out / default_filename
+            else:
+                routed_dir, route_info = settings.resolve_categorized_output_dir(
+                    base_dir=p_out, record=rec, meta=bundle_meta, is_test_slice=is_test_slice
+                )
+                out_mp4 = routed_dir / default_filename
         else:
             out_mp4 = p_out
-    elif getattr(args, "out_dir", None):
-        out_mp4 = Path(str(args.out_dir)).expanduser() / default_filename
-    elif overrides.get("output_dir"):
-        out_mp4 = Path(str(overrides["output_dir"])).expanduser() / default_filename
     else:
-        out_mp4 = settings.done_dir / default_filename
+        base_out_dir: Optional[Path] = None
+        if getattr(args, "out_dir", None):
+            base_out_dir = Path(str(args.out_dir)).expanduser()
+        elif overrides.get("output_dir"):
+            base_out_dir = Path(str(overrides["output_dir"])).expanduser()
+        if flat_output:
+            out_mp4 = (base_out_dir or settings.done_dir) / default_filename
+        else:
+            routed_dir, route_info = settings.resolve_categorized_output_dir(
+                base_dir=base_out_dir, record=rec, meta=bundle_meta, is_test_slice=is_test_slice
+            )
+            out_mp4 = routed_dir / default_filename
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     manifest = render_studio_video(
         spec,
@@ -1040,6 +1064,8 @@ def cmd_studio_render(args: argparse.Namespace, settings: DouyinSettings, overri
         gemini_model=settings.gemini_model,
     )
     manifest["spec_path"] = str(spec_path)
+    if route_info is not None:
+        manifest["output_routing"] = route_info
 
     # KHÔNG tự động ép status='preview_sent' khi render (tránh sai lệch nếu bản dựng nháp/lỗi).
     # Muse AI chủ động chạy `cli.py mark-rendered <DY-CODE>` sau khi kiểm tra thành phẩm đạt chuẩn!
@@ -1315,8 +1341,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_sr = sub.add_parser("studio-render", help="Phòng Studio Edit: dựng video thành phẩm 1080x1920 từ edit_spec.json")
     p_sr.add_argument("target", help="Mã DY-XXXXXX, thư mục bundle hoặc file .mp4")
     p_sr.add_argument("--spec", default=None, help="Đường dẫn edit_spec.json tùy chỉnh")
-    p_sr.add_argument("--out", default=None, help="Đường dẫn file _final.mp4 hoặc thư mục lưu thành phẩm")
-    p_sr.add_argument("--out-dir", default=None, help="Thư mục cục bộ lưu video thành phẩm (ghi đè DOUYIN_OUTPUT_DIR cho lượt chạy này)")
+    p_sr.add_argument("--out", default=None, help="Đường dẫn file _final.mp4 hoặc thư mục gốc lưu thành phẩm")
+    p_sr.add_argument("--out-dir", default=None, help="Thư mục gốc cục bộ lưu video (tự động phân vào <Kênh TikTok>/<Kênh Douyin>/)")
+    p_sr.add_argument("--flat-output", action="store_true", help="Lưu phẳng trực tiếp vào thư mục đích, không chia subfolder theo kênh")
     p_sr.add_argument("--voice", default=None, help="Ghi đè nhanh giọng đọc (nam_hong_bien, nu_ke_chuyen, chi_google_speed, ba_hang_xom, khua_tau_hai, ong_chu_tram_cam, mix_rule, no_tts)")
     p_sr.add_argument("--bgm", default=None, help="Trộn thêm nhạc nền từ assets/bgm/ (vd wii_shop_chill_story)")
     p_sr.add_argument("--speed", type=float, default=None, help="Tốc độ video (vd 1.08)")

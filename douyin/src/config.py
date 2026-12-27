@@ -6,6 +6,7 @@ import copy
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
+import re
 from typing import Any, Optional
 
 from dotenv import load_dotenv
@@ -125,6 +126,122 @@ class DouyinSettings:
     def done_dir(self) -> Path:
         """Thư mục đích mặc định lưu video thành phẩm (ưu tiên DOUYIN_OUTPUT_DIR nếu đã đặt trong .env)."""
         return self.output_dir if self.output_dir is not None else (self.workspace_dir / "done")
+
+    @staticmethod
+    def _sanitize_folder_name(raw: str, fallback: str = "Khác") -> str:
+        cleaned = re.sub(r'[\\/:*?"<>|]+', " - ", str(raw or "")).strip(" .")
+        cleaned = re.sub(r"\s+", " ", cleaned)
+        return cleaned or fallback
+
+    def match_channel_config(
+        self,
+        *,
+        sec_user_id: Optional[str] = None,
+        author_name: Optional[str] = None,
+        source_query: Optional[str] = None,
+    ) -> Optional[dict[str, Any]]:
+        """Tìm kênh tương ứng trong seed_channels.yaml theo sec_user_id, tên kênh Trung/Việt hoặc query."""
+        uid_q = str(sec_user_id or "").strip()
+        name_q = str(author_name or "").strip().lower()
+        src_q = str(source_query or "").strip()
+        src_ql = src_q.lower()
+        channels = list(self.channels_cfg.get("channels") or [])
+
+        # Ưu tiên 1: Khớp chính xác sec_user_id
+        for ch in channels:
+            ch_uid = str(ch.get("sec_user_id") or "").strip()
+            if ch_uid and (ch_uid == uid_q or ch_uid == src_q):
+                return ch
+        # Ưu tiên 2: Khớp tên kênh tiếng Trung / tiếng Việt / query
+        for ch in channels:
+            cands = {
+                str(ch.get("name") or "").strip().lower(),
+                str(ch.get("name_vi") or "").strip().lower(),
+                str(ch.get("folder_name") or "").strip().lower(),
+                str(ch.get("query") or "").strip().lower(),
+            }
+            cands.discard("")
+            if (name_q and name_q in cands) or (src_ql and src_ql in cands):
+                return ch
+        # Ưu tiên 3: Khớp gần đúng (tên kênh đổi đuôi ngày livestream như 小李...)
+        for ch in channels:
+            ch_name = str(ch.get("name") or "").strip().lower()
+            ch_q = str(ch.get("query") or "").strip().lower()
+            if name_q and ((ch_name and (name_q in ch_name or ch_name in name_q)) or (ch_q and ch_q in name_q)):
+                return ch
+        return None
+
+    def resolve_categorized_output_dir(
+        self,
+        *,
+        base_dir: Optional[Path] = None,
+        record: Optional[dict[str, Any]] = None,
+        meta: Optional[dict[str, Any]] = None,
+        is_test_slice: bool = False,
+    ) -> tuple[Path, dict[str, Optional[str]]]:
+        """Tự động định tuyến đường dẫn lưu video theo chuẩn `<base_dir>/<Kênh TikTok>/<Kênh Douyin>/`.
+
+        - `food`     -> `Thèm Là Ăn/<channel>/`
+        - `life_aff` -> `Xem Là Cuốn/<channel>/`
+        - `pets`     -> `Xóm Bốn Chân/<channel>/`
+        - Bản test (`--test-start`/`--test-duration`) đi vào `<base_dir>/_tests/` để giữ 3 thư mục đăng kênh sạch 100%!
+        """
+        root = Path(base_dir).expanduser() if base_dir is not None else self.done_dir
+        if is_test_slice:
+            return root / "_tests", {"cluster": None, "category_folder": "_tests", "channel_folder": None}
+
+        rec = record or {}
+        mt = meta or {}
+        ch = self.match_channel_config(
+            sec_user_id=rec.get("author_sec_uid") or mt.get("author_sec_uid"),
+            author_name=rec.get("author_name") or mt.get("author_name"),
+            source_query=rec.get("source_query") or mt.get("source_query"),
+        )
+        clusters = self.channels_cfg.get("clusters") or {}
+        if ch:
+            cluster_id = str(ch.get("cluster") or "").strip()
+            cl_cfg = clusters.get(cluster_id) if isinstance(clusters.get(cluster_id), dict) else {}
+            cat_folder = self._sanitize_folder_name(
+                str(cl_cfg.get("folder_name") or cl_cfg.get("tiktok_channel") or cl_cfg.get("label") or cluster_id or "Khác")
+            )
+            ch_folder = self._sanitize_folder_name(
+                str(ch.get("folder_name") or ch.get("name_vi") or ch.get("name") or "Khác")
+            )
+            return root / cat_folder / ch_folder, {
+                "cluster": cluster_id,
+                "category_folder": cat_folder,
+                "channel_folder": ch_folder,
+            }
+
+        fallback_author = self._sanitize_folder_name(
+            str(rec.get("author_name") or mt.get("author_name") or "Chưa phân loại")
+        )
+        return root / "Khác" / fallback_author, {
+            "cluster": None,
+            "category_folder": "Khác",
+            "channel_folder": fallback_author,
+        }
+
+    def ensure_output_tree(self, base_dir: Optional[Path] = None) -> list[str]:
+        """Khởi tạo sẵn cây thư mục 3 kênh TikTok + 15 subfolder kênh Douyin trên local storage."""
+        root = Path(base_dir).expanduser() if base_dir is not None else self.done_dir
+        clusters = self.channels_cfg.get("clusters") or {}
+        created: list[str] = []
+        for ch in self.channels_cfg.get("channels") or []:
+            if not ch.get("active", True):
+                continue
+            cluster_id = str(ch.get("cluster") or "").strip()
+            cl_cfg = clusters.get(cluster_id) if isinstance(clusters.get(cluster_id), dict) else {}
+            cat_folder = self._sanitize_folder_name(
+                str(cl_cfg.get("folder_name") or cl_cfg.get("tiktok_channel") or cl_cfg.get("label") or cluster_id)
+            )
+            ch_folder = self._sanitize_folder_name(
+                str(ch.get("folder_name") or ch.get("name_vi") or ch.get("name") or "")
+            )
+            p = root / cat_folder / ch_folder
+            p.mkdir(parents=True, exist_ok=True)
+            created.append(str(p))
+        return created
 
     def ensure_dirs(self) -> None:
         """Tạo sẵn các thư mục làm việc cục bộ."""

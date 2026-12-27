@@ -1454,6 +1454,50 @@ class DouyinPipelineTest(unittest.TestCase):
         self.assertGreaterEqual(manifest["visual_cues_split"]["rendered_chunks"], 4)
         self.assertEqual(manifest["global_optimize"]["font_size"], 42)
 
+    def test_auto_categorized_output_routing_for_3_tiktok_channels(self) -> None:
+        base = Path(self._tmp.name) / "douyin_videos"
+
+        # 1. food -> Thèm Là Ăn/<channel>
+        p_food, r_food = self.settings.resolve_categorized_output_dir(
+            base_dir=base,
+            record={"author_sec_uid": "MS4wLjABAAAApy23ILptIoMAxohEQHXfXqNfQfpACWw77BwB5xAu6X0", "author_name": "小李26号早上9点家乡红薯粉条年货节"},
+        )
+        self.assertEqual(p_food, base / "Thèm Là Ăn" / "Tiểu Lý - Chợ thị trấn")
+        self.assertEqual(r_food["category_folder"], "Thèm Là Ăn")
+        self.assertEqual(r_food["channel_folder"], "Tiểu Lý - Chợ thị trấn")
+
+        # 2. pets -> Xóm Bốn Chân/<channel>
+        p_pets, r_pets = self.settings.resolve_categorized_output_dir(
+            base_dir=base,
+            meta={"author_name": "乡野小狗狗"},
+        )
+        self.assertEqual(p_pets, base / "Xóm Bốn Chân" / "Cún Con Đồng Quê")
+        self.assertEqual(r_pets["cluster"], "pets")
+
+        # 3. life_aff -> Xem Là Cuốn/<channel>
+        p_life, r_life = self.settings.resolve_categorized_output_dir(
+            base_dir=base,
+            record={"author_name": "马俐管家·成都总部"},
+        )
+        self.assertEqual(p_life, base / "Xem Là Cuốn" / "Quản Gia Mã Lỵ - Dọn nhà")
+        self.assertEqual(r_life["cluster"], "life_aff")
+
+        # 4. Bản test slice tự vào _tests/ để không làm bẩn 3 thư mục đăng kênh!
+        p_test, r_test = self.settings.resolve_categorized_output_dir(
+            base_dir=base,
+            record={"author_name": "乡野小狗狗"},
+            is_test_slice=True,
+        )
+        self.assertEqual(p_test, base / "_tests")
+        self.assertEqual(r_test["category_folder"], "_tests")
+
+        # 5. Khởi tạo đủ 15 subfolder trong 3 thư mục kênh TikTok
+        created = self.settings.ensure_output_tree(base)
+        self.assertEqual(len(created), 15)
+        self.assertTrue((base / "Thèm Là Ăn" / "Tiểu La - Cổng trường").is_dir())
+        self.assertTrue((base / "Xóm Bốn Chân" / "Đoàn Tử Vị Sữa Chua").is_dir())
+        self.assertTrue((base / "Xem Là Cuốn" / "Lão Ba Bình Trắc - Test đồ").is_dir())
+
 
 if __name__ == "__main__":
     unittest.main()
