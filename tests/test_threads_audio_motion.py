@@ -1,0 +1,412 @@
+"""Kiểm thử ducking BGM chuỗi preview ảnh, fade in/out BGM đầu-cuối video và motion-out card cuối."""
+
+from __future__ import annotations
+
+import array
+import math
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+import wave
+
+from PIL import Image
+
+from backend import cli_pipeline as cli, renderer
+from backend.card_animator import (
+    _render_stack_exit_frame,
+    build_attachment_pop_segments,
+    build_card_stack_segments,
+)
+from backend.config import FFMPEG_BIN, JOBS_DIR, OUTPUTS_DIR
+from backend.models import AttachedImage, MediaSpec, RenderConfig, StoryCard, StoryboardProject
+from backend.renderer import (
+    NUM_CHANNELS,
+    SAMPLE_RATE,
+    BgmDuckWindow,
+    _append_or_merge_bgm_window,
+    _extract_standard_wav,
+    _mix_wav_into_buffer,
+    render_storyboard_video,
+)
+
+
+def _rms_slice(samples: array.array, start_sec: float, end_sec: float) -> float:
+    i0 = max(0, int(round(start_sec * SAMPLE_RATE)) * NUM_CHANNELS)
+    i1 = min(len(samples), int(round(end_sec * SAMPLE_RATE)) * NUM_CHANNELS)
+    if i1 <= i0:
+        return 0.0
+    total = 0.0
+    for s in samples[i0:i1]:
+        total += float(s) * float(s)
+    return math.sqrt(total / (i1 - i0))
+
+
+def _write_constant_tone_wav(path: Path, duration_sec: float, amplitude: int = 16000, freq: float = 440.0) -> None:
+    n_frames = int(round(duration_sec * SAMPLE_RATE))
+    buf = array.array("h", [0]) * (n_frames * NUM_CHANNELS)
+    for k in range(n_frames):
+        val = int(round(amplitude * math.sin(2.0 * math.pi * freq * (k / SAMPLE_RATE))))
+        buf[k * 2] = val
+        buf[k * 2 + 1] = val
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(NUM_CHANNELS)
+        wf.setsampwidth(2)
+        wf.setframerate(SAMPLE_RATE)
+        wf.writeframes(buf.tobytes())
+
+
+def _read_wav_samples(path: Path) -> array.array:
+    with wave.open(str(path), "rb") as wf:
+        raw = wf.readframes(wf.getnframes())
+    arr = array.array("h")
+    arr.frombytes(raw)
+    return arr
+
+
+class ThreadsBgmAndMotionTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        JOBS_DIR.mkdir(exist_ok=True, parents=True)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=JOBS_DIR)))
+
+    def test_bgm_fade_in_and_fade_out_seconds(self):
+        src_wav = self.root / "tone.wav"
+        _write_constant_tone_wav(src_wav, duration_sec=8.0, amplitude=20000)
+
+        out_faded = self.root / "faded.wav"
+        ok = _extract_standard_wav(
+            src_wav,
+            out_faded,
+            bgm_total_dur=6.0,
+            bgm_start_sec=0.0,
+            bgm_fade_in_sec=1.5,
+            bgm_fade_out_sec=2.0,
+        )
+        self.assertTrue(ok)
+        samples = _read_wav_samples(out_faded)
+        rms_start = _rms_slice(samples, 0.0, 0.25)
+        rms_mid_in = _rms_slice(samples, 0.6, 0.9)
+        rms_peak = _rms_slice(samples, 2.0, 3.5)
+        rms_mid_out = _rms_slice(samples, 4.8, 5.2)
+        rms_end = _rms_slice(samples, 5.75, 6.0)
+
+        self.assertLess(rms_start, rms_mid_in)
+        self.assertLess(rms_mid_in, rms_peak * 0.9)
+        self.assertGreater(rms_peak, 12000)
+        self.assertLess(rms_end, rms_mid_out)
+        self.assertLess(rms_mid_out, rms_peak * 0.9)
+
+        # Đặt 0 giây tắt cả fade in và fade out
+        out_flat = self.root / "flat.wav"
+        ok_flat = _extract_standard_wav(
+            src_wav,
+            out_flat,
+            bgm_total_dur=4.0,
+            bgm_fade_in_sec=0.0,
+            bgm_fade_out_sec=0.0,
+        )
+        self.assertTrue(ok_flat)
+        flat_samples = _read_wav_samples(out_flat)
+        self.assertAlmostEqual(_rms_slice(flat_samples, 0.05, 0.35), _rms_slice(flat_samples, 1.5, 2.5), delta=400)
+        self.assertAlmostEqual(_rms_slice(flat_samples, 3.65, 3.95), _rms_slice(flat_samples, 1.5, 2.5), delta=400)
+
+        # Tổng fade_in + fade_out vượt tổng thời lượng vẫn không lỗi
+        out_short = self.root / "short.wav"
+        self.assertTrue(
+            _extract_standard_wav(
+                src_wav,
+                out_short,
+                bgm_total_dur=2.0,
+                bgm_fade_in_sec=3.0,
+                bgm_fade_out_sec=3.0,
+            )
+        )
+
+    def test_image_preview_chain_merges_and_ducks_smoothly(self):
+        windows: list[BgmDuckWindow] = []
+        # 3 ảnh preview liên tiếp cách nhau 0.08s, cùng mức duck 0.03 -> phải gộp thành 1 cửa sổ duy nhất
+        _append_or_merge_bgm_window(windows, BgmDuckWindow(2.00, 4.00, 0.03, 0.30, 0.35))
+        _append_or_merge_bgm_window(windows, BgmDuckWindow(4.08, 6.08, 0.03, 0.30, 0.35))
+        _append_or_merge_bgm_window(windows, BgmDuckWindow(6.16, 8.16, 0.03, 0.30, 0.35))
+        # Chuỗi khác ở thẻ sau (cách xa > 0.15s) phải tách thành cửa sổ riêng
+        _append_or_merge_bgm_window(windows, BgmDuckWindow(10.00, 11.50, 0.0, 0.30, 0.35))
+        self.assertEqual(len(windows), 2)
+        self.assertAlmostEqual(windows[0].start_sec, 2.00)
+        self.assertAlmostEqual(windows[0].end_sec, 8.16)
+        self.assertAlmostEqual(windows[1].start_sec, 10.00)
+        self.assertAlmostEqual(windows[1].volume, 0.0)
+
+        tone_wav = self.root / "bgm.wav"
+        _write_constant_tone_wav(tone_wav, duration_sec=13.0, amplitude=20000)
+        master = array.array("h", [0]) * (int(13.0 * SAMPLE_RATE) * NUM_CHANNELS)
+        _mix_wav_into_buffer(master, tone_wav, 0.0, volume=0.20, max_dur=13.0, windows=windows)
+
+        rms_normal = _rms_slice(master, 0.5, 1.5)
+        rms_fade_down = _rms_slice(master, 2.08, 2.22)
+        rms_duck_mid = _rms_slice(master, 3.0, 3.5)
+        # Khe nối giữa ảnh 1 và ảnh 2 (4.00..4.08) phải giữ nguyên mức duck, KHÔNG vọt lên mức gốc
+        rms_between_imgs = _rms_slice(master, 3.98, 4.10)
+        rms_fade_up = _rms_slice(master, 7.90, 8.08)
+        rms_after = _rms_slice(master, 8.5, 9.5)
+        # Mức duck = 0.0 ở cửa sổ 2 phải im lặng hoàn toàn ở đoạn giữa
+        rms_muted = _rms_slice(master, 10.45, 11.05)
+
+        self.assertGreater(rms_normal, 2400)
+        self.assertLess(rms_duck_mid, rms_fade_down)
+        self.assertLess(rms_fade_down, rms_normal)
+        self.assertAlmostEqual(rms_between_imgs, rms_duck_mid, delta=50)
+        self.assertLess(rms_duck_mid, rms_fade_up)
+        self.assertLess(rms_fade_up, rms_after)
+        self.assertAlmostEqual(rms_after, rms_normal, delta=50)
+        self.assertLess(rms_muted, 5.0)
+
+    def test_cli_payload_parses_fade_and_image_bgm_volume(self):
+        args = cli.build_parser().parse_args([])
+        cfg = cli.build_render_config_from_payload(
+            {"bgm_fade_in_sec": 1.2, "bgm_fade_out_sec": 3.5},
+            "mix_rule",
+            [],
+            None,
+            5.4,
+            args,
+        )
+        self.assertAlmostEqual(cfg.bgm_fade_in_sec, 1.2)
+        self.assertAlmostEqual(cfg.bgm_fade_out_sec, 3.5)
+
+        cfg_zero = cli.build_render_config_from_payload(
+            {"bgm_fade_in": 0, "bgm_fade_out": 0},
+            "mix_rule",
+            [],
+            None,
+            5.4,
+            args,
+        )
+        self.assertEqual(cfg_zero.bgm_fade_in_sec, 0.0)
+        self.assertEqual(cfg_zero.bgm_fade_out_sec, 0.0)
+
+        card = StoryCard(
+            card_id="c1",
+            role="main_post",
+            username="u1",
+            raw_text="hello",
+            attached_images=[
+                AttachedImage(image_id="i0", image_path="a.png", image_url="/a.png"),
+                AttachedImage(image_id="i1", image_path="b.png", image_url="/b.png"),
+            ],
+        )
+        cli._apply_single_override(card, {"preview_bgm_volume": 0.04})
+        self.assertAlmostEqual(card.image_bgm_volume, 0.04)
+        self.assertTrue(all(a.bgm_volume == 0.04 for a in card.attached_images))
+        self.assertIn("image_bgm_volume", card.overrides_applied)
+
+    async def test_ordered_media_preserves_image_bgm_volume(self):
+        spec = MediaSpec(type="image", index=0, duration=2.0, bgm_volume=0.05)
+        snap = {"scraped_image_urls": ["https://example.com/a.jpg"]}
+        with patch.object(cli, "download_and_polish_image_url", return_value=(400, 400)):
+            items = await cli._ordered_media([spec], snap, self.root, 0)
+        self.assertEqual(len(items), 1)
+        self.assertAlmostEqual(items[0].bgm_volume, 0.05)
+
+    def test_last_card_and_attachment_motion_out_segments(self):
+        c1 = self.root / "c1.png"
+        c2 = self.root / "c2.png"
+        Image.new("RGBA", (800, 320), (30, 30, 35, 255)).save(c1)
+        Image.new("RGBA", (800, 320), (45, 45, 55, 255)).save(c2)
+
+        # Kiểm tra khung hình exit: alpha giảm đều từ rõ nét -> mờ dần -> trong suốt hoàn toàn
+        im1 = Image.open(c1).convert("RGBA")
+        im2 = Image.open(c2).convert("RGBA")
+        f0 = _render_stack_exit_frame([im2, im1], 0.0, 300.0)
+        fmid = _render_stack_exit_frame([im2, im1], 0.5, 300.0)
+        flate = _render_stack_exit_frame([im2, im1], 0.75, 300.0)
+        fend = _render_stack_exit_frame([im2, im1], 1.0, 300.0)
+        a0 = f0.getchannel("A").getextrema()[1]
+        amid = fmid.getchannel("A").getextrema()[1]
+        alate = flate.getchannel("A").getextrema()[1]
+        aend = fend.getchannel("A").getextrema()[1]
+        self.assertGreater(a0, 250)
+        self.assertLess(amid, a0 - 15)
+        self.assertLess(alate, amid - 40)
+        self.assertGreater(alate, 20)
+        self.assertEqual(aend, 0)
+
+        tmp = self.root / "stack_tmp"
+        tmp.mkdir()
+        segs = build_card_stack_segments(
+            [(c1, 0.14, 2.00), (c2, 2.00, 4.00)],
+            tmp,
+            preferred_screen_y=460,
+            transition_dur=0.42,
+            exit_last_card=True,
+            max_end_t=4.85,
+        )
+        out_segs = [s for s in segs if "stack_out_" in s.file_path.name]
+        self.assertEqual(len(out_segs), 1)
+        self.assertAlmostEqual(out_segs[0].start_t, 4.00)
+        self.assertGreater(out_segs[0].end_t, 4.25)
+        self.assertLess(out_segs[0].end_t, 4.85)
+        self.assertTrue(out_segs[0].is_animated_video)
+
+        # Khi exit_last_card=False (kết thúc ở ảnh preview), ảnh cuối có att_out mượt
+        segs_no_exit = build_card_stack_segments(
+            [(c1, 0.14, 2.00)],
+            tmp,
+            exit_last_card=False,
+            max_end_t=4.85,
+        )
+        self.assertFalse(any("stack_out_" in s.file_path.name for s in segs_no_exit))
+
+        att_segs = build_attachment_pop_segments(
+            [(c1, 2.04, 4.04)],
+            tmp,
+            exit_last_attachment=True,
+            max_end_t=4.93,
+        )
+        att_outs = [s for s in att_segs if "att_out_" in s.file_path.name]
+        self.assertEqual(len(att_outs), 1)
+        self.assertAlmostEqual(att_outs[0].start_t, 4.04)
+
+    async def test_end_to_end_render_no_delay_ducking_and_smooth_exit(self):
+        # Tạo nền video, ảnh thẻ, ảnh preview và BGM tone ổn định để đo chính xác kết quả MP4 thật
+        bg_mp4 = self.root / "bg.mp4"
+        subprocess.run(
+            [
+                FFMPEG_BIN, "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=#102030:s=360x640:d=14:r=30",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", str(bg_mp4),
+            ],
+            check=True,
+        )
+        bgm_wav = self.root / "bgm_src.wav"
+        _write_constant_tone_wav(bgm_wav, duration_sec=20.0, amplitude=22000, freq=330.0)
+
+        c1_png = self.root / "card1.png"
+        c2_png = self.root / "card2.png"
+        p1_png = self.root / "prev1.png"
+        p2_png = self.root / "prev2.png"
+        Image.new("RGBA", (860, 300), (240, 240, 240, 255)).save(c1_png)
+        Image.new("RGBA", (860, 300), (250, 230, 80, 255)).save(c2_png)
+        Image.new("RGBA", (700, 700), (80, 180, 240, 255)).save(p1_png)
+        Image.new("RGBA", (700, 700), (180, 90, 220, 255)).save(p2_png)
+
+        def make_project(job_id: str, duck_vol: float | None) -> StoryboardProject:
+            return StoryboardProject(
+                job_id=job_id,
+                source_url="https://www.threads.com/@test/post/1",
+                op_username="test",
+                cards=[
+                    StoryCard(
+                        card_id="op",
+                        role="main_post",
+                        username="test",
+                        raw_text="card one",
+                        image_path=str(c1_png),
+                        image_width=860,
+                        image_height=300,
+                        min_duration=2.0,
+                        image_bgm_volume=duck_vol,
+                        attached_images=[
+                            AttachedImage(
+                                image_id="i0",
+                                image_path=str(p1_png),
+                                image_url="/i0.png",
+                                width=700,
+                                height=700,
+                                duration=1.5,
+                            ),
+                            AttachedImage(
+                                image_id="i1",
+                                image_path=str(p2_png),
+                                image_url="/i1.png",
+                                width=700,
+                                height=700,
+                                duration=1.5,
+                            ),
+                        ],
+                    ),
+                    StoryCard(
+                        card_id="cmt1",
+                        role="comment",
+                        username="reply",
+                        raw_text="card two",
+                        image_path=str(c2_png),
+                        image_width=860,
+                        image_height=300,
+                        min_duration=2.0,
+                    ),
+                ],
+                render_config=RenderConfig(
+                    voice_mode="no_tts",
+                    subtitle_enabled=False,
+                    transition="card_stack",
+                    transition_duration=0.42,
+                    bgm_enabled=True,
+                    bgm_volume=0.20,
+                    bgm_fade_in_sec=1.0,
+                    bgm_fade_out_sec=1.5,
+                    sfx_volume=0.0,
+                ),
+            )
+
+        out_dir = self.root / "outputs"
+        out_dir.mkdir()
+        with (
+            patch.object(renderer, "JOBS_DIR", self.root),
+            patch.object(renderer, "OUTPUTS_DIR", out_dir),
+            patch.object(renderer, "_pick_background_video", return_value=bg_mp4),
+            patch.object(renderer, "_pick_bgm_track", return_value=bgm_wav),
+        ):
+            proj_duck = make_project("job_duck", 0.03)
+            proj_noduck = make_project("job_noduck", None)
+            mp4_duck = await render_storyboard_video(proj_duck)
+            mp4_noduck = await render_storyboard_video(proj_noduck)
+
+        self.assertTrue(mp4_duck.exists())
+        self.assertTrue(mp4_noduck.exists())
+
+        # Luồng video giữ nguyên hoàn toàn không delay khi bật ducking
+        self.assertEqual(proj_duck.cards[0].start_sec, proj_noduck.cards[0].start_sec)
+        self.assertEqual(proj_duck.cards[0].end_sec, proj_noduck.cards[0].end_sec)
+        self.assertEqual(proj_duck.cards[1].start_sec, proj_noduck.cards[1].start_sec)
+        self.assertEqual(proj_duck.cards[1].end_sec, proj_noduck.cards[1].end_sec)
+
+        # Kiểm tra âm thanh trích xuất từ master_audio.wav của bản có ducking
+        duck_audio = _read_wav_samples(self.root / "job_duck" / "render_tmp" / "master_audio.wav")
+        noduck_audio = _read_wav_samples(self.root / "job_noduck" / "render_tmp" / "master_audio.wav")
+        # Trong chuỗi 2 ảnh preview (card0 ends ~2.14, preview chain ~2.18..5.26)
+        preview_start = proj_duck.cards[0].end_sec + 0.04
+        rms_duck_prev = _rms_slice(duck_audio, preview_start + 0.5, preview_start + 2.3)
+        rms_noduck_prev = _rms_slice(noduck_audio, preview_start + 0.5, preview_start + 2.3)
+        self.assertLess(rms_duck_prev, rms_noduck_prev * 0.30)
+
+        # Kiểm tra fade-in ở đầu và fade-out ở cuối video
+        total_dur = len(duck_audio) / (SAMPLE_RATE * NUM_CHANNELS)
+        self.assertLess(_rms_slice(duck_audio, 0.0, 0.2), _rms_slice(duck_audio, 1.2, 1.8) * 0.5)
+        self.assertLess(_rms_slice(duck_audio, total_dur - 0.2, total_dur), _rms_slice(duck_audio, total_dur - 2.2, total_dur - 1.6) * 0.3)
+
+        # Kiểm tra motion-out của card cuối trên MP4 thật:
+        # Card 2 màu vàng sáng (250, 230, 80) trên nền xanh tối (#102030).
+        # Tại card2.end_sec + 0.14s: card đang fade out (vẫn sáng hơn nền thuần);
+        # Tại card2.end_sec + 0.55s: card đã biến mất hoàn toàn (chỉ còn nền tối).
+        def avg_brightness_center(mp4: Path, t_sec: float) -> float:
+            raw = subprocess.check_output(
+                [
+                    FFMPEG_BIN, "-loglevel", "error", "-ss", f"{t_sec:.3f}", "-i", str(mp4),
+                    "-frames:v", "1", "-vf", "crop=400:200:340:500", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
+                ]
+            )
+            return sum(raw) / max(1, len(raw))
+
+        c2_end = proj_duck.cards[1].end_sec
+        bright_hold = avg_brightness_center(mp4_duck, c2_end - 0.30)
+        bright_exiting = avg_brightness_center(mp4_duck, c2_end + 0.14)
+        bright_gone = avg_brightness_center(mp4_duck, c2_end + 0.55)
+        self.assertGreater(bright_hold, 120)
+        self.assertGreater(bright_exiting, bright_gone + 20)
+        self.assertLess(bright_exiting, bright_hold - 10)
+        self.assertLess(bright_gone, 40)
+
+
+if __name__ == "__main__":
+    unittest.main()

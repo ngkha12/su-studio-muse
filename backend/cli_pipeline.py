@@ -297,6 +297,17 @@ def _apply_single_override(
             att.screentime = ov["image_screentime"]
         _mark_override(card, "image_screentime")
 
+    img_bgm_raw = next(
+        (ov.get(k) for k in ("image_bgm_volume", "preview_bgm_volume") if ov.get(k) not in (None, "")),
+        None,
+    )
+    if img_bgm_raw is not None:
+        card.image_bgm_volume = _opt_float(img_bgm_raw, 0.0, 0.45)
+        for att in card.attached_images:
+            if att.bgm_volume is None:
+                att.bgm_volume = card.image_bgm_volume
+        _mark_override(card, "image_bgm_volume")
+
     img_dub_single = next(
         (
             str(ov.get(k)).strip()
@@ -488,6 +499,7 @@ def _serialize_cards_for_manifest(
             "show_images": c.show_images,
             "image_screentime": c.image_screentime,
             "image_duration": c.image_duration,
+            "image_bgm_volume": c.image_bgm_volume,
             "attached_images": [
                 {
                     "image_id": a.image_id,
@@ -496,6 +508,7 @@ def _serialize_cards_for_manifest(
                     "enabled": a.enabled,
                     "tts_text": a.tts_text,
                     "voice_id": a.voice_id,
+                    "bgm_volume": a.bgm_volume,
                 }
                 for a in c.attached_images
             ],
@@ -504,7 +517,7 @@ def _serialize_cards_for_manifest(
         if c.media is not None:
             entry["media"] = [
                 {"type": "video", **att.model_dump(exclude={"path"})} if isinstance(att, AttachedVideo)
-                else {"type": "image", "image_id": att.image_id, "duration": att.duration}
+                else {"type": "image", "image_id": att.image_id, "duration": att.duration, "bgm_volume": att.bgm_volume}
                 for att in c.media
             ]
         if c.screenshot_source.startswith("reddit_"):
@@ -590,7 +603,18 @@ def build_render_config_from_payload(
             0.11,
         ),
         bgm_start_sec=_clamp_float(cfg.get("bgm_start_sec"), 0.0, 300.0, 0.0),
-        bgm_fade_out_sec=_clamp_float(cfg.get("bgm_fade_out_sec"), 0.2, 6.0, 2.0),
+        bgm_fade_in_sec=_clamp_float(
+            cfg.get("bgm_fade_in_sec") if cfg.get("bgm_fade_in_sec") is not None else cfg.get("bgm_fade_in"),
+            0.0,
+            10.0,
+            0.8,
+        ),
+        bgm_fade_out_sec=_clamp_float(
+            cfg.get("bgm_fade_out_sec") if cfg.get("bgm_fade_out_sec") is not None else cfg.get("bgm_fade_out"),
+            0.0,
+            10.0,
+            2.0,
+        ),
         subtitle_enabled=_opt_bool(
             cfg.get("subtitle_enabled") if cfg.get("subtitle_enabled") is not None else cfg.get("subtitles"),
             True,
@@ -634,7 +658,7 @@ async def _ordered_media(specs, snapshot, folder, card_index):
             media.append(AttachedImage(image_id=key, image_url=to_media_url(dest),
                 image_path=to_rel_path(dest), width=size[0], height=size[1],
                 duration=spec.duration, sfx=spec.sfx, tts_text=spec.tts_text, subtitle_text=spec.subtitle_text,
-                voice_id=voice, voice_speed_sps=speed))
+                voice_id=voice, voice_speed_sps=speed, bgm_volume=spec.bgm_volume))
     return media
 
 
@@ -713,6 +737,14 @@ async def _build_storyboard_cards_from_payload(
         show_images = _opt_bool(item.get("show_images"), True)
         include_scraped_images = _opt_bool(item.get("include_scraped_images"), False)
         image_sfx = str(item.get("image_sfx") or "").strip() or None
+        image_bgm_volume = _opt_float(
+            next(
+                (item.get(k) for k in ("image_bgm_volume", "preview_bgm_volume") if item.get(k) not in (None, "")),
+                None,
+            ),
+            0.0,
+            0.45,
+        )
 
         image_tts_single = next(
             (
@@ -810,6 +842,7 @@ async def _build_storyboard_cards_from_payload(
                 "image_screentime": screentime,
                 "image_duration": img_dur_single,
                 "image_durations": img_durations_list,
+                "image_bgm_volume": image_bgm_volume,
                 "image_sfx": image_sfx,
                 "image_tts_text": image_tts_single,
                 "image_tts_texts": image_tts_list,
@@ -885,6 +918,7 @@ async def _build_storyboard_cards_from_payload(
                             voice_id=sp["image_voice"],
                             voice_speed_sps=sp["image_voice_speed_sps"],
                             subtitle_text=per_img_sub,
+                            bgm_volume=sp["image_bgm_volume"],
                         )
                     )
 
@@ -924,6 +958,7 @@ async def _build_storyboard_cards_from_payload(
             show_images=sp["show_images"],
             image_screentime=sp["image_screentime"],
             image_duration=sp["image_duration"],
+            image_bgm_volume=sp["image_bgm_volume"],
             voice_id=norm_v or "nam_hong_bien",
             voice_label=_voice_label(norm_v or "nam_hong_bien"),
             voice_speed_sps=sp["voice_speed_sps"],

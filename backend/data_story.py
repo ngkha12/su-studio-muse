@@ -484,6 +484,7 @@ def story_encoder(
             wav,
             bgm_total_dur=frames / FPS,
             bgm_start_sec=cfg.bgm_start_sec,
+            bgm_fade_in_sec=cfg.bgm_fade_in_sec,
             bgm_fade_out_sec=cfg.bgm_fade_out_sec,
         ):
             raise ValueError("Không đọc được nhạc nền cho video.")
@@ -588,6 +589,7 @@ async def render_data_story(payload: dict, cfg: RenderConfig, job_id: str, progr
         "bgm_track": track.stem if track else None,
         "bgm_volume": cfg.bgm_volume,
         "bgm_start_sec": cfg.bgm_start_sec,
+        "bgm_fade_in_sec": cfg.bgm_fade_in_sec,
         "bgm_fade_out_sec": cfg.bgm_fade_out_sec,
         "music_credit": credit,
         "caption": (payload.get("custom_caption") or story.title) + ("\n" + credit if credit else ""),

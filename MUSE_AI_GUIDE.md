@@ -118,7 +118,7 @@ Ví dụ một thẻ có ảnh đầu tiên và video đầu tiên. Đoạn 12,5
 | `url` | Ghi đè nguồn theo index. Video dùng liên kết HTTPS trực tiếp trên CDN Reddit hoặc Threads, hoặc tên tệp trong `assets/videos/` trên máy chạy. Ảnh dùng URL ảnh. Với screenshot Reddit, phải cung cấp nguồn riêng cho media. |
 | `play_mode` | `full` mặc định, `skip` bỏ qua, `clip` cần cả `start_time` và `end_time`. Mốc giây tính trên bản gốc trước khi đổi tốc độ. |
 | `playback_speed` | 0.5–2, mặc định 1. Hình và tiếng đổi tốc độ cùng nhau. |
-| `original_volume`, `bgm_volume` | Tiếng gốc 0–1, mặc định 0.85. Nhạc nền riêng của clip 0–0.45, bỏ trống để dùng mức chung. Đặt 0 để tắt. |
+| `original_volume`, `bgm_volume` | Tiếng gốc 0–1, mặc định 0.85 (video). Nhạc nền riêng của mục media 0–0.45 (cả video và ảnh), bỏ trống để dùng mức chung (hoặc `image_bgm_volume` của thẻ cha với ảnh). Đặt 0 để tắt. |
 | `fit`, `scale` | `contain` giữ trọn khung, `cover` cắt giữa cho đầy màn hình dọc, `original` giữ kích thước gốc trong khung an toàn. `scale` 0.1–2, mặc định 1. |
 | `loop`, `duration` | `loop: true` lặp phần đã chọn trong `duration` giây, mặc định hai lượt. Ảnh dùng `duration` trực tiếp, tối thiểu 0.4 giây. |
 | `transition` | Video dùng `cut` hoặc `fade`. Chuyển thẻ vẫn dùng `transition` cấp video. |
@@ -140,7 +140,7 @@ Dùng các trường sau trong payload. Tra mã hợp lệ trong `catalog` của
 | Nền | `bg_category` chọn `random`, `saigon_street`, `hanoi_street`, `vn_nature` hoặc chỉ định `bg_file`. `bg_dim` 0–0.85, `bg_zoom` 1–1.6, `bg_speed` 0.8–2, `use_bg_audio` mặc định tắt. |
 | Thẻ | `transition` chọn `card_stack` hoặc `cut`. `transition_duration` 0.18–0.9 giây, `card_y_offset` 160–780 px. |
 | Đọc | `voice_mode` chọn `mix_rule`, `no_tts` hoặc mã giọng. Dùng `voices` để giới hạn danh sách, `op_voice` hoặc `op_gender` cho chủ bài, `voice_speed` 0.6x–2.5x hoặc `natural`, `speech_sps` 2.7–11, `tts_volume` 0–1.5. |
-| Nhạc | `bgm_track` nhận [tên bài](assets/bgm/), nhóm, `random` hoặc `none`. `bgm_enabled` bật mặc định. `bgm_volume` 0–0.45, `bgm_start_sec` 0–300, `bgm_fade_out_sec` 0.2–6. |
+| Nhạc | `bgm_track` nhận [tên bài](assets/bgm/), nhóm, `random` hoặc `none`. `bgm_enabled` bật mặc định. `bgm_volume` 0–0.45, `bgm_start_sec` 0–300, `bgm_fade_in_sec` 0–10 (mặc định 0.8), `bgm_fade_out_sec` 0–10 (mặc định 2.0). |
 | Hiệu ứng | `sfx_enabled`, `sfx`, `op_sfx`, `sfx_volume` 0–1.5, `exclude_sfx` để loại âm thanh. `none` tắt hiệu ứng. |
 | Phụ đề | `subtitle_enabled` mặc định bật, `subtitle_palette` mặc định `auto`. Màu #RRGGBB cho `subtitle_base_color`, `subtitle_active_color`, `subtitle_stroke_color`. `subtitle_font_size` 46–104, `subtitle_y` 1220–1720, `subtitle_max_words` 2–6, `subtitle_bounce_scale` 1.05–1.35. |
 | Ảnh | `show_post_images`, `post_image_duration` 0.5–15 giây, `post_image_long_duration` 1–20 giây, `post_image_sfx`. |
@@ -150,6 +150,6 @@ Trên mỗi thẻ `cards[]`, dùng `type` là `op`, `author_chain` hoặc `comme
 
 - Viết `tts_text` và tùy chọn `voice`, `voice_speed`, `pause_after` 0.05–5 giây, `min_duration` 0.5–25 giây, `emotion`, `sfx`, `sfx_volume`.
 - `subtitle_text` mặc định theo lời đọc, `show_subtitle` bật mặc định, `subtitle_active_color` ghi đè màu từ đang đọc.
-- Nếu bỏ `media`, cấu hình ảnh cũ vẫn hoạt động. Dùng `show_images`, `include_scraped_images`, `image_url` hoặc `image_urls`, `image_screentime` (`normal` hoặc `long`), `image_duration` hoặc `image_durations` 0.4–20 giây, `image_sfx`, `image_voice`, `image_voice_speed`, `image_tts_text`, `image_subtitle_text`. Dùng `image_tts_texts` và `image_subtitle_texts` khi mỗi ảnh có lời riêng.
+- Nếu bỏ `media`, cấu hình ảnh cũ vẫn hoạt động. Dùng `show_images`, `include_scraped_images`, `image_url` hoặc `image_urls`, `image_screentime` (`normal` hoặc `long`), `image_duration` hoặc `image_durations` 0.4–20 giây, `image_bgm_volume` (alias `preview_bgm_volume`, 0–0.45 — một lệnh ducking BGM tự fade vào/ra cho cả chuỗi preview ảnh của thẻ, bỏ qua nếu không cần), `image_sfx`, `image_voice`, `image_voice_speed`, `image_tts_text`, `image_subtitle_text`. Dùng `image_tts_texts` và `image_subtitle_texts` khi mỗi ảnh có lời riêng.
 
 </details>

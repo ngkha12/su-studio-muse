@@ -60,6 +60,7 @@ class AttachedImage(BaseModel):
     voice_id: Optional[str] = None            # Giọng đọc riêng cho ảnh preview (trống = dùng giọng của thẻ cha)
     voice_speed_sps: Optional[float] = None   # Tốc độ đọc riêng cho ảnh preview (tùy chọn)
     subtitle_text: Optional[str] = None       # Câu phụ đề riêng khi dub ảnh (trống = lấy tts_text)
+    bgm_volume: Optional[float] = Field(default=None, ge=0.0, le=0.45)  # Ducking BGM riêng cho ảnh preview (trống = giữ nguyên)
 
 
 class MediaSpec(BaseModel):
@@ -158,6 +159,7 @@ class StoryCard(BaseModel):
     show_images: bool = True
     image_screentime: Literal["normal", "long"] = "normal"
     image_duration: Optional[float] = None    # Số giây cụ thể Muse muốn ảnh đính kèm của thẻ hiện
+    image_bgm_volume: Optional[float] = Field(default=None, ge=0.0, le=0.45)  # Mức ducking BGM cho cả chuỗi ảnh preview của thẻ (trống = không ducking)
     enabled: bool = True
     voice_id: str = "nam_hong_bien"
     voice_label: str = "Thanh Niên Hóng Biến"
@@ -206,7 +208,8 @@ class RenderConfig(BaseModel):
     bgm_file: Optional[str] = None
     bgm_volume: float = Field(default=0.11, ge=0.0, le=0.45)
     bgm_start_sec: float = Field(default=0.0, ge=0.0, le=300.0)
-    bgm_fade_out_sec: float = Field(default=2.0, ge=0.2, le=6.0)
+    bgm_fade_in_sec: float = Field(default=0.8, ge=0.0, le=10.0)
+    bgm_fade_out_sec: float = Field(default=2.0, ge=0.0, le=10.0)
     subtitle_enabled: bool = True
     subtitle_palette: str = "auto"            # auto (nhận diện màu nền WCAG+Hue) hoặc tên preset bảng màu
     subtitle_base_color: Optional[str] = None

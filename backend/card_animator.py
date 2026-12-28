@@ -142,12 +142,13 @@ def _paste_centered(
     layer: Optional[Image.Image],
     y_top: float,
     add_elevation_shadow: bool = False,
+    shadow_alpha: float = 1.0,
 ) -> None:
     if layer is None:
         return
     x = (FRAME_W - layer.width) // 2
     y = int(round(y_top))
-    if add_elevation_shadow:
+    if add_elevation_shadow and shadow_alpha > 0.02:
         # Bóng đổ tách tầng phía sau thẻ chính để thẻ cũ phía sau lấp ló rõ chiều sâu 3D
         pad = 28
         sw = layer.width + pad * 2
@@ -157,7 +158,7 @@ def _paste_centered(
         sd.rounded_rectangle(
             [pad, pad - 6, pad + layer.width, pad + layer.height + 10],
             radius=28,
-            fill=(0, 0, 0, 150),
+            fill=(0, 0, 0, int(round(150 * max(0.0, min(1.0, shadow_alpha))))),
         )
         shadow = shadow.filter(ImageFilter.GaussianBlur(radius=14))
         sx = x - pad
@@ -246,7 +247,60 @@ def _render_stack_frame(
     front_scale = 0.91 + 0.09 * sp_front
     front_alpha = _ease_out_cubic(min(1.0, u / 0.42))
     front_layer = _transform_card_rgba(new_img, scale=front_scale, dim=0.0, alpha=front_alpha)
-    _paste_centered(canvas, front_layer, active_y_local + front_dy, add_elevation_shadow=bool(history_imgs))
+    _paste_centered(
+        canvas,
+        front_layer,
+        active_y_local + front_dy,
+        add_elevation_shadow=bool(history_imgs),
+        shadow_alpha=front_alpha,
+    )
+
+    return canvas
+
+
+def _render_stack_exit_frame(
+    stack_imgs: list[Image.Image],
+    u: float,
+    active_y_local: float,
+) -> Image.Image:
+    """
+    Vẽ 1 khung hình motion-out mượt cho cụm thẻ cuối video tại tiến độ u in [0, 1].
+    Đồng bộ ngôn ngữ chuyển động card_stack: trượt nhẹ lên sâu vào nền, thu nhỏ tinh tế
+    (không bao giờ về scale 0), tăng nhẹ độ tối chiều sâu và mờ dần không overshoot.
+    Thẻ phía sau lùi thoát sớm hơn một nhịp để thẻ chính phía trước rời mắt cuối cùng.
+    """
+    canvas = Image.new("RGBA", (FRAME_W, STACK_CANVAS_H), (0, 0, 0, 0))
+    u = max(0.0, min(1.0, u))
+    visible = stack_imgs[: MAX_VISIBLE_BEHIND + 1]
+
+    # Cấu hình đích thoát cho từng tầng chiều sâu (slot 0 -> 2), đồng nhịp với SLOT_CONFIGS
+    exit_targets = [
+        {"dy": -90.0, "scale": 0.92, "dim": 0.24, "finish_u": 1.00},
+        {"dy": -176.0, "scale": 0.86, "dim": 0.56, "finish_u": 0.86},
+        {"dy": -236.0, "scale": 0.79, "dim": 0.74, "finish_u": 0.72},
+    ]
+
+    for depth in range(len(visible) - 1, -1, -1):
+        img = visible[depth]
+        src_cfg = SLOT_CONFIGS[depth]
+        dst_cfg = exit_targets[min(depth, len(exit_targets) - 1)]
+        du = min(1.0, u / dst_cfg["finish_u"])
+        p_move = _ease_in_quad(du)
+        p_alpha = 1.0 - (0.35 * du + 0.65 * _ease_in_quad(du))
+
+        dy = _lerp(src_cfg["dy"], dst_cfg["dy"], p_move)
+        sc = _lerp(src_cfg["scale"], dst_cfg["scale"], p_move)
+        dm = _lerp(src_cfg["dim"], dst_cfg["dim"], p_move)
+        al = src_cfg["alpha"] * p_alpha
+
+        layer = _transform_card_rgba(img, scale=sc, dim=dm, alpha=al)
+        _paste_centered(
+            canvas,
+            layer,
+            active_y_local + dy,
+            add_elevation_shadow=(depth == 0 and len(visible) > 1),
+            shadow_alpha=al,
+        )
 
     return canvas
 
@@ -287,19 +341,26 @@ def build_card_stack_segments(
     preferred_screen_y: int = 460,
     transition_dur: float = TRANSITION_DUR,
     max_bottom_screen_y: Optional[int] = None,
+    exit_last_card: bool = True,
+    max_end_t: Optional[float] = None,
 ) -> list[StackClipSegment]:
     """
     Sinh toàn bộ các đoạn animation xếp hàng cho danh sách thẻ [(card_png, start_t, end_t), ...].
     Mỗi thẻ gồm:
       1) Clip chuyển cảnh 0.42s (~13 frame RGBA mượt 30fps với spring bounce)
       2) 1 ảnh PNG tĩnh cho phần còn lại của thẻ để FFmpeg render siêu nhanh.
+      3) Với thẻ cuối cùng (khi exit_last_card=True): clip motion-out trượt lùi & mờ dần mượt
+         ngay sau end_t (trong khoảng tail cuối video, không làm delay luồng chính).
     """
     segments: list[StackClipSegment] = []
     history_imgs: list[Image.Image] = []  # Mới nhất ở đầu danh sách
+    valid_entries = [
+        (card_path, start_t, end_t)
+        for card_path, start_t, end_t in card_entries
+        if card_path.exists() and end_t > start_t + 0.05
+    ]
 
-    for idx, (card_path, start_t, end_t) in enumerate(card_entries):
-        if not card_path.exists() or end_t <= start_t + 0.05:
-            continue
+    for idx, (card_path, start_t, end_t) in enumerate(valid_entries):
         with Image.open(card_path) as raw_im:
             new_img = raw_im.convert("RGBA")
 
@@ -349,6 +410,33 @@ def build_card_stack_segments(
                 )
             )
 
+        # Motion-out mượt cho thẻ cuối video thay vì hard cut đột ngột
+        is_last = idx == len(valid_entries) - 1
+        if is_last and exit_last_card:
+            out_dur = max(0.26, min(0.45, float(transition_dur) * 0.90))
+            if max_end_t is not None:
+                avail_tail = max(0.0, float(max_end_t) - end_t - 0.05)
+                out_dur = min(out_dur, avail_tail) if avail_tail >= 0.16 else 0.0
+            if out_dur >= 0.16:
+                n_out = max(6, int(round(out_dur * FPS)))
+                actual_out_dur = n_out / float(FPS)
+                stack_imgs = [new_img] + history_imgs[:MAX_VISIBLE_BEHIND]
+                out_frames = [
+                    _render_stack_exit_frame(stack_imgs, (f_idx + 1) / float(n_out), active_y_local)
+                    for f_idx in range(n_out)
+                ]
+                out_mov = render_tmp / f"stack_out_{idx:02d}.mov"
+                if _encode_frames_to_rgba_mov(out_frames, out_mov, fps=FPS):
+                    segments.append(
+                        StackClipSegment(
+                            file_path=out_mov,
+                            start_t=end_t,
+                            end_t=end_t + actual_out_dur,
+                            is_animated_video=True,
+                            y_pos=STACK_CANVAS_Y,
+                        )
+                    )
+
         # Đẩy thẻ vừa hiển thị vào đầu hàng lịch sử để làm thẻ nền cho lượt tiếp theo
         history_imgs.insert(0, new_img)
         if len(history_imgs) > MAX_VISIBLE_BEHIND + 1:
@@ -360,12 +448,17 @@ def build_card_stack_segments(
 def build_attachment_pop_segments(
     att_entries: list[tuple[Path, float, float]],
     render_tmp: Path,
+    exit_last_attachment: bool = False,
+    max_end_t: Optional[float] = None,
 ) -> list[StackClipSegment]:
-    """Tạo hiệu ứng pop-in lò xo mượt cho ảnh đính kèm của bài viết/comment."""
+    """Tạo hiệu ứng pop-in lò xo mượt cho ảnh đính kèm của bài viết/comment (và motion-out nếu kết thúc ở ảnh)."""
     segments: list[StackClipSegment] = []
-    for idx, (img_path, start_t, end_t) in enumerate(att_entries):
-        if not img_path.exists() or end_t <= start_t + 0.1:
-            continue
+    valid_entries = [
+        (img_path, start_t, end_t)
+        for img_path, start_t, end_t in att_entries
+        if img_path.exists() and end_t > start_t + 0.1
+    ]
+    for idx, (img_path, start_t, end_t) in enumerate(valid_entries):
         with Image.open(img_path) as raw_im:
             im = raw_im.convert("RGBA")
         # Đảm bảo ảnh đính kèm gọn trong chiều rộng 944px và cao tối đa 1240px
@@ -421,5 +514,37 @@ def build_attachment_pop_segments(
                     y_pos=STACK_CANVAS_Y,
                 )
             )
+
+        is_last = idx == len(valid_entries) - 1
+        if is_last and exit_last_attachment:
+            out_dur = 0.34
+            if max_end_t is not None:
+                avail_tail = max(0.0, float(max_end_t) - end_t - 0.05)
+                out_dur = min(out_dur, avail_tail) if avail_tail >= 0.16 else 0.0
+            if out_dur >= 0.16:
+                n_out = max(6, int(round(out_dur * FPS)))
+                actual_out = n_out / float(FPS)
+                out_frames: list[Image.Image] = []
+                for f_idx in range(n_out):
+                    u = (f_idx + 1) / float(n_out)
+                    p_move = _ease_in_quad(u)
+                    sc = _lerp(1.0, 0.93, p_move)
+                    dy = _lerp(0.0, -64.0, p_move)
+                    al = 1.0 - (0.35 * u + 0.65 * p_move)
+                    canvas = Image.new("RGBA", (FRAME_W, STACK_CANVAS_H), (0, 0, 0, 0))
+                    layer = _transform_card_rgba(im, scale=sc, dim=0.0, alpha=al)
+                    _paste_centered(canvas, layer, target_y + dy)
+                    out_frames.append(canvas)
+                out_mov = render_tmp / f"att_out_{idx:02d}.mov"
+                if _encode_frames_to_rgba_mov(out_frames, out_mov, fps=FPS):
+                    segments.append(
+                        StackClipSegment(
+                            file_path=out_mov,
+                            start_t=end_t,
+                            end_t=end_t + actual_out,
+                            is_animated_video=True,
+                            y_pos=STACK_CANVAS_Y,
+                        )
+                    )
 
     return segments

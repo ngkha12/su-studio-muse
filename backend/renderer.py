@@ -6,6 +6,7 @@ import array
 import asyncio
 from dataclasses import dataclass
 import hashlib
+import math
 from pathlib import Path
 import random
 import re
@@ -49,12 +50,47 @@ from .tts_engine import format_speed_label, get_wav_duration, synthesize_voice_w
 
 SAMPLE_RATE = 44100
 NUM_CHANNELS = 2
+IMAGE_DUCK_FADE_IN_SEC = 0.30
+IMAGE_DUCK_FADE_OUT_SEC = 0.35
+VIDEO_DUCK_FADE_IN_SEC = 0.15
+VIDEO_DUCK_FADE_OUT_SEC = 0.18
+DUCK_CHAIN_MERGE_GAP_SEC = 0.15
 
 # Ưu tiên nhạc nền remix Việt Nam khi bgm_track là random/mặc định
 PREFERRED_VN_BGM_STEMS = (
     "em_da_biet_x_khong_sao_ma_em_day_roi_remix",
     "roi_em_se_gap_mot_chang_trai_khac_remix",
 )
+
+
+@dataclass
+class BgmDuckWindow:
+    """Một khoảng ducking BGM liên tục kèm thời gian fade vào/ra mượt."""
+
+    start_sec: float
+    end_sec: float
+    volume: float
+    fade_in_sec: float = IMAGE_DUCK_FADE_IN_SEC
+    fade_out_sec: float = IMAGE_DUCK_FADE_OUT_SEC
+    kind: str = "image"
+
+
+def _append_or_merge_bgm_window(
+    windows: list[BgmDuckWindow],
+    new_win: BgmDuckWindow,
+    max_gap_sec: float = DUCK_CHAIN_MERGE_GAP_SEC,
+) -> None:
+    """Gộp các ảnh/clip liền kề cùng mức ducking thành 1 khoảng liên tục để tránh nhạc nhấp nhô giữa chuỗi preview."""
+    if windows:
+        prev = windows[-1]
+        if (
+            abs(prev.volume - new_win.volume) < 1e-6
+            and new_win.start_sec - prev.end_sec <= max_gap_sec
+        ):
+            prev.end_sec = max(prev.end_sec, new_win.end_sec)
+            prev.fade_out_sec = new_win.fade_out_sec
+            return
+    windows.append(new_win)
 
 
 @dataclass
@@ -100,12 +136,13 @@ def _extract_standard_wav(
     fade_out_sec: float = 0.0,
     bgm_total_dur: Optional[float] = None,
     bgm_start_sec: float = 0.0,
+    bgm_fade_in_sec: float = 0.8,
     bgm_fade_out_sec: float = 2.0,
     is_sfx: bool = False,
 ) -> bool:
     """
     Chuyển file âm thanh sang WAV 44100Hz 16-bit stereo.
-    - Với BGM (bgm_total_dur > 0): phát từ đầu track (t=0, hoặc bgm_start_sec), fade-in nhẹ và fade-out mượt ở cuối.
+    - Với BGM (bgm_total_dur > 0): phát từ đầu track (t=0, hoặc bgm_start_sec), fade-in ở đầu và fade-out mượt ở cuối theo số giây cấu hình.
     - Với SFX (is_sfx=True): áp bộ Equalizer + Compressor + cắt khoảng lặng thừa + loudnorm -16 LUFS
       để âm lượng SFX meme chuẩn hóa ngang bằng 1:1 với tiếng dub TTS (không quá bé cũng không chói gắt).
     """
@@ -124,9 +161,21 @@ def _extract_standard_wav(
         else:
             cmd.extend(["-ss", f"{start_s:.3f}", "-i", str(src_path), "-t", f"{bgm_total_dur:.3f}", "-vn"])
 
-        fade_out_d = min(max(0.2, float(bgm_fade_out_sec or 2.0)), max(0.4, bgm_total_dur * 0.25))
-        fade_start = max(0.15, bgm_total_dur - fade_out_d)
-        af_parts.append(f"afade=t=in:st=0:d=0.25,afade=t=out:st={fade_start:.3f}:d={fade_out_d:.3f}")
+        fade_in_d = max(0.0, float(bgm_fade_in_sec)) if bgm_fade_in_sec is not None else 0.8
+        fade_out_d = max(0.0, float(bgm_fade_out_sec)) if bgm_fade_out_sec is not None else 2.0
+        if fade_in_d + fade_out_d > bgm_total_dur and (fade_in_d + fade_out_d) > 0:
+            ratio = bgm_total_dur / (fade_in_d + fade_out_d)
+            fade_in_d *= ratio
+            fade_out_d *= ratio
+
+        bgm_fades: list[str] = []
+        if fade_in_d > 0.01:
+            bgm_fades.append(f"afade=t=in:st=0:d={fade_in_d:.3f}:curve=qsin")
+        if fade_out_d > 0.01:
+            fade_start = max(0.0, bgm_total_dur - fade_out_d)
+            bgm_fades.append(f"afade=t=out:st={fade_start:.3f}:d={fade_out_d:.3f}:curve=qsin")
+        if bgm_fades:
+            af_parts.append(",".join(bgm_fades))
     else:
         cmd.extend(["-i", str(src_path), "-vn"])
         if max_dur and max_dur > 0:
@@ -189,8 +238,14 @@ def _mix_wav_into_buffer(
         limit_samples = min(limit_samples, int(round(max_dur * SAMPLE_RATE)) * NUM_CHANNELS)
 
     end_idx = min(len(master), start_idx + limit_samples)
-    def mix(start, end, gain):
-        for i in range(start, min(end, end_idx - start_idx)):
+    total_frames = max(0, (end_idx - start_idx) // NUM_CHANNELS)
+
+    def mix_const(f0: int, f1: int, gain: float) -> None:
+        a = max(0, f0)
+        b = min(total_frames, f1)
+        if b <= a or gain <= 0.0:
+            return
+        for i in range(a * NUM_CHANNELS, b * NUM_CHANNELS):
             mixed = int(master[start_idx + i] + src[i] * gain)
             if mixed > 32767:
                 mixed = 32767
@@ -198,14 +253,66 @@ def _mix_wav_into_buffer(
                 mixed = -32768
             master[start_idx + i] = mixed
 
-    cursor = 0
-    for begin, end, gain in windows:
-        first = round(begin * SAMPLE_RATE) * NUM_CHANNELS
-        last = round(end * SAMPLE_RATE) * NUM_CHANNELS
-        mix(cursor, first, volume)
-        mix(first, last, gain)
-        cursor = last
-    mix(cursor, end_idx - start_idx, volume)
+    def mix_ramp(f0: int, f1: int, g0: float, g1: float) -> None:
+        a = max(0, f0)
+        b = min(total_frames, f1)
+        n = b - a
+        if n <= 0:
+            return
+        if abs(g1 - g0) < 1e-6:
+            mix_const(a, b, g0)
+            return
+        delta = g1 - g0
+        denom = float(max(1, n - 1))
+        for k in range(n):
+            # Đường cong cosine S-curve mượt (đạo hàm = 0 tại 2 đầu, không tạo tiếng lách tách)
+            u = 0.5 - 0.5 * math.cos(math.pi * (k / denom))
+            gain = g0 + delta * u
+            if gain <= 0.0:
+                continue
+            base_i = (a + k) * NUM_CHANNELS
+            for ch in range(NUM_CHANNELS):
+                idx = base_i + ch
+                mixed = int(master[start_idx + idx] + src[idx] * gain)
+                if mixed > 32767:
+                    mixed = 32767
+                elif mixed < -32768:
+                    mixed = -32768
+                master[start_idx + idx] = mixed
+
+    parsed_windows: list[tuple[float, float, float, float, float]] = []
+    for w in windows:
+        if isinstance(w, BgmDuckWindow):
+            parsed_windows.append((w.start_sec, w.end_sec, w.volume, w.fade_in_sec, w.fade_out_sec))
+        elif len(w) >= 5:
+            parsed_windows.append((float(w[0]), float(w[1]), float(w[2]), float(w[3]), float(w[4])))
+        else:
+            parsed_windows.append((float(w[0]), float(w[1]), float(w[2]), 0.0, 0.0))
+    parsed_windows.sort(key=lambda item: item[0])
+
+    cursor_f = 0
+    for begin, end, gain, fade_in, fade_out in parsed_windows:
+        first_f = max(cursor_f, int(round(begin * SAMPLE_RATE)))
+        last_f = min(total_frames, int(round(end * SAMPLE_RATE)))
+        if last_f <= first_f:
+            continue
+        mix_const(cursor_f, first_f, volume)
+        win_frames = last_f - first_f
+        fi_f = min(int(round(max(0.0, fade_in) * SAMPLE_RATE)), int(win_frames * 0.35))
+        fo_f = min(int(round(max(0.0, fade_out) * SAMPLE_RATE)), int(win_frames * 0.35))
+        if fi_f + fo_f > win_frames:
+            fi_f = win_frames // 2
+            fo_f = win_frames - fi_f
+        hold_start = first_f + fi_f
+        hold_end = last_f - fo_f
+        if fi_f > 0:
+            mix_ramp(first_f, hold_start, volume, gain)
+        if hold_end > hold_start:
+            mix_const(hold_start, hold_end, gain)
+        if fo_f > 0:
+            mix_ramp(hold_end, last_f, gain, volume)
+        cursor_f = last_f
+    mix_const(cursor_f, total_frames, volume)
 
 
 def _pick_background_video(cfg: RenderConfig) -> Path:
@@ -436,7 +543,8 @@ async def render_storyboard_video(
     att_pop_entries: list[tuple[Path, float, float]] = []
     cut_overlays: list[OverlayEvent] = []
     video_entries = []
-    bgm_windows = []
+    bgm_windows: list[BgmDuckWindow] = []
+    last_visual_kind: str = "card"
     sfx_wav_cache: dict[str, Path] = {}
 
     def get_standard_sfx(src_sfx: Optional[Path]) -> Optional[Path]:
@@ -540,6 +648,7 @@ async def render_storyboard_video(
             card_img = BASE_DIR / card_img
         if card_img.exists():
             card_stack_entries.append((card_img, cursor_t, card_end))
+            last_visual_kind = "card"
             safe_y = min(cfg.card_y_offset, max(160, 1480 - card.image_height))
             cut_overlays.append(
                 OverlayEvent(
@@ -604,6 +713,7 @@ async def render_storyboard_video(
                 att.start_sec = round(att_start, 3)
                 att.end_sec = round(att_end, 3)
                 video_entries.append((att_file, att_start, att_end, att))
+                last_visual_kind = "video"
                 if clip_audio:
                     offset = 0.0
                     while offset < att_dur:
@@ -613,10 +723,34 @@ async def render_storyboard_video(
                             break
                         offset += period
                 if att.bgm_volume is not None:
-                    bgm_windows.append((att_start, att_end, att.bgm_volume))
+                    _append_or_merge_bgm_window(
+                        bgm_windows,
+                        BgmDuckWindow(
+                            start_sec=att_start,
+                            end_sec=att_end,
+                            volume=float(att.bgm_volume),
+                            fade_in_sec=VIDEO_DUCK_FADE_IN_SEC,
+                            fade_out_sec=VIDEO_DUCK_FADE_OUT_SEC,
+                            kind="video",
+                        ),
+                    )
             else:
                 att_pop_entries.append((att_file, att_start, att_end))
                 cut_overlays.append(OverlayEvent("post_image", att_file, att_start, att_end, "(H-h)/2-60"))
+                last_visual_kind = "image"
+                eff_img_bgm = att.bgm_volume if att.bgm_volume is not None else card.image_bgm_volume
+                if eff_img_bgm is not None:
+                    _append_or_merge_bgm_window(
+                        bgm_windows,
+                        BgmDuckWindow(
+                            start_sec=att_start,
+                            end_sec=att_end,
+                            volume=float(eff_img_bgm),
+                            fade_in_sec=IMAGE_DUCK_FADE_IN_SEC,
+                            fade_out_sec=IMAGE_DUCK_FADE_OUT_SEC,
+                            kind="image",
+                        ),
+                    )
             cursor_t = att_end + 0.04
 
     total_duration = round(cursor_t + 0.85, 2)
@@ -636,6 +770,7 @@ async def render_storyboard_video(
             bgm_wav,
             bgm_total_dur=total_duration,
             bgm_start_sec=cfg.bgm_start_sec,
+            bgm_fade_in_sec=cfg.bgm_fade_in_sec,
             bgm_fade_out_sec=cfg.bgm_fade_out_sec,
         ):
             _mix_wav_into_buffer(master_buf, bgm_wav, 0.0, volume=cfg.bgm_volume, max_dur=total_duration, windows=bgm_windows)
@@ -674,12 +809,16 @@ async def render_storyboard_video(
             cfg.card_y_offset,
             cfg.transition_duration,
             max_card_bottom_y,
+            last_visual_kind == "card",
+            total_duration,
         )
         if att_pop_entries:
             att_segs = await asyncio.to_thread(
                 build_attachment_pop_segments,
                 att_pop_entries,
                 render_tmp,
+                last_visual_kind == "image",
+                total_duration,
             )
             stack_segments.extend(att_segs)
 
@@ -745,12 +884,12 @@ async def render_storyboard_video(
                 )
                 filter_parts.append(
                     f"[{cur_label}][{prep_label}]overlay=x=0:y={seg.y_pos}:"
-                    f"eof_action=pass:enable='between(t,{seg.start_t:.3f},{seg.end_t:.3f})'[{out_label}]"
+                    f"eof_action=pass:enable='gte(t,{seg.start_t:.3f})*lt(t,{seg.end_t:.3f})'[{out_label}]"
                 )
             else:
                 filter_parts.append(
                     f"[{cur_label}][{in_idx}:v]overlay=x=0:y={seg.y_pos}:"
-                    f"enable='between(t,{seg.start_t:.3f},{seg.end_t:.3f})'[{out_label}]"
+                    f"enable='gte(t,{seg.start_t:.3f})*lt(t,{seg.end_t:.3f})'[{out_label}]"
                 )
             cur_label = out_label
     else:
