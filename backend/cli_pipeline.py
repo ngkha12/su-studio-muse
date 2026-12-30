@@ -55,6 +55,7 @@ from .tts_engine import (
     normalize_voice_token,
     resolve_speech_sps,
     resolve_voice_selection,
+    strip_pause_markers,
 )
 
 
@@ -488,7 +489,7 @@ def _serialize_cards_for_manifest(
             "screenshot_source": c.screenshot_source,
             "text": c.raw_text,
             "tts_text": c.clean_tts_text,
-            "subtitle_text": c.subtitle_text or c.clean_tts_text,
+            "subtitle_text": strip_pause_markers(c.subtitle_text or c.clean_tts_text),
             "show_subtitle": c.show_subtitle,
             "likes_str": c.likes_str,
             "likes_count": c.likes_count,

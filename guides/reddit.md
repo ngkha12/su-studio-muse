@@ -32,7 +32,7 @@ Nếu video dọc làm thẻ quá cao, Su Studio tạm ẩn trình phát lúc ch
 
 Đặt thẻ trên vào `cards[]` và thêm `permalink` từ manifest. Để phát trọn video dùng `{"type":"video","index":0,"play_mode":"full"}`. Với screenshot, chỉ định thêm `url` vì không có DOM để tìm video.
 
-**Nhạc riêng cho Threads và Reddit** — đặt `"bgm_track": "phan_bao_remix"` trong payload. Bản mix của [Phan Bảo](https://vt.tiktok.com/ZSGshgkD1/) đã cắt sẵn từ 1:30 đến 3:30. Dùng `bgm_start_sec: 0` để phát từ đầu đoạn và thử `bgm_volume: 0.1` khi có lời đọc.
+**Nhạc riêng cho Threads và Reddit** — đặt `"bgm_track"` trong payload với một trong các bản mix tại `assets/bgm/social/`: `wrong_time_remix` (2:00, [Phan Bảo](https://vt.tiktok.com/ZSGshgkD1/) cắt 1:30–3:30), `da_lo_yeu_em_nhieu_1` (1:12, [Đã Lỡ Yêu Em Nhiều](https://vt.tiktok.com/YSJYVpmFQJ/) 0:00–1:12), hoặc `da_lo_yeu_em_nhieu_2` (1:06, 1:12–2:18). Dùng `bgm_start_sec: 0` để phát từ đầu đoạn, `bgm_volume: 0.1` khi có lời đọc, và chỉnh `bgm_fade_in_sec` / `bgm_fade_out_sec` để fade đầu-cuối video. Hỗ trợ chèn nhịp dừng `[dừng Xs]` (vd `bích phương [dừng 1s] khá bảnh`) ngay trong `tts_text` và `image_bgm_volume` để ducking BGM chuỗi preview ảnh.
 
 <details>
 <summary>Kiểm tra hoặc đăng nhập phiên Reddit</summary>

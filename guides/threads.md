@@ -30,22 +30,47 @@ Quét bằng [threads_scrape.json](../examples/threads_scrape.json), chọn th�
 - Với `mode: "storyboard"`: bắt buộc `threads_url` và mảng `cards[]` theo đúng thứ tự xuất hiện trong video.
 - Với nhánh `auto_produce` (bỏ `mode` và không truyền `cards[]`): dùng `threads_url` kèm các bộ lọc `max_comments` (`1..30`, mặc định `6`), `comment_usernames` / `usernames` / `selected_usernames`, `include_usernames` / `pin_usernames`, `exclude_usernames`, `fallback_to_auto_comments` (`false`), `op_override` (object ghi đè OP), `comment_overrides` / `overrides` / `card_overrides` (dict theo username hoặc mảng object có `username`).
 
-## Đọc bài rồi phát video
+## Nhạc nền, ducking ảnh preview, nhịp dừng dub & kết mượt
 
-**Nhạc riêng cho Threads và Reddit** — đặt `"bgm_track": "phan_bao_remix"` trong payload. Bản mix của [Phan Bảo](https://vt.tiktok.com/ZSGshgkD1/) đã cắt sẵn từ 1:30 đến 3:30. Dùng `bgm_start_sec: 0` để phát từ đầu đoạn, `bgm_volume: 0.1` khi có lời đọc, và chỉnh `bgm_fade_in_sec` / `bgm_fade_out_sec` (giây) để fade in/out nhạc ở đầu và cuối video.
+### Nhạc riêng cho Threads và Reddit (`assets/bgm/social/`)
+- `wrong_time_remix` — bản mix của [Phan Bảo](https://vt.tiktok.com/ZSGshgkD1/) cắt sẵn từ 1:30 đến 3:30 (2:00).
+- `da_lo_yeu_em_nhieu_1` — bản mix [Đã Lỡ Yêu Em Nhiều](https://vt.tiktok.com/YSJYVpmFQJ/) phần 1, cắt sẵn từ 0:00 đến 1:12 (1:12).
+- `da_lo_yeu_em_nhieu_2` — bản mix [Đã Lỡ Yêu Em Nhiều](https://vt.tiktok.com/YSJYVpmFQJ/) phần 2, cắt sẵn từ 1:12 đến 2:18 (1:06).
 
-**Ducking BGM thủ công cho chuỗi preview ảnh** — trên mỗi thẻ trong `cards[]` (hoặc `op_override` / `comment_overrides`), chỉ cần truyền `image_bgm_volume` (alias `preview_bgm_volume`, từ `0` đến `0.45`) để hạ nhạc cho **cả chuỗi ảnh preview** của thẻ đó; tool tự bắt điểm đầu/cuối chuỗi preview, tự fade vào/ra mượt và giữ nguyên luồng video không delay. Với đoạn preview ngắn không cần ducking thì bỏ qua không truyền trường này. Thẻ cuối video trong chế độ `card_stack` tự động có motion-out mượt thay vì hard cut.
+Đặt `"bgm_track"` theo tên bài (ví dụ `"wrong_time_remix"`, `"da_lo_yeu_em_nhieu_1"`, `"da_lo_yeu_em_nhieu_2"`), dùng `bgm_start_sec: 0` để phát từ đầu đoạn, `bgm_volume: 0.1` khi có lời đọc.
 
-Thay URL và permalink bằng dữ liệu thật từ lượt quét. Ví dụ dưới đây phát toàn bộ video đầu tiên sau lời đọc của bài chính. Sau đó đọc bình luận và phát giây 2–6 của video đầu tiên **thuộc bình luận đó**. Bỏ mục media nếu thẻ không có video.
+### Fade in / Fade out BGM đầu và cuối video
+- `bgm_fade_in_sec`: số giây fade-in ở đầu video (`0–10`, mặc định `0.8`, đặt `0` để tắt).
+- `bgm_fade_out_sec`: số giây fade-out ở cuối video (`0–10`, mặc định `2.0`, đặt `0` để tắt).
+
+### Ducking BGM thủ công theo sự kiện cho chuỗi preview ảnh
+- Trên mỗi thẻ trong `cards[]` (hoặc `op_override` / `comment_overrides`), chỉ cần truyền `image_bgm_volume` (alias `preview_bgm_volume`, từ `0` đến `0.45`) để hạ nhạc cho **cả chuỗi ảnh preview** của thẻ đó.
+- Tool tự bắt điểm bắt đầu ảnh đầu tiên và kết thúc ảnh cuối cùng của chuỗi, tự fade vào/ra mượt và **giữ nguyên luồng video không delay**.
+- Đoạn preview ngắn không cần ducking thì bỏ qua không truyền. Nếu dùng `cards[].media[]`, vẫn có thể đặt `bgm_volume` riêng trên từng mục ảnh (hoặc để trống để kế thừa `image_bgm_volume` của thẻ).
+
+### Chèn điểm dừng ngay trong 1 đoạn dub (`[dừng Xs]`)
+- Chèn trực tiếp `[dừng 1s]`, `[dừng 1.5s]` (cũng hỗ trợ `[dung ...]`, `[nghỉ ...]`, `[pause ...]`, phạm vi `0.05–10s`) vào đúng vị trí muốn ngắt nhịp trong `tts_text` của thẻ, `image_tts_text` / `image_tts_texts` ảnh preview, hoặc `media[].tts_text`.
+- Ví dụ dub 1 ảnh: `"bích phương [dừng 1s] khá bảnh"` -> đọc `"bích phương"`, dừng đúng 1 giây rồi đọc `"khá bảnh"`.
+- Phụ đề tự động ẩn thẻ `[dừng ...]` và tự ngắt dòng tại khoảng dừng để không làm lộ vế sau trước khi đọc.
+
+### Motion-out mượt cho thẻ cuối video
+- Ở chế độ mặc định `card_stack`, thẻ cuối (hoặc ảnh preview cuối nếu video kết thúc ở ảnh) tự động trượt lùi & mờ dần mượt trong khoảng tail cuối video thay vì hard cut đột ngột.
+
+## Đọc bài rồi phát video / ảnh preview
+
+Thay URL và permalink bằng dữ liệu thật từ lượt quét. Ví dụ dưới đây dùng nhạc `wrong_time_remix`, fade in/out đầu-cuối, dub có nhịp dừng `[dừng 1s]` trên ảnh preview kèm ducking BGM, và phát clip video từ bình luận. Bỏ mục `media` nếu thẻ không có media.
 
 ```json
 {
   "source": "threads", "mode": "storyboard",
   "threads_url": "https://www.threads.com/@user/post/ABC",
+  "bgm_track": "wrong_time_remix", "bgm_volume": 0.1,
+  "bgm_fade_in_sec": 1.0, "bgm_fade_out_sec": 2.0,
   "send_telegram": false,
   "cards": [
-    {"type":"op","permalink":"/@user/post/ABC","tts_text":"Xem kỹ đoạn này nhé.",
-     "media":[{"type":"video","index":0,"play_mode":"full"}]},
+    {"type":"op","permalink":"/@user/post/ABC","tts_text":"Xem kỹ hai tấm ảnh này nhé.",
+     "include_scraped_images":true,"image_bgm_volume":0.04,
+     "image_tts_texts":["bích phương [dừng 1s] khá bảnh",""]},
     {"type":"comment","permalink":"/@reply/post/DEF","tts_text":"Đây là góc quay thứ hai.",
      "media":[{"type":"video","index":0,"play_mode":"clip","start_time":2,"end_time":6}]}
   ]

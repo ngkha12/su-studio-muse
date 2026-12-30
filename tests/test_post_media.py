@@ -110,16 +110,27 @@ class MediaTest(unittest.IsolatedAsyncioTestCase):
             self.enterContext(patch.object(post_media, "source_file", return_value=self.source))
 
     def test_social_score_is_two_minutes_and_scoped(self):
-        key = "phan_bao_remix"
-        self.assertIn(key, cli._list_available_bgm_names())
-        cfg = RenderConfig(bgm_file=key)
-        song = _pick_bgm_track(cfg)
-        self.assertEqual(song.parent.name, "social")
-        self.assertEqual(song.stem, key)
-        self.assertNotEqual(_pick_bgm_track(cfg, include_social=False), song)
-        audio = subprocess.check_output([FFMPEG_BIN, "-v", "error", "-i", str(song), "-ar", "8000",
-                                         "-ac", "1", "-f", "s16le", "-"])
-        self.assertEqual(len(audio), 120 * 8000 * 2)
+        expected = {
+            "wrong_time_remix": 120,
+            "da_lo_yeu_em_nhieu_1": 72,
+            "da_lo_yeu_em_nhieu_2": 66,
+        }
+        available = cli._list_available_bgm_names()
+        for key, seconds in expected.items():
+            self.assertIn(key, available)
+            cfg = RenderConfig(bgm_file=key)
+            song = _pick_bgm_track(cfg)
+            self.assertEqual(song.parent.name, "social")
+            self.assertEqual(song.stem, key)
+            self.assertNotEqual(_pick_bgm_track(cfg, include_social=False), song)
+            audio = subprocess.check_output([FFMPEG_BIN, "-v", "error", "-i", str(song), "-ar", "8000",
+                                             "-ac", "1", "-f", "s16le", "-"])
+            self.assertEqual(len(audio), seconds * 8000 * 2)
+        # Tên gọi có dấu cách và alias cũ phan_bao_remix vẫn giải mã đúng bài
+        self.assertEqual(_pick_bgm_track(RenderConfig(bgm_file="wrong time remix")).stem, "wrong_time_remix")
+        self.assertEqual(_pick_bgm_track(RenderConfig(bgm_file="phan_bao_remix")).stem, "wrong_time_remix")
+        self.assertEqual(_pick_bgm_track(RenderConfig(bgm_file="da lo yeu em nhieu 1")).stem, "da_lo_yeu_em_nhieu_1")
+        self.assertEqual(_pick_bgm_track(RenderConfig(bgm_file="da lo yeu em nhieu 2")).stem, "da_lo_yeu_em_nhieu_2")
 
     def test_attachment_layers_keep_corners_clear_and_center_sharp(self):
         src = Image.new("RGBA", (320, 180), "#0274b1")

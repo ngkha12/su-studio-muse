@@ -122,7 +122,7 @@ Ví dụ một thẻ có ảnh đầu tiên và video đầu tiên. Đoạn 12,5
 | `fit`, `scale` | `contain` giữ trọn khung, `cover` cắt giữa cho đầy màn hình dọc, `original` giữ kích thước gốc trong khung an toàn. `scale` 0.1–2, mặc định 1. |
 | `loop`, `duration` | `loop: true` lặp phần đã chọn trong `duration` giây, mặc định hai lượt. Ảnh dùng `duration` trực tiếp, tối thiểu 0.4 giây. |
 | `transition` | Video dùng `cut` hoặc `fade`. Chuyển thẻ vẫn dùng `transition` cấp video. |
-| `tts_text`, `voice`, `voice_speed`, `subtitle_text`, `sfx` | Dub, phụ đề và âm thanh riêng cho media. Bật TTS và phụ đề ở cấp video. Nếu dub dài hơn clip, giữ khung cuối cho hết câu hoặc lặp khi bật loop. |
+| `tts_text`, `voice`, `voice_speed`, `subtitle_text`, `sfx` | Dub, phụ đề và âm thanh riêng cho media. Bật TTS và phụ đề ở cấp video. Có thể chèn `[dừng Xs]` (vd `bích phương [dừng 1s] khá bảnh`) ngay trong `tts_text` để ngắt nhịp. Nếu dub dài hơn clip, giữ khung cuối cho hết câu hoặc lặp khi bật loop. |
 
 Video dạng thẻ dùng cùng góc bo, viền và bóng với ảnh. Để phủ kín màn hình, dùng `fit: "cover"` với `scale: 1`.
 
@@ -140,7 +140,7 @@ Dùng các trường sau trong payload. Tra mã hợp lệ trong `catalog` của
 | Nền | `bg_category` chọn `random`, `saigon_street`, `hanoi_street`, `vn_nature` hoặc chỉ định `bg_file`. `bg_dim` 0–0.85, `bg_zoom` 1–1.6, `bg_speed` 0.8–2, `use_bg_audio` mặc định tắt. |
 | Thẻ | `transition` chọn `card_stack` hoặc `cut`. `transition_duration` 0.18–0.9 giây, `card_y_offset` 160–780 px. |
 | Đọc | `voice_mode` chọn `mix_rule`, `no_tts` hoặc mã giọng. Dùng `voices` để giới hạn danh sách, `op_voice` hoặc `op_gender` cho chủ bài, `voice_speed` 0.6x–2.5x hoặc `natural`, `speech_sps` 2.7–11, `tts_volume` 0–1.5. |
-| Nhạc | `bgm_track` nhận [tên bài](assets/bgm/), nhóm, `random` hoặc `none`. `bgm_enabled` bật mặc định. `bgm_volume` 0–0.45, `bgm_start_sec` 0–300, `bgm_fade_in_sec` 0–10 (mặc định 0.8), `bgm_fade_out_sec` 0–10 (mặc định 2.0). |
+| Nhạc | `bgm_track` nhận [tên bài](assets/bgm/) (nhóm Threads/Reddit: `wrong_time_remix`, `da_lo_yeu_em_nhieu_1`, `da_lo_yeu_em_nhieu_2`), nhóm, `random` hoặc `none`. `bgm_enabled` bật mặc định. `bgm_volume` 0–0.45, `bgm_start_sec` 0–300, `bgm_fade_in_sec` 0–10 (mặc định 0.8), `bgm_fade_out_sec` 0–10 (mặc định 2.0). |
 | Hiệu ứng | `sfx_enabled`, `sfx`, `op_sfx`, `sfx_volume` 0–1.5, `exclude_sfx` để loại âm thanh. `none` tắt hiệu ứng. |
 | Phụ đề | `subtitle_enabled` mặc định bật, `subtitle_palette` mặc định `auto`. Màu #RRGGBB cho `subtitle_base_color`, `subtitle_active_color`, `subtitle_stroke_color`. `subtitle_font_size` 46–104, `subtitle_y` 1220–1720, `subtitle_max_words` 2–6, `subtitle_bounce_scale` 1.05–1.35. |
 | Ảnh | `show_post_images`, `post_image_duration` 0.5–15 giây, `post_image_long_duration` 1–20 giây, `post_image_sfx`. |
@@ -148,7 +148,7 @@ Dùng các trường sau trong payload. Tra mã hợp lệ trong `catalog` của
 
 Trên mỗi thẻ `cards[]`, dùng `type` là `op`, `author_chain` hoặc `comment`. Ưu tiên dùng `permalink`, sau đó là `username` và `match_text` từ bài gốc. [Quy tắc dịch Reddit](guides/reddit.md#giữ-headline-khi-dịch) áp dụng riêng cho bài và ảnh chụp.
 
-- Viết `tts_text` và tùy chọn `voice`, `voice_speed`, `pause_after` 0.05–5 giây, `min_duration` 0.5–25 giây, `emotion`, `sfx`, `sfx_volume`.
+- Viết `tts_text` (hỗ trợ chèn điểm dừng `[dừng Xs]` như `bích phương [dừng 1s] khá bảnh`, tự ẩn khỏi phụ đề và ngắt dòng phụ đề qua khoảng dừng) và tùy chọn `voice`, `voice_speed`, `pause_after` 0.05–5 giây, `min_duration` 0.5–25 giây, `emotion`, `sfx`, `sfx_volume`.
 - `subtitle_text` mặc định theo lời đọc, `show_subtitle` bật mặc định, `subtitle_active_color` ghi đè màu từ đang đọc.
 - Nếu bỏ `media`, cấu hình ảnh cũ vẫn hoạt động. Dùng `show_images`, `include_scraped_images`, `image_url` hoặc `image_urls`, `image_screentime` (`normal` hoặc `long`), `image_duration` hoặc `image_durations` 0.4–20 giây, `image_bgm_volume` (alias `preview_bgm_volume`, 0–0.45 — một lệnh ducking BGM tự fade vào/ra cho cả chuỗi preview ảnh của thẻ, bỏ qua nếu không cần), `image_sfx`, `image_voice`, `image_voice_speed`, `image_tts_text`, `image_subtitle_text`. Dùng `image_tts_texts` và `image_subtitle_texts` khi mỗi ảnh có lời riêng.
 

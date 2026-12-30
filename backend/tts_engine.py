@@ -24,6 +24,13 @@ from .models import StoryCard, VoiceModeType
 BASE_SPS = 4.5
 DEFAULT_SPEED_MULT = 1.2
 DEFAULT_SPS = round(BASE_SPS * DEFAULT_SPEED_MULT, 2)
+MAX_INLINE_PAUSE_SEC = 10.0
+
+# Thẻ dừng chủ ý ngay trong lời dub: ví dụ "bích phương [dừng 1s] khá bảnh", "[dừng 1.5s]", "[pause 0.8s]"
+_INLINE_PAUSE_RE = re.compile(
+    r"\[\s*(?:dừng|dung|nghỉ|nghi|pause|break|wait)\s*(?:[:=]\s*)?(\d+(?:[.,]\d+)?)\s*(?:s|sec|secs|giây|giay)?\s*\]",
+    re.IGNORECASE,
+)
 
 # Đủ 6 Persona giọng đọc tự nhiên cho TikTok (100% Miễn phí)
 VOICE_PERSONAS: dict[str, dict[str, Any]] = {
@@ -135,6 +142,46 @@ def _strip_vi_accents(text: str) -> str:
     s = unicodedata.normalize("NFD", text or "")
     s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
     return s.replace("đ", "d").replace("Đ", "D")
+
+
+def strip_pause_markers(text: str) -> str:
+    """Xóa các thẻ dừng inline như [dừng 1s] để lấy câu văn sạch cho phụ đề/hiển thị."""
+    if not text:
+        return ""
+    cleaned = _INLINE_PAUSE_RE.sub(" ", str(text))
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    cleaned = re.sub(r"\s+([,.;:!?…])", r"\1", cleaned)
+    return cleaned
+
+
+def parse_tts_segments(text: str) -> list[tuple[str, Any]]:
+    """
+    Tách chuỗi lời dub thành danh sách tuần tự ('text', str) và ('pause', float_sec).
+    Ví dụ: 'bích phương [dừng 1s] khá bảnh' -> [('text', 'bích phương'), ('pause', 1.0), ('text', 'khá bảnh')].
+    """
+    raw = str(text or "")
+    segments: list[tuple[str, Any]] = []
+    pos = 0
+    for match in _INLINE_PAUSE_RE.finditer(raw):
+        before = raw[pos : match.start()].strip()
+        if before and re.search(r"[0-9A-Za-zÀ-ỹ]", before):
+            segments.append(("text", before))
+        try:
+            sec = float(match.group(1).replace(",", "."))
+        except ValueError:
+            sec = 0.0
+        if sec > 0.0:
+            clamped = max(0.05, min(MAX_INLINE_PAUSE_SEC, sec))
+            if segments and segments[-1][0] == "pause":
+                segments[-1] = ("pause", min(MAX_INLINE_PAUSE_SEC, float(segments[-1][1]) + clamped))
+            else:
+                segments.append(("pause", clamped))
+        pos = match.end()
+
+    tail = raw[pos:].strip()
+    if tail and re.search(r"[0-9A-Za-zÀ-ỹ]", tail):
+        segments.append(("text", tail))
+    return segments
 
 
 def normalize_voice_token(raw: Optional[str]) -> Optional[str]:
@@ -624,23 +671,108 @@ async def _synthesize_edge_to_wav(
     raise last_exc or RuntimeError("Edge-TTS không phản hồi")
 
 
-async def synthesize_voice_wav(
+def _build_proportional_word_timings(
     text: str,
-    voice_id: str,
-    dst_wav: Path,
-    emotion: str = "laugh",
-    target_sps: float = DEFAULT_SPS,
-) -> float:
-    """Tổng hợp giọng đọc WAV chuẩn hóa tốc độ bằng Edge-TTS (fallback tự động sang gTTS)."""
-    dst_wav.parent.mkdir(parents=True, exist_ok=True)
-    spoken = (text or "").strip() or "Nội dung bài viết"
+    offset_sec: float,
+    duration_sec: float,
+) -> list[dict[str, Any]]:
+    """Tạo mốc thời gian từ tỷ lệ theo độ dài âm tiết khi engine không trả WordBoundary (vd: gTTS)."""
+    tokens = [tok for tok in re.sub(r"\s+", " ", (text or "").strip()).split(" ") if tok]
+    if not tokens or duration_sec <= 0.02:
+        return []
+    weights = [max(1, len(re.sub(r"[^0-9A-Za-zÀ-ỹ]", "", tok))) for tok in tokens]
+    total_w = float(sum(weights)) or 1.0
+    timings: list[dict[str, Any]] = []
+    acc = 0.0
+    for tok, w in zip(tokens, weights):
+        s = offset_sec + (acc / total_w) * duration_sec
+        e = offset_sec + ((acc + w) / total_w) * duration_sec
+        e = max(s + 0.03, min(offset_sec + duration_sec, e))
+        timings.append({"text": tok, "start": round(s, 4), "end": round(e, 4)})
+        acc += w
+    return timings
 
-    norm_vid = normalize_voice_token(voice_id) or "nam_hong_bien"
-    if norm_vid == "no_tts":
+
+def _stitch_tts_segments_wav(
+    items: list[tuple[str, Any]],
+    dst_wav: Path,
+) -> float:
+    """
+    Ghép nối tuần tự các đoạn WAV chuẩn (44100Hz stereo 16-bit) xen kẽ khoảng im lặng chính xác từng mili-giây,
+    đồng thời cộng dồn và lưu file .words.json để phụ đề đồng bộ tuyệt đối qua khoảng dừng.
+    items: list gồm ('wav', (wav_path, chunk_text)) hoặc ('pause', pause_sec).
+    """
+    sample_rate = 44100
+    n_channels = 2
+    sampwidth = 2
+    combined_frames = bytearray()
+    combined_words: list[dict[str, Any]] = []
+    cursor_sec = 0.0
+
+    for kind, payload in items:
+        if kind == "pause":
+            sec = max(0.0, float(payload))
+            n_frames = int(round(sec * sample_rate))
+            if n_frames > 0:
+                combined_frames.extend(b"\x00" * (n_frames * n_channels * sampwidth))
+                cursor_sec += n_frames / float(sample_rate)
+        elif kind == "wav":
+            wav_path, chunk_text = payload
+            if not wav_path.exists():
+                continue
+            with wave.open(str(wav_path), "rb") as wf:
+                if wf.getframerate() != sample_rate or wf.getnchannels() != n_channels or wf.getsampwidth() != sampwidth:
+                    continue
+                n_frames = wf.getnframes()
+                raw = wf.readframes(n_frames)
+            if n_frames <= 0:
+                continue
+            seg_dur = n_frames / float(sample_rate)
+            combined_frames.extend(raw)
+
+            seg_words = load_word_timings(wav_path)
+            if seg_words:
+                for w in seg_words:
+                    s = cursor_sec + max(0.0, float(w["start"]))
+                    e = cursor_sec + max(float(w["start"]) + 0.03, float(w["end"]))
+                    combined_words.append({
+                        "text": str(w["text"]).strip(),
+                        "start": round(s, 4),
+                        "end": round(min(cursor_sec + seg_dur, e), 4),
+                    })
+            else:
+                combined_words.extend(_build_proportional_word_timings(chunk_text, cursor_sec, seg_dur))
+
+            cursor_sec += seg_dur
+
+    if not combined_frames:
         return 0.0
 
+    with wave.open(str(dst_wav), "wb") as out_wf:
+        out_wf.setnchannels(n_channels)
+        out_wf.setsampwidth(sampwidth)
+        out_wf.setframerate(sample_rate)
+        out_wf.writeframes(bytes(combined_frames))
+
+    if combined_words:
+        try:
+            get_word_timings_path(dst_wav).write_text(
+                json.dumps(combined_words, ensure_ascii=False),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+
+    return get_wav_duration(dst_wav)
+
+
+async def _synthesize_single_chunk_wav(
+    spoken: str,
+    persona: dict[str, Any],
+    dst_wav: Path,
+    target_sps: float = DEFAULT_SPS,
+) -> float:
     speed_mult = max(0.6, min(2.5, float(target_sps) / BASE_SPS)) if target_sps > 0 else 1.0
-    persona = VOICE_PERSONAS.get(norm_vid, VOICE_PERSONAS["nam_hong_bien"])
     gtts_tempo = (
         max(0.75, min(1.85, float(persona.get("tempo", 1.0)) * speed_mult))
         if target_sps > 0
@@ -682,3 +814,46 @@ async def synthesize_voice_wav(
     return await asyncio.to_thread(
         _synthesize_gtts_to_wav, spoken, dst_wav, fallback_tempo, target_sps
     )
+
+
+async def synthesize_voice_wav(
+    text: str,
+    voice_id: str,
+    dst_wav: Path,
+    emotion: str = "laugh",
+    target_sps: float = DEFAULT_SPS,
+) -> float:
+    """
+    Tổng hợp giọng đọc WAV chuẩn hóa tốc độ bằng Edge-TTS (fallback tự động sang gTTS).
+    Hỗ trợ chèn tham số dừng inline theo sự kiện ngay trong lời dub, ví dụ: 'bích phương [dừng 1s] khá bảnh'.
+    """
+    dst_wav.parent.mkdir(parents=True, exist_ok=True)
+    spoken = (text or "").strip() or "Nội dung bài viết"
+
+    norm_vid = normalize_voice_token(voice_id) or "nam_hong_bien"
+    if norm_vid == "no_tts":
+        return 0.0
+
+    persona = VOICE_PERSONAS.get(norm_vid, VOICE_PERSONAS["nam_hong_bien"])
+    segments = parse_tts_segments(spoken)
+    has_pause = any(kind == "pause" for kind, _ in segments)
+    if not has_pause:
+        return await _synthesize_single_chunk_wav(spoken, persona, dst_wav, target_sps=target_sps)
+
+    tmp_wavs: list[Path] = []
+    stitch_items: list[tuple[str, Any]] = []
+    try:
+        for idx, (kind, val) in enumerate(segments):
+            if kind == "pause":
+                stitch_items.append(("pause", float(val)))
+            else:
+                seg_wav = dst_wav.with_name(f"{dst_wav.stem}_pseg{idx:02d}.wav")
+                tmp_wavs.append(seg_wav)
+                seg_dur = await _synthesize_single_chunk_wav(str(val), persona, seg_wav, target_sps=target_sps)
+                if seg_dur > 0.02 and seg_wav.exists():
+                    stitch_items.append(("wav", (seg_wav, str(val))))
+        return await asyncio.to_thread(_stitch_tts_segments_wav, stitch_items, dst_wav)
+    finally:
+        for seg_wav in tmp_wavs:
+            seg_wav.unlink(missing_ok=True)
+            get_word_timings_path(seg_wav).unlink(missing_ok=True)

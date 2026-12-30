@@ -15,7 +15,7 @@ import wave
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from .config import FFMPEG_BIN, FONTS_DIR
-from .tts_engine import load_word_timings
+from .tts_engine import load_word_timings, strip_pause_markers
 
 FPS = 30
 FRAME_W = 1080
@@ -593,7 +593,9 @@ def align_subtitle_words(
     - Nếu Muse chỉnh sửa câu subtitle khác số từ hoặc dùng gTTS -> tự động căn chỉnh bằng
       năng lượng tiếng nói WAV + trọng số âm tiết/dấu câu tiếng Việt.
     """
-    display_tokens = _tokenize_display_words(subtitle_text)
+    clean_sub = strip_pause_markers(subtitle_text)
+    clean_spoken = strip_pause_markers(spoken_tts_text)
+    display_tokens = _tokenize_display_words(clean_sub)
     if not display_tokens or tts_dur <= 0.08:
         return []
 
@@ -612,8 +614,8 @@ def align_subtitle_words(
 
         # Nếu chỉ lệch nhẹ (ví dụ Edge-TTS tách số hoặc từ ghép), nội suy trực tiếp trên trục thời gian WordBoundary
         same_script = (
-            not spoken_tts_text
-            or re.sub(r"\W+", "", subtitle_text.lower()) == re.sub(r"\W+", "", spoken_tts_text.lower())
+            not clean_spoken
+            or re.sub(r"\W+", "", clean_sub.lower()) == re.sub(r"\W+", "", clean_spoken.lower())
         )
         if same_script and abs(len(raw_wb) - len(display_tokens)) <= max(2, int(len(display_tokens) * 0.25)):
             n_disp = len(display_tokens)
@@ -689,8 +691,10 @@ def chunk_words_single_line(
     for idx, tw in enumerate(words):
         ww = _measure_text_w(draw, tw.text, font)
         add_w = ww if not cur_group else (space_w + ww)
-        # Ngắt nếu vượt số từ tối đa hoặc vượt chiều rộng 1 hàng (chừa biên cho hiệu ứng phóng to bounce 1.2x)
-        if cur_group and (len(cur_group) >= max_words or (cur_w + add_w) > max_line_width):
+        # Ngắt dòng tại khoảng dừng chủ ý (>= 0.35s, ví dụ [dừng 1s]) để không làm lộ vế sau trước khi đọc
+        has_intentional_pause = bool(cur_group and (tw.start - cur_group[-1].end) >= 0.35)
+        # Ngắt nếu có khoảng dừng, vượt số từ tối đa hoặc vượt chiều rộng 1 hàng (chừa biên cho hiệu ứng phóng to bounce 1.2x)
+        if cur_group and (has_intentional_pause or len(cur_group) >= max_words or (cur_w + add_w) > max_line_width):
             raw_groups.append(cur_group)
             cur_group = [tw]
             cur_w = ww
@@ -708,8 +712,13 @@ def chunk_words_single_line(
     if cur_group:
         raw_groups.append(cur_group)
 
-    # Cân bằng cụm cuối nếu chỉ còn 1 từ lẻ và cụm trước có >= 3 từ (chuyển 1 từ sang để đẹp mắt hơn)
-    if len(raw_groups) >= 2 and len(raw_groups[-1]) == 1 and len(raw_groups[-2]) >= 3:
+    # Cân bằng cụm cuối nếu chỉ còn 1 từ lẻ và cụm trước có >= 3 từ (không kéo vượt khoảng dừng chủ ý)
+    if (
+        len(raw_groups) >= 2
+        and len(raw_groups[-1]) == 1
+        and len(raw_groups[-2]) >= 3
+        and (raw_groups[-1][0].start - raw_groups[-2][-1].end) < 0.35
+    ):
         moved = raw_groups[-2][-1]
         cand = [moved, raw_groups[-1][0]]
         cand_w = _measure_text_w(draw, " ".join(w.text for w in cand), font)

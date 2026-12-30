@@ -13,7 +13,7 @@ import wave
 
 from PIL import Image
 
-from backend import cli_pipeline as cli, renderer
+from backend import cli_pipeline as cli, renderer, tts_engine
 from backend.card_animator import (
     _render_stack_exit_frame,
     build_attachment_pop_segments,
@@ -29,6 +29,14 @@ from backend.renderer import (
     _extract_standard_wav,
     _mix_wav_into_buffer,
     render_storyboard_video,
+)
+from backend.subtitle_engine import align_subtitle_words, chunk_words_single_line
+from backend.tts_engine import (
+    get_word_timings_path,
+    load_word_timings,
+    parse_tts_segments,
+    strip_pause_markers,
+    synthesize_voice_wav,
 )
 
 
@@ -406,6 +414,61 @@ class ThreadsBgmAndMotionTest(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(bright_exiting, bright_gone + 20)
         self.assertLess(bright_exiting, bright_hold - 10)
         self.assertLess(bright_gone, 40)
+
+    async def test_inline_dub_pause_markers_audio_and_subtitles(self):
+        # Kiểm tra bộ phân tích cú pháp [dừng Xs] và làm sạch phụ đề
+        segs = parse_tts_segments("bích phương [dừng 1s] khá bảnh")
+        self.assertEqual(segs, [("text", "bích phương"), ("pause", 1.0), ("text", "khá bảnh")])
+        self.assertEqual(strip_pause_markers("bích phương [dừng 1s] khá bảnh"), "bích phương khá bảnh")
+        self.assertEqual(
+            parse_tts_segments("nhìn kỹ [dừng 1,5 giây] rồi xem [pause: 0.8s] tiếp"),
+            [("text", "nhìn kỹ"), ("pause", 1.5), ("text", "rồi xem"), ("pause", 0.8), ("text", "tiếp")],
+        )
+        self.assertEqual(
+            parse_tts_segments("xem [ảnh] này [dung 0.5s] đỉnh thật"),
+            [("text", "xem [ảnh] này"), ("pause", 0.5), ("text", "đỉnh thật")],
+        )
+
+        # Tổng hợp WAV giả lập 2 đoạn đọc 0.5s ngăn bởi [dừng 1s] -> tổng 2.0s với khoảng im lặng chính xác ở giữa
+        async def fake_chunk(spoken, persona, dst_wav, target_sps=5.4):
+            _write_constant_tone_wav(dst_wav, duration_sec=0.5, amplitude=15000, freq=520.0)
+            words = spoken.split()
+            wb = [
+                {"text": w, "start": round(i * 0.25, 4), "end": round((i + 1) * 0.25, 4)}
+                for i, w in enumerate(words)
+            ]
+            get_word_timings_path(dst_wav).write_text(__import__("json").dumps(wb, ensure_ascii=False), encoding="utf-8")
+            return 0.5
+
+        out_wav = self.root / "dub_pause.wav"
+        with patch.object(tts_engine, "_synthesize_single_chunk_wav", side_effect=fake_chunk):
+            dur = await synthesize_voice_wav("bích phương [dừng 1s] khá bảnh", "nam_hong_bien", out_wav)
+
+        self.assertAlmostEqual(dur, 2.0, delta=0.02)
+        samples = _read_wav_samples(out_wav)
+        self.assertGreater(_rms_slice(samples, 0.05, 0.45), 8000)
+        self.assertEqual(_rms_slice(samples, 0.55, 1.45), 0.0)
+        self.assertGreater(_rms_slice(samples, 1.55, 1.95), 8000)
+
+        timings = load_word_timings(out_wav)
+        self.assertEqual([w["text"] for w in timings], ["bích", "phương", "khá", "bảnh"])
+        self.assertLessEqual(timings[1]["end"], 0.52)
+        self.assertGreaterEqual(timings[2]["start"], 1.48)
+
+        # Phụ đề tự bỏ thẻ [dừng 1s] và tách thành 2 dòng riêng qua khoảng dừng (không lộ vế sau sớm)
+        timed_words = align_subtitle_words(
+            "bích phương [dừng 1s] khá bảnh",
+            out_wav,
+            dur,
+            spoken_tts_text="bích phương [dừng 1s] khá bảnh",
+        )
+        self.assertEqual([w.text for w in timed_words], ["bích", "phương", "khá", "bảnh"])
+        chunks = chunk_words_single_line(timed_words, font_size=74, max_words=4)
+        self.assertEqual(len(chunks), 2)
+        self.assertEqual([w.text for w in chunks[0].words], ["bích", "phương"])
+        self.assertEqual([w.text for w in chunks[1].words], ["khá", "bảnh"])
+        self.assertLessEqual(chunks[0].end, 0.55)
+        self.assertGreaterEqual(chunks[1].start, 1.45)
 
 
 if __name__ == "__main__":

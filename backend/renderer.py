@@ -46,7 +46,7 @@ from .subtitle_engine import (
     analyze_background_and_pick_palette,
     build_card_subtitle_segments,
 )
-from .tts_engine import format_speed_label, get_wav_duration, synthesize_voice_wav
+from .tts_engine import format_speed_label, get_wav_duration, strip_pause_markers, synthesize_voice_wav
 
 SAMPLE_RATE = 44100
 NUM_CHANNELS = 2
@@ -377,6 +377,8 @@ def _pick_bgm_track(cfg: RenderConfig, *, include_social: bool = True) -> Option
         if explicit in tracks:
             return explicit
         norm_q = _norm_ascii(bgm_q)
+        if norm_q == "phan_bao_remix":
+            norm_q = "wrong_time_remix"
         for p in tracks:
             if p.name.lower() == bgm_q.lower() or _norm_ascii(p.stem) == norm_q:
                 return p
@@ -585,11 +587,11 @@ async def render_storyboard_video(
             tts_dur = max(1.6, min(6.0, word_count * 0.18))
 
         if cfg.subtitle_enabled and card.show_subtitle:
-            sub_txt = (card.subtitle_text or card.clean_tts_text or card.raw_text or "").strip()
+            sub_txt = strip_pause_markers(card.subtitle_text or card.clean_tts_text or card.raw_text or "")
             if sub_txt:
                 card_sub_specs.append({
                     "subtitle_text": sub_txt,
-                    "spoken_text": (card.clean_tts_text or card.raw_text or "").strip(),
+                    "spoken_text": strip_pause_markers(card.clean_tts_text or card.raw_text or ""),
                     "tts_start": cursor_t + tts_offset,
                     "tts_dur": tts_dur,
                     "tts_wav": tts_wav_used,
@@ -687,11 +689,11 @@ async def render_storyboard_video(
                         (att_tts_wav, att_start + att_tts_offset, cfg.tts_volume, None)
                     )
                     if cfg.subtitle_enabled and card.show_subtitle:
-                        att_sub_txt = (att.subtitle_text or att.tts_text or "").strip()
+                        att_sub_txt = strip_pause_markers(att.subtitle_text or att.tts_text or "")
                         if att_sub_txt:
                             card_sub_specs.append({
                                 "subtitle_text": att_sub_txt,
-                                "spoken_text": (att.tts_text or "").strip(),
+                                "spoken_text": strip_pause_markers(att.tts_text or ""),
                                 "tts_start": att_start + att_tts_offset,
                                 "tts_dur": att_tts_dur,
                                 "tts_wav": att_tts_wav,
