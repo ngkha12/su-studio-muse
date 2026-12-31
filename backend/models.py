@@ -31,6 +31,8 @@ VoiceModeType = Literal[
     "no_tts",            # Tắt giọng đọc, chỉ dùng SFX + thời gian tự đọc
 ]
 
+CardCaptureMode = Literal["auto", "full", "crop"]
+
 
 class MemeChoice(BaseModel):
     """Thông tin biểu cảm và SFX được gán cho từng thẻ (chỉ dùng SFX, không chèn ảnh/video meme)."""
@@ -150,6 +152,7 @@ class StoryCard(BaseModel):
     image_url: str = ""                       # URL ảnh (/media/...)
     image_width: int = 940
     image_height: int = 360
+    card_mode: Optional[CardCaptureMode] = None  # auto (trọn bài, chỉ cắt lửng trước preview) | full | crop
     screenshot_source: Literal["threads_dom", "reddit_dom", "reddit_screenshot"] = "threads_dom"
     display_text: str = ""
     text_mode: str = ""
@@ -191,6 +194,7 @@ class RenderConfig(BaseModel):
     bg_dim: float = Field(default=0.24, ge=0.0, le=0.85)
     transition: Literal["card_stack", "cut"] = "card_stack"
     transition_duration: float = Field(default=0.42, ge=0.18, le=0.90)
+    card_mode: CardCaptureMode = "auto"       # auto (full trọn bài, chỉ cắt lửng trước preview) | full | crop
     skip_author_chain: bool = False
     voice_mode: VoiceModeType = "mix_rule"
     allowed_voices: list[str] = Field(default_factory=list)

@@ -696,7 +696,10 @@ async def render_storyboard_video(
         if card_img.exists():
             card_stack_entries.append((card_img, cursor_t, card_end))
             last_visual_kind = "card"
-            safe_y = min(cfg.card_y_offset, max(160, 1480 - card.image_height))
+            bottom_limit = (cfg.subtitle_y - 105) if cfg.subtitle_enabled else 1660
+            avail_cut_h = max(320, bottom_limit - 184)
+            fitted_h = min(card.image_height, avail_cut_h)
+            safe_y = max(184, min(cfg.card_y_offset, bottom_limit - fitted_h))
             cut_overlays.append(
                 OverlayEvent(
                     kind="card_image",
@@ -968,8 +971,13 @@ async def render_storyboard_video(
                     f"enable='between(t,{ov.start_t:.3f},{ov.end_t:.3f})'[{out_label}]"
                 )
             else:
+                card_max_h = max(320, ((cfg.subtitle_y - 105) if (cfg.subtitle_enabled and card_sub_specs) else 1660) - 184)
+                prep_label = f"ov_card_prep_{idx}"
                 filter_parts.append(
-                    f"[{cur_label}][{in_idx}:v]overlay=x=(W-w)/2:y={ov.y_expr}:"
+                    f"[{in_idx}:v]scale='min(1024,iw)':'min({card_max_h},ih)':force_original_aspect_ratio=decrease[{prep_label}]"
+                )
+                filter_parts.append(
+                    f"[{cur_label}][{prep_label}]overlay=x=(W-w)/2:y={ov.y_expr}:"
                     f"enable='between(t,{ov.start_t:.3f},{ov.end_t:.3f})'[{out_label}]"
                 )
             cur_label = out_label

@@ -57,6 +57,12 @@ Quét bằng [threads_scrape.json](../examples/threads_scrape.json), chọn th�
   - Nếu SFX nằm ở cuối đoạn dub, thẻ/ảnh tự kéo đủ thời lượng để SFX chạy hết không bị cắt cụt.
 - Phụ đề tự động ẩn mọi thẻ `[dừng ...]` và `[sfx: ...]`, đồng thời tự ngắt dòng tại khoảng dừng để không làm lộ vế sau trước khi đọc.
 
+### Chế độ khung thẻ bài viết (`card_mode`: `auto` | `full` | `crop`)
+- `card_mode` (đặt ở cấp video hoặc ghi đè riêng trên từng thẻ trong `cards[]`):
+  - `"auto"` (**mặc định**): tự động dùng **`full`** (cắt trọn bài tới hết cụm tim/reply, khung giãn theo nội dung, không cắt cụt) cho mọi thẻ thông thường; chỉ dùng **`crop`** (cắt lửng ở `1060px`) khi ngay sau thẻ có đoạn preview ảnh/video.
+  - `"full"`: luôn cắt trọn bài (đủ cụm tim/reply, khung giãn theo nội dung và tự co tỷ lệ vừa vùng an toàn nếu bài siêu dài — không bao giờ cắt cụt), kể cả khi thẻ có preview.
+  - `"crop"`: ép cắt lửng (chỉ nên dùng trước preview).
+
 ### Motion-out mượt cho thẻ cuối video
 - Ở chế độ mặc định `card_stack`, thẻ cuối (hoặc ảnh preview cuối nếu video kết thúc ở ảnh) tự động trượt lùi & mờ dần mượt trong khoảng tail cuối video thay vì hard cut đột ngột.
 

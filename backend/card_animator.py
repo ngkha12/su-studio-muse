@@ -143,11 +143,13 @@ def _paste_centered(
     y_top: float,
     add_elevation_shadow: bool = False,
     shadow_alpha: float = 1.0,
+    max_canvas_bottom: Optional[int] = None,
 ) -> None:
     if layer is None:
         return
     x = (FRAME_W - layer.width) // 2
     y = int(round(y_top))
+    bottom_limit = min(canvas.height, int(max_canvas_bottom)) if max_canvas_bottom is not None else canvas.height
     if add_elevation_shadow and shadow_alpha > 0.02:
         # Bóng đổ tách tầng phía sau thẻ chính để thẻ cũ phía sau lấp ló rõ chiều sâu 3D
         pad = 28
@@ -169,7 +171,7 @@ def _paste_centered(
         dst_x = max(0, sx)
         dst_y = max(0, sy)
         src_x1 = min(sw, canvas.width - sx)
-        src_y1 = min(sh, canvas.height - sy)
+        src_y1 = min(sh, bottom_limit - sy)
         if src_x1 > src_x0 and src_y1 > src_y0:
             canvas.alpha_composite(shadow, dest=(dst_x, dst_y), source=(src_x0, src_y0, src_x1, src_y1))
 
@@ -178,25 +180,46 @@ def _paste_centered(
     dst_x = max(0, x)
     dst_y = max(0, y)
     src_x1 = min(layer.width, canvas.width - x)
-    src_y1 = min(layer.height, canvas.height - y)
+    src_y1 = min(layer.height, bottom_limit - y)
     if src_x1 > src_x0 and src_y1 > src_y0:
         canvas.alpha_composite(layer, dest=(dst_x, dst_y), source=(src_x0, src_y0, src_x1, src_y1))
+
+
+def _min_local_y(back_cards_count: int = 0) -> float:
+    """Chừa đúng khoảng trống phía trên cho số thẻ cũ đang xếp lùi (0 thẻ sau -> mở rộng tối đa cho bài dài)."""
+    if back_cards_count <= 0:
+        return 24.0
+    if back_cards_count == 1:
+        return 116.0
+    return 196.0
+
+
+def _limit_canvas_bottom(max_bottom_screen_y: Optional[int] = None) -> int:
+    return (
+        min(STACK_CANVAS_H - 24, int(max_bottom_screen_y) - STACK_CANVAS_Y)
+        if max_bottom_screen_y is not None
+        else (STACK_CANVAS_H - 24)
+    )
+
+
+def _available_card_height(
+    max_bottom_screen_y: Optional[int] = None,
+    back_cards_count: int = 0,
+) -> int:
+    return max(320, int(_limit_canvas_bottom(max_bottom_screen_y) - _min_local_y(back_cards_count)))
 
 
 def _compute_active_y_local(
     card_h: int,
     preferred_screen_y: int,
     max_bottom_screen_y: Optional[int] = None,
+    back_cards_count: int = 0,
 ) -> float:
-    """Tính tọa độ Y trong canvas stack sao cho thẻ nằm gọn vùng an toàn và không đè phụ đề dưới."""
+    """Tính tọa độ Y trong canvas stack sao cho thẻ nằm gọn vùng an toàn, giãn theo nội dung và không đè phụ đề dưới."""
     preferred_local = float(preferred_screen_y - STACK_CANVAS_Y)
-    min_local = 240.0  # Chừa chỗ cho 2 thẻ xếp lùi phía trên (-96px, -176px) lấp ló rõ header/mép thẻ
-    limit_canvas_bottom = (
-        min(STACK_CANVAS_H - 36, int(max_bottom_screen_y) - STACK_CANVAS_Y)
-        if max_bottom_screen_y is not None
-        else (STACK_CANVAS_H - 36)
-    )
-    max_local = max(min_local, float(limit_canvas_bottom - card_h))
+    min_local = _min_local_y(back_cards_count)
+    limit_bottom = _limit_canvas_bottom(max_bottom_screen_y)
+    max_local = max(min_local, float(limit_bottom - card_h))
     return max(min_local, min(preferred_local, max_local))
 
 
@@ -205,6 +228,7 @@ def _render_stack_frame(
     new_img: Image.Image,
     u: float,
     active_y_local: float,
+    back_bottom_limit: Optional[int] = None,
 ) -> Image.Image:
     """
     Vẽ 1 khung hình RGBA 1080xSTACK_CANVAS_H tại tiến độ chuyển cảnh u in [0, 1].
@@ -240,7 +264,7 @@ def _render_stack_frame(
             al = _lerp(src_cfg["alpha"], dst_cfg["alpha"], _ease_out_cubic(u))
 
         layer = _transform_card_rgba(img, scale=sc, dim=dm, alpha=al)
-        _paste_centered(canvas, layer, active_y_local + dy)
+        _paste_centered(canvas, layer, active_y_local + dy, max_canvas_bottom=back_bottom_limit)
 
     # Thẻ mới ở phía trước: trồi lên từ dưới + scale 0.91 -> 1.00 (overshoot nhẹ) + sáng nổi bật
     front_dy = 128.0 * (1.0 - sp_front)
@@ -262,6 +286,7 @@ def _render_stack_exit_frame(
     stack_imgs: list[Image.Image],
     u: float,
     active_y_local: float,
+    back_bottom_limit: Optional[int] = None,
 ) -> Image.Image:
     """
     Vẽ 1 khung hình motion-out mượt cho cụm thẻ cuối video tại tiến độ u in [0, 1].
@@ -300,6 +325,7 @@ def _render_stack_exit_frame(
             active_y_local + dy,
             add_elevation_shadow=(depth == 0 and len(visible) > 1),
             shadow_alpha=al,
+            max_canvas_bottom=(back_bottom_limit if depth > 0 else None),
         )
 
     return canvas
@@ -364,11 +390,23 @@ def build_card_stack_segments(
         with Image.open(card_path) as raw_im:
             new_img = raw_im.convert("RGBA")
 
+        back_count = min(len(history_imgs), MAX_VISIBLE_BEHIND)
+        avail_h = _available_card_height(max_bottom_screen_y, back_cards_count=back_count)
+        if new_img.height > avail_h:
+            # Co tỷ lệ đồng đều theo chiều cao vùng an toàn để hiển thị trọn bài (không cắt cụt đuôi)
+            fit_scale = avail_h / float(new_img.height)
+            new_img = new_img.resize(
+                (max(8, int(round(new_img.width * fit_scale))), max(8, int(round(new_img.height * fit_scale)))),
+                Image.Resampling.LANCZOS,
+            )
+
         active_y_local = _compute_active_y_local(
             new_img.height,
             preferred_screen_y,
             max_bottom_screen_y=max_bottom_screen_y,
+            back_cards_count=back_count,
         )
+        back_bottom_limit = _limit_canvas_bottom(max_bottom_screen_y)
         dur = end_t - start_t
         trans_dur = min(max(0.18, float(transition_dur)), max(0.18, dur * 0.45))
         n_frames = max(6, int(round(trans_dur * FPS)))
@@ -378,7 +416,15 @@ def build_card_stack_segments(
         anim_frames: list[Image.Image] = []
         for f_idx in range(n_frames):
             u = f_idx / float(max(1, n_frames - 1))
-            anim_frames.append(_render_stack_frame(history_imgs, new_img, u, active_y_local))
+            anim_frames.append(
+                _render_stack_frame(
+                    history_imgs,
+                    new_img,
+                    u,
+                    active_y_local,
+                    back_bottom_limit=back_bottom_limit,
+                )
+            )
 
         mov_path = render_tmp / f"stack_anim_{idx:02d}.mov"
         if _encode_frames_to_rgba_mov(anim_frames, mov_path, fps=FPS):
@@ -422,7 +468,12 @@ def build_card_stack_segments(
                 actual_out_dur = n_out / float(FPS)
                 stack_imgs = [new_img] + history_imgs[:MAX_VISIBLE_BEHIND]
                 out_frames = [
-                    _render_stack_exit_frame(stack_imgs, (f_idx + 1) / float(n_out), active_y_local)
+                    _render_stack_exit_frame(
+                        stack_imgs,
+                        (f_idx + 1) / float(n_out),
+                        active_y_local,
+                        back_bottom_limit=back_bottom_limit,
+                    )
                     for f_idx in range(n_out)
                 ]
                 out_mov = render_tmp / f"stack_out_{idx:02d}.mov"

@@ -232,14 +232,43 @@ def comment_identity_key(username: str, permalink: str, text: str) -> str:
     return f"txt:{(username or '').strip().lower()}::{clean_t}"
 
 
+DEFAULT_CROP_CARD_HEIGHT = 1060
+DEFAULT_FULL_MAX_HEIGHT = 1480
+
+
+def resolve_effective_card_mode(
+    requested_mode: Optional[str],
+    has_preview: bool,
+) -> str:
+    """
+    Quyết định chế độ chụp thẻ:
+    - 'full': cắt trọn bài (đủ cụm tim/reply), khung giãn theo nội dung.
+    - 'crop': cắt lửng (chỉ dùng trước preview hoặc khi biên tập chỉ định rõ).
+    - 'auto' (mặc định): tự dùng 'crop' nếu ngay sau thẻ có preview ảnh/video, ngược lại luôn 'full'.
+    """
+    m = str(requested_mode or "auto").strip().lower()
+    if m in {"full", "tron_bai", "full_card", "no_crop", "uncropped"}:
+        return "full"
+    if m in {"crop", "cat_lung", "truncate", "compact", "preview"}:
+        return "crop"
+    return "crop" if has_preview else "full"
+
+
 def polish_card_image(
     raw_png_path: Path,
     out_png_path: Path,
     target_width: Optional[int] = None,
     radius: int = 28,
     role: str = "comment",
+    capture_mode: str = "full",
+    max_height: Optional[int] = None,
 ) -> tuple[int, int]:
-    """Hậu kỳ ảnh chụp màn hình DOM thật từ Threads Dark Mode: bo góc, viền sáng mảnh tách lớp card_stack & đổ bóng."""
+    """
+    Hậu kỳ ảnh chụp màn hình DOM thật từ Threads Dark Mode: bo góc, viền sáng mảnh tách lớp card_stack & đổ bóng.
+    - capture_mode='full': cắt trọn bài (không cắt cụt cụm tim/reply), khung giãn tự nhiên theo nội dung;
+      chỉ thu nhỏ đồng đều theo tỷ lệ khi bài quá cao vượt vùng an toàn của khung 9:16.
+    - capture_mode='crop': cắt lửng ở mức max_height (mặc định 1060px), dùng trước đoạn preview ảnh/video.
+    """
     if target_width is None:
         target_width = 948 if role == "main_post" else 920
     target_width = target_width // 2 * 2
@@ -251,26 +280,48 @@ def polish_card_image(
             raise ValueError("Ảnh thẻ chụp được bị rỗng.")
 
         ratio = target_width / float(orig_w)
-        target_h = max(120, int(round(orig_h * ratio) // 2 * 2))
-        if target_h > 1060:
-            im = im.resize((target_width, target_h), Image.Resampling.LANCZOS)
-            im = im.crop((0, 0, target_width, 1060))
-            target_h = 1060
+        natural_h = max(120, int(round(orig_h * ratio) // 2 * 2))
+
+        if capture_mode == "crop":
+            crop_cap = DEFAULT_CROP_CARD_HEIGHT
+            if max_height is not None and max_height > 0:
+                crop_cap = min(crop_cap, int(max_height) // 2 * 2)
+            target_w = target_width
+            if natural_h > crop_cap:
+                im = im.resize((target_w, natural_h), Image.Resampling.LANCZOS)
+                im = im.crop((0, 0, target_w, crop_cap))
+                target_h = crop_cap
+            else:
+                im = im.resize((target_w, natural_h), Image.Resampling.LANCZOS)
+                target_h = natural_h
         else:
-            im = im.resize((target_width, target_h), Image.Resampling.LANCZOS)
+            full_cap = (
+                max(360, int(max_height) // 2 * 2)
+                if (max_height is not None and max_height > 0)
+                else DEFAULT_FULL_MAX_HEIGHT
+            )
+            if natural_h <= full_cap:
+                target_w = target_width
+                target_h = natural_h
+            else:
+                # Giữ trọn 100% bài viết (từ tiêu đề tới cụm tim/reply), không crop mất đuôi
+                fit_scale = full_cap / float(orig_h)
+                target_w = max(240, int(round(orig_w * fit_scale) // 2 * 2))
+                target_h = full_cap
+            im = im.resize((target_w, target_h), Image.Resampling.LANCZOS)
 
-        mask = Image.new("L", (target_width, target_h), 0)
+        mask = Image.new("L", (target_w, target_h), 0)
         mask_draw = ImageDraw.Draw(mask)
-        mask_draw.rounded_rectangle([(0, 0), (target_width, target_h)], radius=radius, fill=255)
+        mask_draw.rounded_rectangle([(0, 0), (target_w, target_h)], radius=radius, fill=255)
 
-        rounded_card = Image.new("RGBA", (target_width, target_h), (0, 0, 0, 0))
+        rounded_card = Image.new("RGBA", (target_w, target_h), (0, 0, 0, 0))
         rounded_card.paste(im, (0, 0), mask)
 
         # Viền sáng hairline giúp phân tầng rõ ràng giữa thẻ sáng ở trước & thẻ phủ tối xếp phía sau
         edge = Image.new("RGBA", rounded_card.size)
         rim = ImageDraw.Draw(edge)
         rim.rounded_rectangle(
-            [(1, 1), (target_width - 2, target_h - 2)],
+            [(1, 1), (target_w - 2, target_h - 2)],
             radius=radius,
             outline=(255, 255, 255, 36),
             width=2,
@@ -279,14 +330,14 @@ def polish_card_image(
         rounded_card.alpha_composite(edge)
 
         pad = 28
-        canvas_w = (target_width + pad * 2) // 2 * 2
+        canvas_w = (target_w + pad * 2) // 2 * 2
         canvas_h = (target_h + pad * 2) // 2 * 2
 
         canvas = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
         shadow = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
         shadow_draw = ImageDraw.Draw(shadow)
         shadow_draw.rounded_rectangle(
-            [(pad, pad + 10), (pad + target_width, pad + target_h + 10)],
+            [(pad, pad + 10), (pad + target_w, pad + target_h + 10)],
             radius=radius,
             fill=(0, 0, 0, 225),
         )
@@ -389,7 +440,7 @@ _HARVEST_VISIBLE_JS = """
         let chosen = timeEl.closest('div[data-pressable-container="true"]');
         if (chosen) {
             const r = chosen.getBoundingClientRect();
-            if (!chosen.querySelector('a[href^="/@"]') || r.width < 280 || r.height < 50 || r.height > 1800) {
+            if (!chosen.querySelector('a[href^="/@"]') || r.width < 280 || r.height < 50 || r.height > 5200) {
                 chosen = null;
             }
         }
@@ -399,7 +450,7 @@ _HARVEST_VISIBLE_JS = """
                 const rect = node.getBoundingClientRect();
                 const hasAuthorLink = node.querySelector('a[href^="/@"]');
                 const isPressable = node.getAttribute('data-pressable-container') === 'true';
-                if (hasAuthorLink && rect.width >= 280 && rect.height >= 60 && rect.height <= 1600) {
+                if (hasAuthorLink && rect.width >= 280 && rect.height >= 60 && rect.height <= 4600) {
                     chosen = node;
                     if (isPressable) break;
                 }
@@ -667,6 +718,8 @@ async def _capture_dom_block_screenshot(
     dom_id: str,
     out_png: Path,
     role: str,
+    capture_mode: str = "full",
+    max_height: Optional[int] = None,
 ) -> Optional[tuple[int, int]]:
     """Chụp màn hình DOM thật 100% của 1 thẻ Threads ngay khi nó đang mount trên màn hình."""
     locator = page.locator(f'[data-su-dom-id="{dom_id}"]').first
@@ -676,6 +729,7 @@ async def _capture_dom_block_screenshot(
             return None
         await locator.evaluate(
             """(el) => {
+                el.style.boxSizing = 'border-box';
                 el.style.backgroundColor = '#121216';
                 el.style.padding = '16px 18px';
                 el.style.borderRadius = '18px';
@@ -694,7 +748,13 @@ async def _capture_dom_block_screenshot(
         await locator.scroll_into_view_if_needed(timeout=4000)
         await page.wait_for_timeout(120)
         await locator.screenshot(path=str(raw_png))
-        w, h = polish_card_image(raw_png, out_png, role=role)
+        w, h = polish_card_image(
+            raw_png,
+            out_png,
+            role=role,
+            capture_mode=capture_mode,
+            max_height=max_height,
+        )
         return w, h
     except Exception:
         return None
@@ -776,6 +836,9 @@ async def capture_threads_storyboard_screenshots(
     targets: list[dict[str, Any]],
     job_dir: Path,
     scroll_rounds: int = 28,
+    default_card_mode: str = "auto",
+    show_post_images: bool = True,
+    max_full_card_height: Optional[int] = None,
 ) -> dict[int, dict[str, Any]]:
     """
     Flow A — Chụp màn hình DOM THẬT 100% từ Meta Threads cho đúng danh sách thẻ Muse AI đã chọn trong storyboard:
@@ -869,8 +932,32 @@ async def capture_threads_storyboard_screenshots(
                     if best_blk is not None and best_score >= 50:
                         uid = uuid.uuid4().hex[:5]
                         out_png = job_dir / f"dom_card_{t_idx:02d}_{uid}.png"
+                        t_media = target.get("media")
+                        if t_media is not None:
+                            has_preview = any(
+                                (getattr(m, "play_mode", None) or (m.get("play_mode") if isinstance(m, dict) else "full")) != "skip"
+                                for m in t_media
+                            )
+                        else:
+                            has_preview = bool(
+                                show_post_images
+                                and target.get("show_images", True)
+                                and (
+                                    bool(target.get("image_urls"))
+                                    or (target.get("include_scraped_images", False) and bool(best_blk.get("imageUrls")))
+                                )
+                            )
+                        eff_mode = resolve_effective_card_mode(
+                            target.get("card_mode") or default_card_mode,
+                            has_preview=has_preview,
+                        )
                         dims = await _capture_dom_block_screenshot(
-                            page, best_blk["domId"], out_png, role=target["role"]
+                            page,
+                            best_blk["domId"],
+                            out_png,
+                            role=target["role"],
+                            capture_mode=eff_mode,
+                            max_height=max_full_card_height,
                         )
                         if dims:
                             w, h = dims
@@ -879,6 +966,7 @@ async def capture_threads_storyboard_screenshots(
                                 "image_path": out_png,
                                 "image_width": w,
                                 "image_height": h,
+                                "card_mode": eff_mode,
                                 "scraped_video_urls": list(best_blk.get("videoUrls") or []),
                                 "scraped_image_urls": list(best_blk.get("imageUrls") or []),
                                 "likes_str": best_blk.get("likesStr") or "",
@@ -927,6 +1015,9 @@ async def scrape_threads_post(
     target_usernames: Any = None,
     skip_author_chain: bool = False,
     capture_screenshots: bool = True,
+    card_mode: str = "auto",
+    show_post_images: bool = True,
+    max_full_card_height: Optional[int] = None,
 ) -> tuple[str, list[ScrapedCardRaw]]:
     """
     Cào bài gốc, chuỗi bài nối chủ tus (bỏ nếu skip_author_chain=True) và pool bình luận cấp 1 sâu & raw.
@@ -1031,7 +1122,18 @@ async def scrape_threads_post(
                             uid = uuid.uuid4().hex[:5]
                             snap_png = job_dir / f"dom_snap_{len(screenshot_by_key):02d}_{uid}.png"
                             role_hint = "main_post" if is_op_cand else "comment"
-                            dims = await _capture_dom_block_screenshot(page, blk["domId"], snap_png, role=role_hint)
+                            eff_mode = resolve_effective_card_mode(
+                                card_mode,
+                                has_preview=bool(show_post_images and bool(img_urls)),
+                            )
+                            dims = await _capture_dom_block_screenshot(
+                                page,
+                                blk["domId"],
+                                snap_png,
+                                role=role_hint,
+                                capture_mode=eff_mode,
+                                max_height=max_full_card_height,
+                            )
                             if dims:
                                 screenshot_by_key[k] = (snap_png, dims[0], dims[1])
                                 if img_urls:

@@ -13,7 +13,7 @@ import wave
 
 from PIL import Image
 
-from backend import cli_pipeline as cli, renderer, tts_engine
+from backend import cli_pipeline as cli, renderer, scraper, tts_engine
 from backend.card_animator import (
     _render_stack_exit_frame,
     build_attachment_pop_segments,
@@ -677,6 +677,88 @@ class ThreadsBgmAndMotionTest(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(_rms_slice(master, att_tts_start + 0.45, att_tts_start + 0.65), 4000)
         self.assertLess(_rms_slice(master, att_tts_start + 0.80, att_tts_start + 1.10), 100)
         self.assertGreater(_rms_slice(master, att_tts_start + 1.25, att_tts_start + 1.55), 4000)
+
+    def test_full_card_mode_preserves_heart_reply_bar_and_crop_only_before_preview(self):
+        # 1. Quy tắc auto: cắt trọn bài (full) cho bài thường, chỉ cắt lửng (crop) trước preview
+        self.assertEqual(scraper.resolve_effective_card_mode("auto", has_preview=False), "full")
+        self.assertEqual(scraper.resolve_effective_card_mode("auto", has_preview=True), "crop")
+        self.assertEqual(scraper.resolve_effective_card_mode("full", has_preview=True), "full")
+        self.assertEqual(scraper.resolve_effective_card_mode("crop", has_preview=False), "crop")
+
+        # 2. Payload CLI nhận card_mode (mặc định auto) và alias
+        args = cli.build_parser().parse_args([])
+        self.assertEqual(cli.build_render_config_from_payload({}, "mix_rule", [], None, 5.4, args).card_mode, "auto")
+        self.assertEqual(
+            cli.build_render_config_from_payload({"card_mode": "full"}, "mix_rule", [], None, 5.4, args).card_mode,
+            "full",
+        )
+        self.assertEqual(
+            cli.build_render_config_from_payload({"crop_mode": "preview"}, "mix_rule", [], None, 5.4, args).card_mode,
+            "crop",
+        )
+
+        # 3. Tạo ảnh chụp DOM bài dài (1290x1800 -> ở bề rộng 948px cao 1322px > 1060px)
+        # Vẽ thanh màu đỏ nổi bật (255, 40, 80) ở 80px cuối cùng giả lập cụm tim/reply
+        raw_tall = self.root / "raw_tall_post.png"
+        im = Image.new("RGBA", (1290, 1800), (24, 24, 30, 255))
+        bar = Image.new("RGBA", (1290, 80), (255, 40, 80, 255))
+        im.paste(bar, (0, 1720))
+        im.save(raw_tall)
+
+        def has_red_footer(png_path: Path) -> bool:
+            with Image.open(png_path) as out_im:
+                rgba = out_im.convert("RGBA")
+                # Quét 120px cuối cùng ở giữa chiều ngang xem còn dải tim/reply đỏ hay không
+                w, h = rgba.size
+                cx = w // 2
+                return any(rgba.getpixel((cx, y))[0] > 200 and rgba.getpixel((cx, y))[1] < 90 for y in range(max(0, h - 140), h))
+
+        # Mode full (không subtitle, max_height=1420): khung giãn đúng chiều cao 1322 + 56 = 1378px, còn nguyên cụm tim/reply
+        out_full = self.root / "card_full.png"
+        fw, fh = scraper.polish_card_image(raw_tall, out_full, role="main_post", capture_mode="full", max_height=1420)
+        self.assertEqual(fw, 948 + 56)
+        self.assertEqual(fh, 1322 + 56)
+        self.assertTrue(has_red_footer(out_full))
+
+        # Mode full với bài siêu dài vượt vùng an toàn (max_height=1176): co tỷ lệ đồng đều, KHÔNG cắt cụt cụm tim/reply
+        raw_ultra = self.root / "raw_ultra_post.png"
+        im_u = Image.new("RGBA", (1290, 2400), (24, 24, 30, 255))
+        im_u.paste(Image.new("RGBA", (1290, 100), (255, 40, 80, 255)), (0, 2300))
+        im_u.save(raw_ultra)
+        out_ultra = self.root / "card_ultra_full.png"
+        uw, uh = scraper.polish_card_image(raw_ultra, out_ultra, role="main_post", capture_mode="full", max_height=1176)
+        self.assertEqual(uh, 1176 + 56)
+        self.assertLess(uw, 948 + 56)
+        self.assertTrue(has_red_footer(out_ultra))
+
+        # Mode crop (trước preview): cắt lửng tại 1060 + 56 = 1116px
+        out_crop = self.root / "card_crop.png"
+        cw, ch = scraper.polish_card_image(raw_tall, out_crop, role="main_post", capture_mode="crop", max_height=1420)
+        self.assertEqual(cw, 948 + 56)
+        self.assertEqual(ch, 1060 + 56)
+        self.assertFalse(has_red_footer(out_crop))
+
+        # 4. card_animator hiển thị trọn thẻ full cao 1378px ngay cả khi có phụ đề (max_bottom_screen_y=1415),
+        # không cắt mất cụm tim/reply và không tràn xuống vùng phụ đề
+        tmp_anim = self.root / "anim_full_tmp"
+        tmp_anim.mkdir()
+        segs = build_card_stack_segments(
+            [(out_full, 0.14, 2.50)],
+            tmp_anim,
+            preferred_screen_y=460,
+            max_bottom_screen_y=1415,
+            exit_last_card=True,
+            max_end_t=3.35,
+        )
+        hold_seg = next(s for s in segs if "stack_hold_" in s.file_path.name)
+        with Image.open(hold_seg.file_path) as hold_im:
+            rgba = hold_im.convert("RGBA")
+            w, h = rgba.size
+            cx = w // 2
+            red_ys = [y for y in range(h) if rgba.getpixel((cx, y))[0] > 200 and rgba.getpixel((cx, y))[1] < 90]
+            self.assertTrue(red_ys, "Cụm tim/reply bị mất trong stack_hold của thẻ full!")
+            # Phải nằm gọn phía trên vùng phụ đề (1415 - STACK_CANVAS_Y(160) = 1255)
+            self.assertLessEqual(max(red_ys), 1255)
 
 
 if __name__ == "__main__":

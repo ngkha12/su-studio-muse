@@ -138,6 +138,32 @@ def _opt_bool(val: Any, default: bool) -> bool:
     return _str2bool(val)
 
 
+def _normalize_card_mode(raw: Any) -> Optional[str]:
+    if raw is None:
+        return None
+    s = str(raw).strip().lower()
+    if not s:
+        return None
+    if s in {"auto"}:
+        return "auto"
+    if s in {"full", "tron_bai", "full_card", "no_crop", "uncropped"}:
+        return "full"
+    if s in {"crop", "cat_lung", "truncate", "compact", "preview"}:
+        return "crop"
+    return None
+
+
+def _compute_max_full_card_height(cfg: Optional[RenderConfig]) -> int:
+    """Tính chiều cao nội dung tối đa của thẻ chế độ full để vừa gọn khung 9:16 và không đè phụ đề."""
+    if cfg is None:
+        return 1420
+    if cfg.subtitle_enabled:
+        bottom_limit = max(600, int(cfg.subtitle_y) - 105)
+        max_canvas_h = max(480, bottom_limit - 184)
+        return max(420, (max_canvas_h - 56) // 2 * 2)
+    return 1420
+
+
 def _raw_to_story_card(raw: Any) -> StoryCard:
     """Chuyển 1 ScrapedCardRaw thành StoryCard (ảnh chụp DOM thật từ Threads)."""
     att_models = [
@@ -281,6 +307,16 @@ def _apply_single_override(
     if ov.get("show_images") is not None:
         card.show_images = _str2bool(ov.get("show_images"))
         _mark_override(card, "show_images")
+
+    cm_raw = next(
+        (ov.get(k) for k in ("card_mode", "card_capture_mode", "card_crop_mode", "capture_mode", "crop_mode") if ov.get(k) not in (None, "")),
+        None,
+    )
+    if cm_raw is not None:
+        norm_cm = _normalize_card_mode(cm_raw)
+        if norm_cm:
+            card.card_mode = norm_cm  # type: ignore[assignment]
+            _mark_override(card, "card_mode")
 
     img_dur_raw = next(
         (ov.get(k) for k in ("image_duration", "image_sec", "image_seconds") if ov.get(k) not in (None, "")),
@@ -498,6 +534,7 @@ def _serialize_cards_for_manifest(
             "emotion": c.emotion,
             "sfx": sfx_actual,
             "show_images": c.show_images,
+            "card_mode": c.card_mode,
             "image_screentime": c.image_screentime,
             "image_duration": c.image_duration,
             "image_bgm_volume": c.image_bgm_volume,
@@ -571,6 +608,12 @@ def build_render_config_from_payload(
         bool(getattr(fallback_args, "skip_author_chain", False)),
     )
 
+    card_mode_raw = next(
+        (cfg.get(k) for k in ("card_mode", "card_capture_mode", "card_crop_mode", "capture_mode", "crop_mode") if cfg.get(k) not in (None, "")),
+        None,
+    )
+    resolved_card_mode = _normalize_card_mode(card_mode_raw) or "auto"
+
     post_img_sfx = "none" if not sfx_enabled else str(cfg.get("post_image_sfx") or "none").strip()
 
     return RenderConfig(
@@ -582,6 +625,7 @@ def build_render_config_from_payload(
         bg_dim=_clamp_float(cfg.get("bg_dim"), 0.0, 0.85, 0.24),
         transition=transition,  # type: ignore[arg-type]
         transition_duration=_clamp_float(cfg.get("transition_duration"), 0.18, 0.90, 0.42),
+        card_mode=resolved_card_mode,  # type: ignore[arg-type]
         skip_author_chain=skip_author_chain,
         voice_mode=resolved_mode,  # type: ignore[arg-type]
         allowed_voices=allowed_voices,
@@ -671,6 +715,7 @@ async def _build_storyboard_cards_from_payload(
     scroll_rounds: int = 28,
     exclude_sfx: Optional[set[str]] = None,
     reddit_config: Optional[RenderConfig] = None,
+    render_config: Optional[RenderConfig] = None,
 ) -> tuple[str, list[StoryCard], dict[str, str], list[str]]:
     """Shared Muse overrides and attachments for Threads captures and Reddit cards."""
     if reddit_config is None and (not source_url or not source_url.startswith("http")):
@@ -737,6 +782,12 @@ async def _build_storyboard_cards_from_payload(
 
         show_images = _opt_bool(item.get("show_images"), True)
         include_scraped_images = _opt_bool(item.get("include_scraped_images"), False)
+        card_mode_item = _normalize_card_mode(
+            next(
+                (item.get(k) for k in ("card_mode", "card_capture_mode", "card_crop_mode", "capture_mode", "crop_mode") if item.get(k) not in (None, "")),
+                None,
+            )
+        )
         image_sfx = str(item.get("image_sfx") or "").strip() or None
         image_bgm_volume = _opt_float(
             next(
@@ -839,6 +890,7 @@ async def _build_storyboard_cards_from_payload(
                 ),
                 "show_images": show_images,
                 "include_scraped_images": include_scraped_images,
+                "card_mode": card_mode_item,
                 "image_urls": img_urls,
                 "image_screentime": screentime,
                 "image_duration": img_dur_single,
@@ -861,8 +913,15 @@ async def _build_storyboard_cards_from_payload(
         max_height = min(1000, reddit_config.subtitle_y - 515) if reddit_config.subtitle_enabled else 1000
         dom_captured = await render_reddit_cards(cleaned_specs, job_dir, max_height, source_url, scroll_rounds)
     else:
+        eff_cfg = render_config
         dom_captured = await capture_threads_storyboard_screenshots(
-            source_url, targets=cleaned_specs, job_dir=job_dir, scroll_rounds=scroll_rounds,
+            source_url,
+            targets=cleaned_specs,
+            job_dir=job_dir,
+            scroll_rounds=scroll_rounds,
+            default_card_mode=eff_cfg.card_mode if eff_cfg else "auto",
+            show_post_images=eff_cfg.show_post_images if eff_cfg else True,
+            max_full_card_height=_compute_max_full_card_height(eff_cfg),
         )
 
     cards: list[StoryCard] = []
@@ -947,6 +1006,7 @@ async def _build_storyboard_cards_from_payload(
             image_url=to_media_url(snap["image_path"]),
             image_width=snap["image_width"],
             image_height=snap["image_height"],
+            card_mode=snap.get("card_mode") or sp["card_mode"],
             screenshot_source=(
                 "reddit_screenshot" if sp["reddit"].get("screenshot")
                 else "reddit_dom" if reddit_config else "threads_dom"
@@ -1206,6 +1266,7 @@ async def _run_produce(args: argparse.Namespace, progress_cb=None) -> int:
             source_url=source_url,
             raw_cards_spec=prepare_reddit_cards(payload_cfg, cards_payload) if reddit else cards_payload,
             reddit_config=render_cfg if reddit else None,
+            render_config=render_cfg,
             job_dir=job_dir,
             skip_author_chain=skip_author_chain,
             scroll_rounds=scroll_rounds,
@@ -1255,6 +1316,9 @@ async def _run_produce(args: argparse.Namespace, progress_cb=None) -> int:
             target_usernames=combined_target_raw,
             skip_author_chain=skip_author_chain,
             capture_screenshots=True,
+            card_mode=render_cfg.card_mode,
+            show_post_images=render_cfg.show_post_images,
+            max_full_card_height=_compute_max_full_card_height(render_cfg),
         )
 
         all_models = [_raw_to_story_card(rc) for rc in raw_cards]
