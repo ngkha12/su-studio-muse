@@ -122,7 +122,7 @@ Ví dụ một thẻ có ảnh đầu tiên và video đầu tiên. Đoạn 12,5
 | `fit`, `scale` | `contain` giữ trọn khung, `cover` cắt giữa cho đầy màn hình dọc, `original` giữ kích thước gốc trong khung an toàn. `scale` 0.1–2, mặc định 1. |
 | `loop`, `duration` | `loop: true` lặp phần đã chọn trong `duration` giây, mặc định hai lượt. Ảnh dùng `duration` trực tiếp, tối thiểu 0.4 giây. |
 | `transition` | Video dùng `cut` hoặc `fade`. Chuyển thẻ vẫn dùng `transition` cấp video. |
-| `tts_text`, `voice`, `voice_speed`, `subtitle_text`, `sfx` | Dub, phụ đề và âm thanh riêng cho media. Bật TTS và phụ đề ở cấp video. Có thể chèn `[dừng Xs]` (vd `bích phương [dừng 1s] khá bảnh`) ngay trong `tts_text` để ngắt nhịp. Nếu dub dài hơn clip, giữ khung cuối cho hết câu hoặc lặp khi bật loop. |
+| `tts_text`, `voice`, `voice_speed`, `subtitle_text`, `sfx` | Dub, phụ đề và âm thanh riêng cho media. Bật TTS và phụ đề ở cấp video. Có thể chèn `[dừng Xs]` và `[sfx: tên_sfx]` (tùy chọn `, vol=...`, `, wait`, vd `bích phương [sfx: vine_boom] [dừng 1s] khá bảnh`) ngay trong `tts_text`. Nếu dub dài hơn clip, giữ khung cuối cho hết câu hoặc lặp khi bật loop. |
 
 Video dạng thẻ dùng cùng góc bo, viền và bóng với ảnh. Để phủ kín màn hình, dùng `fit: "cover"` với `scale: 1`.
 
@@ -148,7 +148,7 @@ Dùng các trường sau trong payload. Tra mã hợp lệ trong `catalog` của
 
 Trên mỗi thẻ `cards[]`, dùng `type` là `op`, `author_chain` hoặc `comment`. Ưu tiên dùng `permalink`, sau đó là `username` và `match_text` từ bài gốc. [Quy tắc dịch Reddit](guides/reddit.md#giữ-headline-khi-dịch) áp dụng riêng cho bài và ảnh chụp.
 
-- Viết `tts_text` (hỗ trợ chèn điểm dừng `[dừng Xs]` như `bích phương [dừng 1s] khá bảnh`, tự ẩn khỏi phụ đề và ngắt dòng phụ đề qua khoảng dừng) và tùy chọn `voice`, `voice_speed`, `pause_after` 0.05–5 giây, `min_duration` 0.5–25 giây, `emotion`, `sfx`, `sfx_volume`.
+- Viết `tts_text` (hỗ trợ chèn điểm dừng `[dừng Xs]` và SFX trực tiếp `[sfx: tên_sfx]` với tùy chọn `, vol=...`, `, wait` như `bích phương [sfx: vine_boom] [dừng 1s] khá bảnh` — tự ẩn khỏi phụ đề và ngắt dòng phụ đề qua khoảng dừng) và tùy chọn `voice`, `voice_speed`, `pause_after` 0.05–5 giây, `min_duration` 0.5–25 giây, `emotion`, `sfx`, `sfx_volume`.
 - `subtitle_text` mặc định theo lời đọc, `show_subtitle` bật mặc định, `subtitle_active_color` ghi đè màu từ đang đọc.
 - Nếu bỏ `media`, cấu hình ảnh cũ vẫn hoạt động. Dùng `show_images`, `include_scraped_images`, `image_url` hoặc `image_urls`, `image_screentime` (`normal` hoặc `long`), `image_duration` hoặc `image_durations` 0.4–20 giây, `image_bgm_volume` (alias `preview_bgm_volume`, 0–0.45 — một lệnh ducking BGM tự fade vào/ra cho cả chuỗi preview ảnh của thẻ, bỏ qua nếu không cần), `image_sfx`, `image_voice`, `image_voice_speed`, `image_tts_text`, `image_subtitle_text`. Dùng `image_tts_texts` và `image_subtitle_texts` khi mỗi ảnh có lời riêng.
 

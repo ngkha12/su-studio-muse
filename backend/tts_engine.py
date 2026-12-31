@@ -26,11 +26,23 @@ DEFAULT_SPEED_MULT = 1.2
 DEFAULT_SPS = round(BASE_SPS * DEFAULT_SPEED_MULT, 2)
 MAX_INLINE_PAUSE_SEC = 10.0
 
-# Thẻ dừng chủ ý ngay trong lời dub: ví dụ "bích phương [dừng 1s] khá bảnh", "[dừng 1.5s]", "[pause 0.8s]"
+# Thẻ dừng chủ ý & chèn SFX ngay trong lời dub:
+# - Dừng: "bích phương [dừng 1s] khá bảnh", "[dừng 1.5s]", "[pause 0.8s]"
+# - SFX:  "bích phương [sfx: vine_boom] khá bảnh", "[sfx: vine_boom, vol=0.8]", "[sfx: vine_boom, wait]"
 _INLINE_PAUSE_RE = re.compile(
     r"\[\s*(?:dừng|dung|nghỉ|nghi|pause|break|wait)\s*(?:[:=]\s*)?(\d+(?:[.,]\d+)?)\s*(?:s|sec|secs|giây|giay)?\s*\]",
     re.IGNORECASE,
 )
+_INLINE_SFX_RE = re.compile(
+    r"\[\s*(sfx(?:_wait)?)\s*(?:[:=]\s*|\s+)([^\[\]]+?)\s*\]",
+    re.IGNORECASE,
+)
+_INLINE_MARKER_RE = re.compile(
+    r"(?P<pause>\[\s*(?:dừng|dung|nghỉ|nghi|pause|break|wait)\s*(?:[:=]\s*)?\d+(?:[.,]\d+)?\s*(?:s|sec|secs|giây|giay)?\s*\])"
+    r"|(?P<sfx>\[\s*sfx(?:_wait)?\s*(?:[:=]\s*|\s+)[^\[\]]+?\s*\])",
+    re.IGNORECASE,
+)
+_INLINE_VOL_RE = re.compile(r"^(?:(?:vol|volume)\s*[:=]\s*)?(\d+(?:[.,]\d+)?)$", re.IGNORECASE)
 
 # Đủ 6 Persona giọng đọc tự nhiên cho TikTok (100% Miễn phí)
 VOICE_PERSONAS: dict[str, dict[str, Any]] = {
@@ -145,37 +157,78 @@ def _strip_vi_accents(text: str) -> str:
 
 
 def strip_pause_markers(text: str) -> str:
-    """Xóa các thẻ dừng inline như [dừng 1s] để lấy câu văn sạch cho phụ đề/hiển thị."""
+    """Xóa các thẻ điều khiển inline ([dừng 1s], [sfx: vine_boom], ...) để lấy câu văn sạch cho phụ đề/hiển thị."""
     if not text:
         return ""
-    cleaned = _INLINE_PAUSE_RE.sub(" ", str(text))
+    cleaned = _INLINE_MARKER_RE.sub(" ", str(text))
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     cleaned = re.sub(r"\s+([,.;:!?…])", r"\1", cleaned)
     return cleaned
 
 
+strip_dub_markers = strip_pause_markers
+
+
+def _parse_inline_sfx_spec(tag: str, body: str) -> Optional[dict[str, Any]]:
+    """Giải mã nội dung thẻ [sfx: tên_sfx, vol=0.8, wait] thành dict cấu hình chuẩn."""
+    parts = [p.strip() for p in re.split(r"[,;|]+", body or "") if p.strip()]
+    if not parts:
+        return None
+    sfx_name = parts[0]
+    if not sfx_name:
+        return None
+    wait = str(tag or "").strip().lower().endswith("_wait")
+    volume: Optional[float] = None
+    for opt in parts[1:]:
+        norm_opt = _strip_vi_accents(opt).strip().lower()
+        if norm_opt in {"wait", "cho", "block", "dung", "sync"}:
+            wait = True
+            continue
+        m_vol = _INLINE_VOL_RE.match(opt.strip())
+        if m_vol:
+            try:
+                volume = max(0.0, min(1.5, float(m_vol.group(1).replace(",", "."))))
+            except ValueError:
+                pass
+    return {"sfx": sfx_name, "volume": volume, "wait": wait}
+
+
 def parse_tts_segments(text: str) -> list[tuple[str, Any]]:
     """
-    Tách chuỗi lời dub thành danh sách tuần tự ('text', str) và ('pause', float_sec).
-    Ví dụ: 'bích phương [dừng 1s] khá bảnh' -> [('text', 'bích phương'), ('pause', 1.0), ('text', 'khá bảnh')].
+    Tách chuỗi lời dub thành danh sách tuần tự ('text', str), ('pause', float_sec), và ('sfx', dict).
+    Ví dụ: 'bích phương [sfx: vine_boom] [dừng 1s] khá bảnh'
+      -> [('text', 'bích phương'), ('sfx', {'sfx': 'vine_boom', 'volume': None, 'wait': False}),
+          ('pause', 1.0), ('text', 'khá bảnh')].
     """
     raw = str(text or "")
     segments: list[tuple[str, Any]] = []
     pos = 0
-    for match in _INLINE_PAUSE_RE.finditer(raw):
+    for match in _INLINE_MARKER_RE.finditer(raw):
         before = raw[pos : match.start()].strip()
         if before and re.search(r"[0-9A-Za-zÀ-ỹ]", before):
             segments.append(("text", before))
-        try:
-            sec = float(match.group(1).replace(",", "."))
-        except ValueError:
+
+        token = match.group(0)
+        if match.group("pause"):
+            pm = _INLINE_PAUSE_RE.fullmatch(token)
             sec = 0.0
-        if sec > 0.0:
-            clamped = max(0.05, min(MAX_INLINE_PAUSE_SEC, sec))
-            if segments and segments[-1][0] == "pause":
-                segments[-1] = ("pause", min(MAX_INLINE_PAUSE_SEC, float(segments[-1][1]) + clamped))
-            else:
-                segments.append(("pause", clamped))
+            if pm:
+                try:
+                    sec = float(pm.group(1).replace(",", "."))
+                except ValueError:
+                    sec = 0.0
+            if sec > 0.0:
+                clamped = max(0.05, min(MAX_INLINE_PAUSE_SEC, sec))
+                if segments and segments[-1][0] == "pause":
+                    segments[-1] = ("pause", min(MAX_INLINE_PAUSE_SEC, float(segments[-1][1]) + clamped))
+                else:
+                    segments.append(("pause", clamped))
+        elif match.group("sfx"):
+            sm = _INLINE_SFX_RE.fullmatch(token)
+            if sm:
+                spec = _parse_inline_sfx_spec(sm.group(1), sm.group(2))
+                if spec:
+                    segments.append(("sfx", spec))
         pos = match.end()
 
     tail = raw[pos:].strip()
@@ -559,6 +612,11 @@ def get_word_timings_path(wav_path: Path) -> Path:
     return wav_path.with_suffix(".words.json")
 
 
+def get_sfx_cues_path(wav_path: Path) -> Path:
+    """Đường dẫn file JSON lưu các mốc SFX inline ([sfx: ...]) song hành với file WAV TTS."""
+    return wav_path.with_suffix(".sfx.json")
+
+
 def load_word_timings(wav_path: Path) -> list[dict[str, Any]]:
     """Đọc danh sách mốc thời gian từng từ đã hiệu chuẩn cho file WAV (nếu có)."""
     meta = get_word_timings_path(wav_path)
@@ -568,6 +626,22 @@ def load_word_timings(wav_path: Path) -> list[dict[str, Any]]:
         data = json.loads(meta.read_text(encoding="utf-8"))
         if isinstance(data, list):
             return [x for x in data if isinstance(x, dict) and x.get("text")]
+    except Exception:
+        pass
+    return []
+
+
+def load_sfx_cues(wav_path: Optional[Path]) -> list[dict[str, Any]]:
+    """Đọc danh sách sự kiện SFX inline đã gắn với file WAV TTS (nếu có)."""
+    if not wav_path:
+        return []
+    meta = get_sfx_cues_path(wav_path)
+    if not meta.exists():
+        return []
+    try:
+        data = json.loads(meta.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            return [x for x in data if isinstance(x, dict) and x.get("sfx")]
     except Exception:
         pass
     return []
@@ -693,20 +767,47 @@ def _build_proportional_word_timings(
     return timings
 
 
+def _resolve_inline_sfx_wait_duration(
+    sfx_name: str,
+    emotion: str = "laugh",
+    exclude_sfx: Optional[set[str]] = None,
+) -> float:
+    """Đo thời lượng SFX (tối đa 1.65s) khi biên tập bật cờ wait cho thẻ [sfx: ..., wait]."""
+    try:
+        from .analyzer import resolve_sfx_path
+        from .asset_manager import probe_media_info
+
+        sfx_path = resolve_sfx_path(
+            sfx_name,
+            emotion=emotion,
+            exclude_sfx=exclude_sfx,
+            allow_default_fallback=False,
+        )
+        if not sfx_path or not sfx_path.exists():
+            return 0.0
+        dur = float(probe_media_info(sfx_path).get("duration") or 0.0)
+        if dur <= 0.05:
+            return 0.0
+        return min(1.65, dur)
+    except Exception:
+        return 0.0
+
+
 def _stitch_tts_segments_wav(
     items: list[tuple[str, Any]],
     dst_wav: Path,
 ) -> float:
     """
-    Ghép nối tuần tự các đoạn WAV chuẩn (44100Hz stereo 16-bit) xen kẽ khoảng im lặng chính xác từng mili-giây,
-    đồng thời cộng dồn và lưu file .words.json để phụ đề đồng bộ tuyệt đối qua khoảng dừng.
-    items: list gồm ('wav', (wav_path, chunk_text)) hoặc ('pause', pause_sec).
+    Ghép nối tuần tự các đoạn WAV chuẩn (44100Hz stereo 16-bit) xen kẽ khoảng im lặng chính xác từng mili-giây
+    và ghi nhận mốc thời gian các sự kiện SFX inline ([sfx: ...]), đồng thời lưu .words.json và .sfx.json.
+    items: list gồm ('wav', (wav_path, chunk_text)), ('pause', pause_sec), hoặc ('sfx', spec_dict).
     """
     sample_rate = 44100
     n_channels = 2
     sampwidth = 2
     combined_frames = bytearray()
     combined_words: list[dict[str, Any]] = []
+    sfx_cues: list[dict[str, Any]] = []
     cursor_sec = 0.0
 
     for kind, payload in items:
@@ -716,6 +817,14 @@ def _stitch_tts_segments_wav(
             if n_frames > 0:
                 combined_frames.extend(b"\x00" * (n_frames * n_channels * sampwidth))
                 cursor_sec += n_frames / float(sample_rate)
+        elif kind == "sfx":
+            spec = dict(payload)
+            sfx_cues.append({
+                "sfx": str(spec.get("sfx") or "").strip(),
+                "offset": round(cursor_sec, 4),
+                "volume": spec.get("volume"),
+                "wait": bool(spec.get("wait", False)),
+            })
         elif kind == "wav":
             wav_path, chunk_text = payload
             if not wav_path.exists():
@@ -745,6 +854,11 @@ def _stitch_tts_segments_wav(
 
             cursor_sec += seg_dur
 
+    # Nếu đoạn dub chỉ có thẻ [sfx: ...] mà không có chữ nào, vẫn ghi 0.12s im lặng để giữ cache & phát SFX
+    if not combined_frames and sfx_cues:
+        n_pad = int(round(0.12 * sample_rate))
+        combined_frames.extend(b"\x00" * (n_pad * n_channels * sampwidth))
+
     if not combined_frames:
         return 0.0
 
@@ -762,6 +876,15 @@ def _stitch_tts_segments_wav(
             )
         except Exception:
             pass
+
+    sfx_meta = get_sfx_cues_path(dst_wav)
+    if sfx_cues:
+        try:
+            sfx_meta.write_text(json.dumps(sfx_cues, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
+    else:
+        sfx_meta.unlink(missing_ok=True)
 
     return get_wav_duration(dst_wav)
 
@@ -822,10 +945,12 @@ async def synthesize_voice_wav(
     dst_wav: Path,
     emotion: str = "laugh",
     target_sps: float = DEFAULT_SPS,
+    exclude_sfx: Optional[set[str]] = None,
 ) -> float:
     """
     Tổng hợp giọng đọc WAV chuẩn hóa tốc độ bằng Edge-TTS (fallback tự động sang gTTS).
-    Hỗ trợ chèn tham số dừng inline theo sự kiện ngay trong lời dub, ví dụ: 'bích phương [dừng 1s] khá bảnh'.
+    Hỗ trợ chèn thẻ dừng & SFX inline theo sự kiện ngay trong lời dub, ví dụ:
+      'bích phương [sfx: vine_boom] [dừng 1s] khá bảnh'
     """
     dst_wav.parent.mkdir(parents=True, exist_ok=True)
     spoken = (text or "").strip() or "Nội dung bài viết"
@@ -836,8 +961,9 @@ async def synthesize_voice_wav(
 
     persona = VOICE_PERSONAS.get(norm_vid, VOICE_PERSONAS["nam_hong_bien"])
     segments = parse_tts_segments(spoken)
-    has_pause = any(kind == "pause" for kind, _ in segments)
-    if not has_pause:
+    has_markers = any(kind in {"pause", "sfx"} for kind, _ in segments)
+    if not has_markers:
+        get_sfx_cues_path(dst_wav).unlink(missing_ok=True)
         return await _synthesize_single_chunk_wav(spoken, persona, dst_wav, target_sps=target_sps)
 
     tmp_wavs: list[Path] = []
@@ -846,6 +972,17 @@ async def synthesize_voice_wav(
         for idx, (kind, val) in enumerate(segments):
             if kind == "pause":
                 stitch_items.append(("pause", float(val)))
+            elif kind == "sfx":
+                stitch_items.append(("sfx", val))
+                if val.get("wait"):
+                    wait_dur = await asyncio.to_thread(
+                        _resolve_inline_sfx_wait_duration,
+                        str(val.get("sfx") or ""),
+                        emotion,
+                        exclude_sfx,
+                    )
+                    if wait_dur > 0.05:
+                        stitch_items.append(("pause", wait_dur))
             else:
                 seg_wav = dst_wav.with_name(f"{dst_wav.stem}_pseg{idx:02d}.wav")
                 tmp_wavs.append(seg_wav)
@@ -857,3 +994,4 @@ async def synthesize_voice_wav(
         for seg_wav in tmp_wavs:
             seg_wav.unlink(missing_ok=True)
             get_word_timings_path(seg_wav).unlink(missing_ok=True)
+            get_sfx_cues_path(seg_wav).unlink(missing_ok=True)

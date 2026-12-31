@@ -32,7 +32,9 @@ from backend.renderer import (
 )
 from backend.subtitle_engine import align_subtitle_words, chunk_words_single_line
 from backend.tts_engine import (
+    get_sfx_cues_path,
     get_word_timings_path,
+    load_sfx_cues,
     load_word_timings,
     parse_tts_segments,
     strip_pause_markers,
@@ -550,6 +552,131 @@ class ThreadsBgmAndMotionTest(unittest.IsolatedAsyncioTestCase):
                 elif seen_bright:
                     self.fail(f"Phát hiện chớp mất ảnh (card_min_dur={card_min_dur}): vals={[round(x, 1) for x in vals]}")
             self.assertTrue(seen_bright, f"Ảnh không hiện lên: vals={[round(x, 1) for x in vals]}")
+
+    async def test_inline_sfx_inside_dub_parses_waits_and_mixes_in_render(self):
+        # 1. Phân tích cú pháp [sfx: ...] cùng [dừng Xs], vol và wait
+        segs = parse_tts_segments("bích phương [sfx: vine_boom] [dừng 0.8s] khá bảnh [sfx: bruh, vol=0.7, wait]")
+        self.assertEqual(
+            segs,
+            [
+                ("text", "bích phương"),
+                ("sfx", {"sfx": "vine_boom", "volume": None, "wait": False}),
+                ("pause", 0.8),
+                ("text", "khá bảnh"),
+                ("sfx", {"sfx": "bruh", "volume": 0.7, "wait": True}),
+            ],
+        )
+        self.assertEqual(
+            strip_pause_markers("bích phương [sfx: vine_boom] [dừng 0.8s] khá bảnh [sfx: bruh, vol=0.7, wait]"),
+            "bích phương khá bảnh",
+        )
+        self.assertEqual(
+            parse_tts_segments("đỉnh [sfx_wait: ối dồi ôi, 0.9] luôn"),
+            [
+                ("text", "đỉnh"),
+                ("sfx", {"sfx": "ối dồi ôi", "volume": 0.9, "wait": True}),
+                ("text", "luôn"),
+            ],
+        )
+
+        # 2. Tổng hợp WAV ghi chính xác .sfx.json & tự chèn khoảng chờ khi có wait
+        async def fake_chunk(spoken, persona, dst_wav, target_sps=5.4):
+            _write_constant_tone_wav(dst_wav, duration_sec=0.40, amplitude=12000, freq=440.0)
+            return 0.40
+
+        wav_wait = self.root / "dub_sfx_wait.wav"
+        with (
+            patch.object(tts_engine, "_synthesize_single_chunk_wav", side_effect=fake_chunk),
+            patch.object(tts_engine, "_resolve_inline_sfx_wait_duration", return_value=0.60),
+        ):
+            dur_w = await synthesize_voice_wav("tưởng gì [sfx: vine_boom, wait] ai dè", "nam_hong_bien", wav_wait)
+        self.assertAlmostEqual(dur_w, 1.40, delta=0.02)
+        cues_w = load_sfx_cues(wav_wait)
+        self.assertEqual(len(cues_w), 1)
+        self.assertEqual(cues_w[0]["sfx"], "vine_boom")
+        self.assertAlmostEqual(cues_w[0]["offset"], 0.40, delta=0.02)
+        self.assertTrue(cues_w[0]["wait"])
+
+        # 3. End-to-end render: ảnh preview có dub "bích phương [sfx: pop] [dừng 0.8s] khá bảnh"
+        # SFX pop phải được trộn đúng ngay sau "bích phương" trong khoảng im lặng 0.8s của dub!
+        bg_mp4 = self.root / "bg_sfx.mp4"
+        subprocess.run(
+            [
+                FFMPEG_BIN, "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=#101820:s=360x640:d=8:r=30",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", str(bg_mp4),
+            ],
+            check=True,
+        )
+        card_png = self.root / "card_is.png"
+        att_png = self.root / "att_is.png"
+        Image.new("RGBA", (860, 260), (40, 40, 50, 255)).save(card_png)
+        Image.new("RGBA", (700, 700), (220, 220, 230, 255)).save(att_png)
+
+        # Tạo 1 file SFX giả 0.30s tone mạnh 1200Hz để đo RMS chính xác
+        fake_sfx = self.root / "fake_boom.wav"
+        _write_constant_tone_wav(fake_sfx, duration_sec=0.30, amplitude=22000, freq=1200.0)
+
+        proj = StoryboardProject(
+            job_id="job_inline_sfx",
+            source_url="https://www.threads.com/@test/post/1",
+            op_username="test",
+            cards=[
+                StoryCard(
+                    card_id="op",
+                    role="main_post",
+                    username="test",
+                    raw_text="card text",
+                    clean_tts_text="mở bài",
+                    image_path=str(card_png),
+                    image_width=860,
+                    image_height=260,
+                    min_duration=1.2,
+                    attached_images=[
+                        AttachedImage(
+                            image_id="i0",
+                            image_path=str(att_png),
+                            image_url="/i0.png",
+                            width=700,
+                            height=700,
+                            duration=1.0,
+                            tts_text="bích phương [sfx: vine_boom] [dừng 0.8s] khá bảnh",
+                        )
+                    ],
+                )
+            ],
+            render_config=RenderConfig(
+                voice_mode="nam_hong_bien",
+                subtitle_enabled=False,
+                transition="card_stack",
+                bgm_enabled=False,
+                sfx_volume=1.0,
+                tts_volume=1.0,
+            ),
+        )
+
+        out_dir = self.root / "out_is"
+        out_dir.mkdir()
+        with (
+            patch.object(renderer, "JOBS_DIR", self.root),
+            patch.object(renderer, "OUTPUTS_DIR", out_dir),
+            patch.object(renderer, "_pick_background_video", return_value=bg_mp4),
+            patch.object(tts_engine, "_synthesize_single_chunk_wav", side_effect=fake_chunk),
+            patch.object(renderer, "resolve_sfx_path", return_value=fake_sfx),
+        ):
+            mp4 = await render_storyboard_video(proj)
+
+        self.assertTrue(mp4.exists())
+        master = _read_wav_samples(self.root / "job_inline_sfx" / "render_tmp" / "master_audio.wav")
+        att_tts_start = proj.cards[0].end_sec + 0.04 + 0.08
+        # 0.00..0.40: "bích phương" (có tiếng)
+        # 0.40..0.70: khoảng dừng 0.8s NHƯNG có SFX vine_boom phát ngay tại offset 0.40 -> RMS phải lớn!
+        # 0.78..1.12: phần sau của khoảng dừng 0.8s sau khi SFX 0.30s dứt -> im lặng!
+        # 1.25..1.55: "khá bảnh" (có tiếng trở lại)
+        self.assertGreater(_rms_slice(master, att_tts_start + 0.05, att_tts_start + 0.35), 4000)
+        self.assertGreater(_rms_slice(master, att_tts_start + 0.45, att_tts_start + 0.65), 4000)
+        self.assertLess(_rms_slice(master, att_tts_start + 0.80, att_tts_start + 1.10), 100)
+        self.assertGreater(_rms_slice(master, att_tts_start + 1.25, att_tts_start + 1.55), 4000)
 
 
 if __name__ == "__main__":

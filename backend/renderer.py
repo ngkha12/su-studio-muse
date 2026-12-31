@@ -46,7 +46,7 @@ from .subtitle_engine import (
     analyze_background_and_pick_palette,
     build_card_subtitle_segments,
 )
-from .tts_engine import format_speed_label, get_wav_duration, strip_pause_markers, synthesize_voice_wav
+from .tts_engine import format_speed_label, get_wav_duration, load_sfx_cues, strip_pause_markers, synthesize_voice_wav
 
 SAMPLE_RATE = 44100
 NUM_CHANNELS = 2
@@ -496,6 +496,7 @@ async def render_storyboard_video(
                     tts_wav,
                     emotion=card_item.emotion or (card_item.meme.emotion if card_item.meme else "laugh"),
                     target_sps=card_sps,
+                    exclude_sfx=banned_sfx,
                 )
             tts_results[card_item.card_id] = (tts_wav, dur)
 
@@ -529,6 +530,7 @@ async def render_storyboard_video(
                     att_wav,
                     emotion=card_item.emotion or (card_item.meme.emotion if card_item.meme else "laugh"),
                     target_sps=att_sps,
+                    exclude_sfx=banned_sfx,
                 )
             att_tts_results[(card_item.card_id, _media_id(att_item))] = (att_wav, dur)
 
@@ -563,6 +565,43 @@ async def render_storyboard_video(
 
     cursor_t = 0.14
     prev_sfx_file: Optional[Path] = None
+
+    def schedule_inline_sfx_cues(
+        wav_path: Optional[Path],
+        tts_start: float,
+        default_vol: float,
+        emotion: str,
+    ) -> float:
+        """Lập lịch phát các SFX chèn inline ([sfx: ...]) theo đúng mốc thời gian trong đoạn dub."""
+        nonlocal prev_sfx_file
+        max_end_t = tts_start
+        for cue in load_sfx_cues(wav_path):
+            cue_name = str(cue.get("sfx") or "").strip()
+            if not cue_name:
+                continue
+            cue_vol = float(cue["volume"]) if cue.get("volume") is not None else float(default_vol)
+            if cue_vol <= 0.0:
+                continue
+            sfx_file = resolve_sfx_path(
+                cue_name,
+                emotion=emotion,
+                prev_sfx=prev_sfx_file,
+                exclude_sfx=banned_sfx,
+                allow_default_fallback=False,
+            )
+            if not sfx_file:
+                continue
+            prev_sfx_file = sfx_file
+            std_inline = get_standard_sfx(sfx_file)
+            if not std_inline:
+                continue
+            inline_dur = min(1.65, get_wav_duration(std_inline))
+            if inline_dur <= 0.05:
+                continue
+            cue_start = tts_start + max(0.0, float(cue.get("offset") or 0.0))
+            timeline_audio_events.append((std_inline, cue_start, cue_vol, inline_dur))
+            max_end_t = max(max_end_t, cue_start + inline_dur)
+        return max_end_t
 
     for idx, card in enumerate(enabled_cards):
         if progress_cb:
@@ -629,15 +668,21 @@ async def render_storyboard_video(
         play_sfx_dur = min(1.65, sfx_dur) if (std_sfx and card_sfx_vol > 0 and sfx_dur > 0.05) else 0.0
         pause_gap = max(0.06, float(card.pause_after)) if card.pause_after is not None else (0.14 if play_sfx_dur > 0 else 0.20)
 
-        # Đặt SFX chạy nối tiếp ngay sau khi TTS kết thúc, và giữ thẻ chờ SFX DỨT HẲN trước khi chuyển sang comment sau
-        # -> Đảm bảo TUYỆT ĐỐI KHÔNG bị chồng tiếng SFX sang giọng đọc của thẻ tiếp theo!
-        tts_end_t = cursor_t + tts_offset + tts_dur
+        # Đặt SFX chạy nối tiếp ngay sau khi TTS (và mọi SFX inline trong dub) kết thúc,
+        # và giữ thẻ chờ SFX DỨT HẲN trước khi chuyển sang comment sau -> KHÔNG chồng tiếng!
+        inline_sfx_end_t = schedule_inline_sfx_cues(
+            tts_wav_used,
+            cursor_t + tts_offset,
+            card_sfx_vol,
+            emo,
+        )
+        tts_end_t = max(cursor_t + tts_offset + tts_dur, inline_sfx_end_t)
         if play_sfx_dur > 0 and std_sfx:
             sfx_start = tts_end_t + 0.03
             timeline_audio_events.append((std_sfx, sfx_start, card_sfx_vol, play_sfx_dur))
             raw_card_dur = (sfx_start - cursor_t) + play_sfx_dur + pause_gap
         else:
-            raw_card_dur = tts_offset + tts_dur + pause_gap
+            raw_card_dur = (tts_end_t - cursor_t) + pause_gap
 
         if card.min_duration is not None and float(card.min_duration) > raw_card_dur:
             raw_card_dur = float(card.min_duration)
@@ -683,8 +728,18 @@ async def render_storyboard_video(
                 att_tts_wav, att_tts_dur = att_tts_entry
                 if att_tts_dur > 0.1:
                     att_tts_offset = 0.08
-                    # Giữ media đủ lâu để giọng dub đọc trọn câu, không bị cắt hay chồng sang thẻ sau
-                    att_dur = max(att_dur, att_tts_offset + att_tts_dur + 0.16)
+                    att_inline_end = schedule_inline_sfx_cues(
+                        att_tts_wav,
+                        att_start + att_tts_offset,
+                        card_sfx_vol,
+                        emo,
+                    )
+                    # Giữ media đủ lâu để giọng dub & mọi SFX inline chạy trọn vẹn, không bị cắt hay chồng sang thẻ sau
+                    att_dur = max(
+                        att_dur,
+                        att_tts_offset + att_tts_dur + 0.16,
+                        (att_inline_end - att_start) + 0.12,
+                    )
                     timeline_audio_events.append(
                         (att_tts_wav, att_start + att_tts_offset, cfg.tts_volume, None)
                     )

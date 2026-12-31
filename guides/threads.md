@@ -48,17 +48,21 @@ Quét bằng [threads_scrape.json](../examples/threads_scrape.json), chọn th�
 - Tool tự bắt điểm bắt đầu ảnh đầu tiên và kết thúc ảnh cuối cùng của chuỗi, tự fade vào/ra mượt và **giữ nguyên luồng video không delay**.
 - Đoạn preview ngắn không cần ducking thì bỏ qua không truyền. Nếu dùng `cards[].media[]`, vẫn có thể đặt `bgm_volume` riêng trên từng mục ảnh (hoặc để trống để kế thừa `image_bgm_volume` của thẻ).
 
-### Chèn điểm dừng ngay trong 1 đoạn dub (`[dừng Xs]`)
-- Chèn trực tiếp `[dừng 1s]`, `[dừng 1.5s]` (cũng hỗ trợ `[dung ...]`, `[nghỉ ...]`, `[pause ...]`, phạm vi `0.05–10s`) vào đúng vị trí muốn ngắt nhịp trong `tts_text` của thẻ, `image_tts_text` / `image_tts_texts` ảnh preview, hoặc `media[].tts_text`.
-- Ví dụ dub 1 ảnh: `"bích phương [dừng 1s] khá bảnh"` -> đọc `"bích phương"`, dừng đúng 1 giây rồi đọc `"khá bảnh"`.
-- Phụ đề tự động ẩn thẻ `[dừng ...]` và tự ngắt dòng tại khoảng dừng để không làm lộ vế sau trước khi đọc.
+### Chèn điểm dừng & SFX ngay trong 1 đoạn dub (`[dừng Xs]`, `[sfx: tên]`)
+- **Dừng theo giây:** chèn trực tiếp `[dừng 1s]`, `[dừng 1.5s]` (cũng hỗ trợ `[dung ...]`, `[nghỉ ...]`, `[pause ...]`, phạm vi `0.05–10s`) vào đúng vị trí muốn ngắt nhịp trong `tts_text` của thẻ, `image_tts_text` / `image_tts_texts` ảnh preview, hoặc `media[].tts_text`.
+  - Ví dụ dub 1 ảnh: `"bích phương [dừng 1s] khá bảnh"` -> đọc `"bích phương"`, dừng đúng 1 giây rồi đọc `"khá bảnh"`.
+- **Chèn SFX trực tiếp trong dub (không cần tách sự kiện workaround):** dùng `[sfx: <tên_sfx>]` (tên lấy từ `catalog.sfx` hoặc alias tiếng Việt như `vine_boom`, `bruh`, `bonk`, `pop`, `oi_zoi_oi`, `record_scratch`, `drum_sting`...).
+  - Mặc định SFX phát chồng đúng ngay mốc đó để có thể tự phối với `[dừng Xs]`, ví dụ: `"bích phương [sfx: vine_boom] [dừng 1s] khá bảnh"`.
+  - Tùy chọn thêm trong thẻ: `, vol=0.8` để chỉnh âm lượng riêng (`0–1.5`), hoặc `, wait` (hoặc `[sfx_wait: ...]`) để giọng đọc tự chờ hết SFX rồi mới đọc tiếp, ví dụ: `"tưởng gì [sfx: drum_sting, wait] ai dè [sfx: bruh, vol=0.9]"`.
+  - Nếu SFX nằm ở cuối đoạn dub, thẻ/ảnh tự kéo đủ thời lượng để SFX chạy hết không bị cắt cụt.
+- Phụ đề tự động ẩn mọi thẻ `[dừng ...]` và `[sfx: ...]`, đồng thời tự ngắt dòng tại khoảng dừng để không làm lộ vế sau trước khi đọc.
 
 ### Motion-out mượt cho thẻ cuối video
 - Ở chế độ mặc định `card_stack`, thẻ cuối (hoặc ảnh preview cuối nếu video kết thúc ở ảnh) tự động trượt lùi & mờ dần mượt trong khoảng tail cuối video thay vì hard cut đột ngột.
 
 ## Đọc bài rồi phát video / ảnh preview
 
-Thay URL và permalink bằng dữ liệu thật từ lượt quét. Ví dụ dưới đây dùng nhạc `wrong_time_remix`, fade in/out đầu-cuối, dub có nhịp dừng `[dừng 1s]` trên ảnh preview kèm ducking BGM, và phát clip video từ bình luận. Bỏ mục `media` nếu thẻ không có media.
+Thay URL và permalink bằng dữ liệu thật từ lượt quét. Ví dụ dưới đây dùng nhạc `wrong_time_remix`, fade in/out đầu-cuối, dub có nhịp dừng `[dừng 1s]` + `[sfx: vine_boom]` ngay trong dub ảnh preview kèm ducking BGM, và phát clip video từ bình luận. Bỏ mục `media` nếu thẻ không có media.
 
 ```json
 {
@@ -70,7 +74,7 @@ Thay URL và permalink bằng dữ liệu thật từ lượt quét. Ví dụ d�
   "cards": [
     {"type":"op","permalink":"/@user/post/ABC","tts_text":"Xem kỹ hai tấm ảnh này nhé.",
      "include_scraped_images":true,"image_bgm_volume":0.04,
-     "image_tts_texts":["bích phương [dừng 1s] khá bảnh",""]},
+     "image_tts_texts":["bích phương [sfx: vine_boom] [dừng 1s] khá bảnh",""]},
     {"type":"comment","permalink":"/@reply/post/DEF","tts_text":"Đây là góc quay thứ hai.",
      "media":[{"type":"video","index":0,"play_mode":"clip","start_time":2,"end_time":6}]}
   ]
