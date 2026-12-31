@@ -884,9 +884,11 @@ async def render_storyboard_video(
                 filter_parts.append(
                     f"[{in_idx}:v]format=rgba,setpts=PTS-STARTPTS+{seg.start_t:.3f}/TB[{prep_label}]"
                 )
+                # Dùng eof_action=repeat để giữ nguyên frame cuối của clip anim cho tới đúng mốc lt(t, end_t)
+                # bàn giao sang hold.png (tránh chớp mất ảnh 1 frame khi start_t không khớp bội số 1/30s).
                 filter_parts.append(
                     f"[{cur_label}][{prep_label}]overlay=x=0:y={seg.y_pos}:"
-                    f"eof_action=pass:enable='gte(t,{seg.start_t:.3f})*lt(t,{seg.end_t:.3f})'[{out_label}]"
+                    f"eof_action=repeat:enable='gte(t,{seg.start_t:.3f})*lt(t,{seg.end_t:.3f})'[{out_label}]"
                 )
             else:
                 filter_parts.append(

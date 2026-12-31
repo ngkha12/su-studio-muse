@@ -470,6 +470,87 @@ class ThreadsBgmAndMotionTest(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(chunks[0].end, 0.55)
         self.assertGreaterEqual(chunks[1].start, 1.45)
 
+    async def test_attachment_pop_in_has_no_blink_frame_before_hold(self):
+        """Đảm bảo ảnh preview pop-in không bao giờ chớp mất 1 frame khi chuyển từ att_anim sang att_hold."""
+        bg_mp4 = self.root / "bg_black.mp4"
+        subprocess.run(
+            [
+                FFMPEG_BIN, "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=black:s=360x640:d=8:r=30",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", str(bg_mp4),
+            ],
+            check=True,
+        )
+        card_png = self.root / "card_blink.png"
+        att_png = self.root / "att_blink.png"
+        Image.new("RGBA", (860, 280), (40, 40, 50, 255)).save(card_png)
+        Image.new("RGBA", (700, 700), (255, 255, 255, 255)).save(att_png)
+
+        # Thử 3 mốc min_duration lệch pha 1/30s (tương đương att_start rơi vào đầu/giữa/cuối chu kỳ frame)
+        out_dir = self.root / "out_blink"
+        out_dir.mkdir()
+        for idx, card_min_dur in enumerate((1.505, 1.515, 1.525)):
+            proj = StoryboardProject(
+                job_id=f"job_blink_{idx}",
+                source_url="https://www.threads.com/@test/post/1",
+                op_username="test",
+                cards=[
+                    StoryCard(
+                        card_id="op",
+                        role="main_post",
+                        username="test",
+                        raw_text="card",
+                        image_path=str(card_png),
+                        image_width=860,
+                        image_height=280,
+                        min_duration=card_min_dur,
+                        attached_images=[
+                            AttachedImage(
+                                image_id="i0",
+                                image_path=str(att_png),
+                                image_url="/i0.png",
+                                width=700,
+                                height=700,
+                                duration=1.2,
+                            )
+                        ],
+                    )
+                ],
+                render_config=RenderConfig(
+                    voice_mode="no_tts",
+                    subtitle_enabled=False,
+                    transition="card_stack",
+                    bgm_enabled=False,
+                    sfx_volume=0.0,
+                ),
+            )
+            with (
+                patch.object(renderer, "JOBS_DIR", self.root),
+                patch.object(renderer, "OUTPUTS_DIR", out_dir),
+                patch.object(renderer, "_pick_background_video", return_value=bg_mp4),
+            ):
+                mp4 = await render_storyboard_video(proj)
+
+            att_start = proj.cards[0].end_sec + 0.04
+            raw = subprocess.check_output(
+                [
+                    FFMPEG_BIN, "-loglevel", "error", "-i", str(mp4),
+                    "-vf", "crop=20:20:530:910", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
+                ]
+            )
+            fsize = 20 * 20 * 3
+            f_start = max(0, int(att_start * 30) - 1)
+            f_end = int((att_start + 0.70) * 30)
+            vals = [sum(raw[fn * fsize : (fn + 1) * fsize]) / fsize for fn in range(f_start, f_end)]
+            # Sau khi ảnh đã pop-in đạt độ sáng > 200, KHÔNG được tụt xuống < 180 ở bất kỳ frame nào (hết chớp)
+            seen_bright = False
+            for v in vals:
+                if v > 200:
+                    seen_bright = True
+                elif seen_bright:
+                    self.fail(f"Phát hiện chớp mất ảnh (card_min_dur={card_min_dur}): vals={[round(x, 1) for x in vals]}")
+            self.assertTrue(seen_bright, f"Ảnh không hiện lên: vals={[round(x, 1) for x in vals]}")
+
 
 if __name__ == "__main__":
     unittest.main()
