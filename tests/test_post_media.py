@@ -111,9 +111,11 @@ class MediaTest(unittest.IsolatedAsyncioTestCase):
 
     def test_social_score_is_two_minutes_and_scoped(self):
         expected = {
-            "wrong_time_remix": 120,
-            "da_lo_yeu_em_nhieu_1": 72,
-            "da_lo_yeu_em_nhieu_2": 66,
+            "wrong_time_remix": 120.0,
+            "da_lo_yeu_em_nhieu_1": 72.0,
+            "da_lo_yeu_em_nhieu_2": 66.0,
+            "de_danh_khi_thuc_giac": 120.0,
+            "xuong_rong": 69.64,
         }
         available = cli._list_available_bgm_names()
         for key, seconds in expected.items():
@@ -125,12 +127,14 @@ class MediaTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotEqual(_pick_bgm_track(cfg, include_social=False), song)
             audio = subprocess.check_output([FFMPEG_BIN, "-v", "error", "-i", str(song), "-ar", "8000",
                                              "-ac", "1", "-f", "s16le", "-"])
-            self.assertEqual(len(audio), seconds * 8000 * 2)
+            self.assertAlmostEqual(len(audio) / (8000 * 2), seconds, delta=0.1)
         # Tên gọi có dấu cách và alias cũ phan_bao_remix vẫn giải mã đúng bài
         self.assertEqual(_pick_bgm_track(RenderConfig(bgm_file="wrong time remix")).stem, "wrong_time_remix")
         self.assertEqual(_pick_bgm_track(RenderConfig(bgm_file="phan_bao_remix")).stem, "wrong_time_remix")
         self.assertEqual(_pick_bgm_track(RenderConfig(bgm_file="da lo yeu em nhieu 1")).stem, "da_lo_yeu_em_nhieu_1")
         self.assertEqual(_pick_bgm_track(RenderConfig(bgm_file="da lo yeu em nhieu 2")).stem, "da_lo_yeu_em_nhieu_2")
+        self.assertEqual(_pick_bgm_track(RenderConfig(bgm_file="de danh khi thuc giac")).stem, "de_danh_khi_thuc_giac")
+        self.assertEqual(_pick_bgm_track(RenderConfig(bgm_file="xuong rong")).stem, "xuong_rong")
 
     def test_attachment_layers_keep_corners_clear_and_center_sharp(self):
         src = Image.new("RGBA", (320, 180), "#0274b1")

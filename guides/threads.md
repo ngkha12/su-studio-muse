@@ -36,8 +36,10 @@ Quét bằng [threads_scrape.json](../examples/threads_scrape.json), chọn th�
 - `wrong_time_remix` — bản mix của [Phan Bảo](https://vt.tiktok.com/ZSGshgkD1/) cắt sẵn từ 1:30 đến 3:30 (2:00).
 - `da_lo_yeu_em_nhieu_1` — bản mix [Đã Lỡ Yêu Em Nhiều](https://vt.tiktok.com/YSJYVpmFQJ/) phần 1, cắt sẵn từ 0:00 đến 1:12 (1:12).
 - `da_lo_yeu_em_nhieu_2` — bản mix [Đã Lỡ Yêu Em Nhiều](https://vt.tiktok.com/YSJYVpmFQJ/) phần 2, cắt sẵn từ 1:12 đến 2:18 (1:06).
+- `de_danh_khi_thuc_giac` — bản mix [Để Dành Khi Thức Giấc](https://vt.tiktok.com/YSJUF65hut/), cắt sẵn 0:00–2:00 (2:00).
+- `xuong_rong` — bản mix [Xương Rồng](https://vt.tiktok.com/YSJASVyN9A/), trọn bản gốc (1:10).
 
-Đặt `"bgm_track"` theo tên bài (ví dụ `"wrong_time_remix"`, `"da_lo_yeu_em_nhieu_1"`, `"da_lo_yeu_em_nhieu_2"`), dùng `bgm_start_sec: 0` để phát từ đầu đoạn, `bgm_volume: 0.1` khi có lời đọc.
+Đặt `"bgm_track"` theo tên bài (ví dụ `"wrong_time_remix"`, `"da_lo_yeu_em_nhieu_1"`, `"da_lo_yeu_em_nhieu_2"`, `"de_danh_khi_thuc_giac"`, `"xuong_rong"`), dùng `bgm_start_sec: 0` để phát từ đầu đoạn, `bgm_volume: 0.1` khi có lời đọc.
 
 ### Fade in / Fade out BGM đầu và cuối video
 - `bgm_fade_in_sec`: số giây fade-in ở đầu video (`0–10`, mặc định `0.8`, đặt `0` để tắt).
