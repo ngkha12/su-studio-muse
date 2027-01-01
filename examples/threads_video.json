@@ -1,10 +1,8 @@
 {
-  "source": "threads",
   "mode": "storyboard",
   "threads_url": "https://www.threads.com/@user/post/ABC",
-  "subtitle_enabled": true,
   "bgm_track": "wrong_time_remix",
-  "bgm_volume": 0.1,
+  "video_loop": true,
   "send_telegram": false,
   "cards": [
     {

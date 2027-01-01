@@ -367,6 +367,72 @@ def _render_stack_exit_frame(
     return canvas
 
 
+def _render_stack_loop_clean_frame(
+    history_imgs: list[Image.Image],
+    op_img: Image.Image,
+    u: float,
+    op_active_y_local: float,
+    back_bottom_limit: Optional[int] = None,
+) -> Image.Image:
+    """
+    Chế độ loop 'clean': cuối video, thẻ OP gốc trồi từ dưới lên stack đè lên thẻ cuối,
+    đồng thời các thẻ cũ phía sau trượt lùi lên và mờ tan hoàn toàn về alpha=0.
+    Tại u=1.0 trên màn hình chỉ còn đúng 1 thẻ OP đứng ở slot 0 (khớp 100% pixel với frame mở đầu t=0).
+    """
+    canvas = Image.new("RGBA", (FRAME_W, STACK_CANVAS_H), (0, 0, 0, 0))
+    u = max(0.0, min(1.0, u))
+    sp_front = _spring_underdamped(u, stiffness=245.0, damping=18.2)
+    sp_back = _spring_underdamped(u, stiffness=215.0, damping=21.5)
+
+    exit_targets = [
+        {"dy": -128.0, "scale": 0.90, "dim": 0.44, "blur": 1.35, "fade_start": 0.30, "fade_end": 0.92},
+        {"dy": -196.0, "scale": 0.84, "dim": 0.60, "blur": 1.85, "fade_start": 0.16, "fade_end": 0.80},
+        {"dy": -244.0, "scale": 0.78, "dim": 0.72, "blur": 2.20, "fade_start": 0.05, "fade_end": 0.68},
+    ]
+
+    max_hist = min(len(history_imgs), MAX_VISIBLE_BEHIND + 1)
+    max_back_alpha = 0.0
+    for depth in range(max_hist - 1, -1, -1):
+        img = history_imgs[depth]
+        src_cfg = SLOT_CONFIGS[depth]
+        dst_cfg = exit_targets[min(depth, len(exit_targets) - 1)]
+        p_move = sp_back if depth == 0 else _smoothstep(min(1.0, u / dst_cfg["fade_end"]))
+        p_shade = _smoothstep(min(1.0, u / dst_cfg["fade_end"]))
+
+        if u <= dst_cfg["fade_start"]:
+            al = src_cfg["alpha"]
+        elif u >= dst_cfg["fade_end"]:
+            al = 0.0
+        else:
+            fu = (u - dst_cfg["fade_start"]) / max(1e-4, dst_cfg["fade_end"] - dst_cfg["fade_start"])
+            al = src_cfg["alpha"] * (1.0 - _smoothstep(fu))
+
+        max_back_alpha = max(max_back_alpha, al)
+        dy = _lerp(src_cfg["dy"], dst_cfg["dy"], p_move)
+        sc = _lerp(src_cfg["scale"], dst_cfg["scale"], p_move)
+        dm = _lerp(src_cfg["dim"], dst_cfg["dim"], p_shade)
+        bl = _lerp(src_cfg["blur"], dst_cfg["blur"], p_shade)
+
+        layer = _transform_card_rgba(img, scale=sc, dim=dm, alpha=al, blur=bl)
+        _paste_centered(canvas, layer, op_active_y_local + dy, max_canvas_bottom=back_bottom_limit)
+
+    front_dy = 118.0 * (1.0 - sp_front)
+    front_scale = 0.92 + 0.08 * sp_front
+    front_alpha = _smoothstep(min(1.0, u / 0.44))
+    # Bóng tách tầng chỉ hiện khi thẻ cũ phía sau còn hiện hữu, và tắt sạch về 0 tại u=1.0 để khớp frame 0!
+    sep_shadow = _smoothstep(min(1.0, u / 0.55)) * max_back_alpha
+    front_layer = _transform_card_rgba(op_img, scale=front_scale, dim=0.0, alpha=front_alpha, blur=0.0)
+    _paste_centered(
+        canvas,
+        front_layer,
+        op_active_y_local + front_dy,
+        add_elevation_shadow=(sep_shadow > 0.02),
+        shadow_alpha=sep_shadow,
+    )
+
+    return canvas
+
+
 def _encode_frames_to_rgba_mov(frames: list[Image.Image], dst_mov: Path, fps: int = FPS) -> bool:
     """Đóng gói chuỗi khung hình RGBA (10-14 frame) thành file .mov codec PNG lossless có kênh alpha."""
     if not frames:
@@ -405,96 +471,206 @@ def build_card_stack_segments(
     max_bottom_screen_y: Optional[int] = None,
     exit_last_card: bool = True,
     max_end_t: Optional[float] = None,
+    loop_mode: str = "off",
 ) -> list[StackClipSegment]:
     """
     Sinh toàn bộ các đoạn animation xếp hàng cho danh sách thẻ [(card_png, start_t, end_t), ...].
-    Mỗi thẻ gồm:
-      1) Clip chuyển cảnh 0.42s (~13 frame RGBA mượt 30fps với spring bounce)
-      2) 1 ảnh PNG tĩnh cho phần còn lại của thẻ để FFmpeg render siêu nhanh.
-      3) Với thẻ cuối cùng (khi exit_last_card=True): clip motion-out trượt lùi & mờ dần mượt
-         ngay sau end_t (trong khoảng tail cuối video, không làm delay luồng chính).
+    - loop_mode='off': thẻ đầu bay vào, thẻ cuối motion-out mượt (khi exit_last_card=True).
+    - loop_mode='clean' (>=2 thẻ): mở đầu thẻ OP đứng sẵn 1 mình ở slot 0 (t=0); cuối video thẻ OP bay lên
+      stack đè thẻ cuối đồng thời các thẻ cũ mờ tan hết -> khớp 100% pixel với frame đầu t=0.
+    - loop_mode='infinite' (>=2 thẻ): mở đầu thẻ OP đứng sẵn ở slot 0 với thẻ cuối & áp chót phía sau;
+      cuối video thẻ OP bay lên đẩy thẻ cuối & áp chót ra slot 1/2 -> khớp 100% pixel với frame đầu t=0.
     """
     segments: list[StackClipSegment] = []
-    history_imgs: list[Image.Image] = []  # Mới nhất ở đầu danh sách
     valid_entries = [
         (card_path, start_t, end_t)
         for card_path, start_t, end_t in card_entries
         if card_path.exists() and end_t > start_t + 0.05
     ]
+    if not valid_entries:
+        return segments
 
-    for idx, (card_path, start_t, end_t) in enumerate(valid_entries):
+    eff_loop = loop_mode if (loop_mode in {"clean", "infinite"} and len(valid_entries) >= 2) else "off"
+    back_bottom_limit = _limit_canvas_bottom(max_bottom_screen_y)
+
+    # Nạp và căn sẵn kích thước an toàn cho toàn bộ ảnh thẻ trước (cần để đồng bộ vòng lặp đầu-cuối)
+    fitted_cards: list[Image.Image] = []
+    for idx, (card_path, _, _) in enumerate(valid_entries):
         with Image.open(card_path) as raw_im:
-            new_img = raw_im.convert("RGBA")
-
-        back_count = min(len(history_imgs), MAX_VISIBLE_BEHIND)
-        avail_h = _available_card_height(max_bottom_screen_y, back_cards_count=back_count)
-        if new_img.height > avail_h:
-            # Co tỷ lệ đồng đều theo chiều cao vùng an toàn để hiển thị trọn bài (không cắt cụt đuôi)
-            fit_scale = avail_h / float(new_img.height)
-            new_img = new_img.resize(
-                (max(8, int(round(new_img.width * fit_scale))), max(8, int(round(new_img.height * fit_scale)))),
+            im = raw_im.convert("RGBA")
+        if eff_loop == "infinite":
+            bc = min(len(valid_entries) - 1, MAX_VISIBLE_BEHIND)
+        else:
+            bc = min(idx, MAX_VISIBLE_BEHIND)
+        avail_h = _available_card_height(max_bottom_screen_y, back_cards_count=bc)
+        if im.height > avail_h:
+            fit_scale = avail_h / float(im.height)
+            im = im.resize(
+                (max(8, int(round(im.width * fit_scale))), max(8, int(round(im.height * fit_scale)))),
                 Image.Resampling.LANCZOS,
             )
+        fitted_cards.append(im)
 
-        active_y_local = _compute_active_y_local(
-            new_img.height,
-            preferred_screen_y,
-            max_bottom_screen_y=max_bottom_screen_y,
-            back_cards_count=back_count,
+    history_imgs: list[Image.Image] = []  # Mới nhất ở đầu danh sách
+    if eff_loop == "infinite":
+        # Khởi tạo lịch sử phía sau OP bằng đúng 1–2 thẻ cuối cùng của video (trừ OP)
+        tail_candidates = [fitted_cards[i] for i in range(len(fitted_cards) - 1, 0, -1)]
+        history_imgs = tail_candidates[:MAX_VISIBLE_BEHIND]
+
+    op_active_y_local = _compute_active_y_local(
+        fitted_cards[0].height,
+        preferred_screen_y,
+        max_bottom_screen_y=max_bottom_screen_y,
+        back_cards_count=len(history_imgs),
+    )
+    first_settled_frame: Optional[Image.Image] = None
+
+    for idx, ((_, start_t, end_t), new_img) in enumerate(zip(valid_entries, fitted_cards)):
+        back_count = min(len(history_imgs), MAX_VISIBLE_BEHIND)
+        active_y_local = (
+            op_active_y_local
+            if idx == 0
+            else _compute_active_y_local(
+                new_img.height,
+                preferred_screen_y,
+                max_bottom_screen_y=max_bottom_screen_y,
+                back_cards_count=back_count,
+            )
         )
-        back_bottom_limit = _limit_canvas_bottom(max_bottom_screen_y)
         dur = end_t - start_t
-        trans_dur = min(max(0.18, float(transition_dur)), max(0.18, dur * 0.45))
-        n_frames = max(6, int(round(trans_dur * FPS)))
-        actual_trans_dur = n_frames / float(FPS)
 
-        # Sinh n_frames khung hình chuyển cảnh lò xo
-        anim_frames: list[Image.Image] = []
-        for f_idx in range(n_frames):
-            u = f_idx / float(max(1, n_frames - 1))
-            anim_frames.append(
-                _render_stack_frame(
-                    history_imgs,
-                    new_img,
-                    u,
-                    active_y_local,
-                    back_bottom_limit=back_bottom_limit,
-                )
+        # Với loop_mode='clean' / 'infinite': thẻ đầu (idx=0) đứng sẵn từ t=0.00 (không bay vào lại từ trống)
+        if idx == 0 and eff_loop != "off":
+            settled_frame = _render_stack_frame(
+                history_imgs,
+                new_img,
+                1.0,
+                active_y_local,
+                back_bottom_limit=back_bottom_limit,
             )
-
-        mov_path = render_tmp / f"stack_anim_{idx:02d}.mov"
-        if _encode_frames_to_rgba_mov(anim_frames, mov_path, fps=FPS):
-            segments.append(
-                StackClipSegment(
-                    file_path=mov_path,
-                    start_t=start_t,
-                    end_t=min(end_t, start_t + actual_trans_dur),
-                    is_animated_video=True,
-                    y_pos=STACK_CANVAS_Y,
-                )
-            )
-            hold_start = start_t + actual_trans_dur
-        else:
-            hold_start = start_t
-
-        # Khung tĩnh sau khi thẻ đã nảy ổn định tại vị trí chính
-        if hold_start < end_t - 0.01:
-            settled_frame = anim_frames[-1]
-            hold_png = render_tmp / f"stack_hold_{idx:02d}.png"
+            first_settled_frame = settled_frame
+            hold_png = render_tmp / "stack_hold_00.png"
             settled_frame.save(hold_png, "PNG")
             segments.append(
                 StackClipSegment(
                     file_path=hold_png,
-                    start_t=hold_start,
+                    start_t=0.0,
                     end_t=end_t,
                     is_animated_video=False,
                     y_pos=STACK_CANVAS_Y,
                 )
             )
+        else:
+            trans_dur = min(max(0.18, float(transition_dur)), max(0.18, dur * 0.45))
+            n_frames = max(6, int(round(trans_dur * FPS)))
+            actual_trans_dur = n_frames / float(FPS)
 
-        # Motion-out mượt cho thẻ cuối video thay vì hard cut đột ngột
+            anim_frames: list[Image.Image] = []
+            for f_idx in range(n_frames):
+                u = f_idx / float(max(1, n_frames - 1))
+                anim_frames.append(
+                    _render_stack_frame(
+                        history_imgs,
+                        new_img,
+                        u,
+                        active_y_local,
+                        back_bottom_limit=back_bottom_limit,
+                    )
+                )
+
+            mov_path = render_tmp / f"stack_anim_{idx:02d}.mov"
+            if _encode_frames_to_rgba_mov(anim_frames, mov_path, fps=FPS):
+                segments.append(
+                    StackClipSegment(
+                        file_path=mov_path,
+                        start_t=start_t,
+                        end_t=min(end_t, start_t + actual_trans_dur),
+                        is_animated_video=True,
+                        y_pos=STACK_CANVAS_Y,
+                    )
+                )
+                hold_start = start_t + actual_trans_dur
+            else:
+                hold_start = start_t
+
+            if hold_start < end_t - 0.01:
+                settled_frame = anim_frames[-1]
+                hold_png = render_tmp / f"stack_hold_{idx:02d}.png"
+                settled_frame.save(hold_png, "PNG")
+                segments.append(
+                    StackClipSegment(
+                        file_path=hold_png,
+                        start_t=hold_start,
+                        end_t=end_t,
+                        is_animated_video=False,
+                        y_pos=STACK_CANVAS_Y,
+                    )
+                )
+
+        # Kết thúc thẻ cuối: hoặc loop OP bay lên stack đè thẻ cuối, hoặc motion-out mượt
         is_last = idx == len(valid_entries) - 1
-        if is_last and exit_last_card:
+        if is_last and eff_loop != "off" and exit_last_card:
+            op_img = fitted_cards[0]
+            end_history = [new_img] + history_imgs[:MAX_VISIBLE_BEHIND]
+            if eff_loop == "infinite" and len(valid_entries) == 2:
+                # Với đúng 2 thẻ [OP, cmt1], tránh lặp OP ở cả slot 0 lẫn slot 2
+                end_history = [new_img]
+            loop_in_dur = max(0.36, min(0.55, float(transition_dur) * 1.10))
+            if max_end_t is not None:
+                avail_tail = max(0.0, float(max_end_t) - end_t)
+                loop_in_dur = min(loop_in_dur, max(0.20, avail_tail - 0.04)) if avail_tail >= 0.24 else 0.0
+            if loop_in_dur >= 0.20:
+                n_loop = max(7, int(round(loop_in_dur * FPS)))
+                actual_loop_dur = n_loop / float(FPS)
+                if eff_loop == "clean":
+                    loop_frames = [
+                        _render_stack_loop_clean_frame(
+                            end_history,
+                            op_img,
+                            (f_idx + 1) / float(n_loop),
+                            op_active_y_local,
+                            back_bottom_limit=back_bottom_limit,
+                        )
+                        for f_idx in range(n_loop)
+                    ]
+                else:
+                    loop_frames = [
+                        _render_stack_frame(
+                            end_history,
+                            op_img,
+                            (f_idx + 1) / float(n_loop),
+                            op_active_y_local,
+                            back_bottom_limit=back_bottom_limit,
+                        )
+                        for f_idx in range(n_loop)
+                    ]
+                loop_mov = render_tmp / "stack_loop_in.mov"
+                if _encode_frames_to_rgba_mov(loop_frames, loop_mov, fps=FPS):
+                    loop_end_t = end_t + actual_loop_dur
+                    segments.append(
+                        StackClipSegment(
+                            file_path=loop_mov,
+                            start_t=end_t,
+                            end_t=loop_end_t,
+                            is_animated_video=True,
+                            y_pos=STACK_CANVAS_Y,
+                        )
+                    )
+                    # Giữ đúng trạng thái khớp 100% frame mở đầu cho phần tail ngắn còn lại tới hết video
+                    final_end = float(max_end_t) if max_end_t is not None else (loop_end_t + 0.15)
+                    if final_end > loop_end_t + 0.01:
+                        loop_hold_png = render_tmp / "stack_loop_hold.png"
+                        (first_settled_frame or loop_frames[-1]).save(loop_hold_png, "PNG")
+                        segments.append(
+                            StackClipSegment(
+                                file_path=loop_hold_png,
+                                start_t=loop_end_t,
+                                end_t=final_end + 0.05,
+                                is_animated_video=False,
+                                y_pos=STACK_CANVAS_Y,
+                            )
+                        )
+        elif is_last and exit_last_card:
             out_dur = max(0.26, min(0.45, float(transition_dur) * 0.90))
             if max_end_t is not None:
                 avail_tail = max(0.0, float(max_end_t) - end_t - 0.05)

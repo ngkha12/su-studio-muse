@@ -4,7 +4,7 @@
 
 | Biên tập viên | Guide | Quy trình |
 |---|---|---|
-| M001 · Muse (Director) | [Threads](guides/threads.md) | Quét → chọn thẻ → dựng |
+| M001 · Muse (Director) | [Threads](MUSE_GUIDE_THREADS.md) | Quét → chọn thẻ → dựng |
 | M002 · Lil Bro | [Chess Replay](guides/chess.md) | Phân tích → biên tập → dựng |
 | M003 · Homie | [Quiz / Trivia](guides/quiz.md) | Soạn câu hỏi → dựng |
 | M004 · Dude | [Data race](guides/data-race.md) | Kiểm tra dữ liệu → dựng biểu đồ |
@@ -137,7 +137,7 @@ Dùng các trường sau trong payload. Tra mã hợp lệ trong `catalog` của
 
 | Nhóm | Thiết lập |
 |---|---|
-| Nền | `bg_category` chọn `random`, `saigon_street`, `hanoi_street`, `vn_nature` hoặc chỉ định `bg_file`. `bg_dim` 0–0.85, `bg_zoom` 1–1.6, `bg_speed` 0.8–2, `use_bg_audio` mặc định tắt, `video_loop` (alias `seamless_loop`, mặc định `false`) nối mượt cảnh nền đầu–cuối để TikTok lặp vòng không giật khung. |
+| Nền | `bg_category` chọn `random`, `saigon_street`, `hanoi_street`, `vn_nature` hoặc chỉ định `bg_file`. `bg_dim` 0–0.85, `bg_zoom` 1–1.6, `bg_speed` 0.8–2, `use_bg_audio` mặc định tắt, `video_loop` (`false` \| `true`/`clean` \| `infinite`), `video_loop_audio` (`dip` \| `crossfade`). |
 | Thẻ | `transition` chọn `card_stack` hoặc `cut`. `transition_duration` 0.18–0.9 giây, `card_y_offset` 160–780 px, `card_mode` chọn `auto` (mặc định: `full` cắt trọn bài + giãn khung, chỉ `crop` cắt lửng trước preview), `full` hoặc `crop`. |
 | Đọc | `voice_mode` chọn `mix_rule`, `no_tts` hoặc mã giọng. Dùng `voices` để giới hạn danh sách, `op_voice` hoặc `op_gender` cho chủ bài, `voice_speed` 0.6x–2.5x hoặc `natural`, `speech_sps` 2.7–11, `tts_volume` 0–1.5. |
 | Nhạc | `bgm_track` nhận [tên bài](assets/bgm/) (nhóm Threads/Reddit: `wrong_time_remix`, `da_lo_yeu_em_nhieu_1`, `da_lo_yeu_em_nhieu_2`, `de_danh_khi_thuc_giac`, `xuong_rong`), nhóm, `random` hoặc `none`. `bgm_enabled` bật mặc định. `bgm_volume` 0–0.45, `bgm_start_sec` 0–300, `bgm_fade_in_sec` 0–10 (mặc định 0.8), `bgm_fade_out_sec` 0–10 (mặc định 2.0). |

@@ -892,13 +892,83 @@ class ThreadsBgmAndMotionTest(unittest.IsolatedAsyncioTestCase):
         self.assertLess(b_vid_done, 25)
 
     async def test_video_loop_toggle_creates_seamless_background_loop(self):
-        """video_loop=True nối mượt khung nền cuối về trùng khớp khung nền đầu (t=0); video_loop=False thì không."""
+        """video_loop hỗ trợ 2 chế độ ('clean' và 'infinite') + 2 chế độ audio ('dip' và 'crossfade')."""
         args = cli.build_parser().parse_args([])
-        self.assertFalse(cli.build_render_config_from_payload({}, "mix_rule", [], None, 5.4, args).video_loop)
-        self.assertTrue(cli.build_render_config_from_payload({"video_loop": True}, "mix_rule", [], None, 5.4, args).video_loop)
-        self.assertTrue(cli.build_render_config_from_payload({"seamless_loop": True}, "mix_rule", [], None, 5.4, args).video_loop)
+        cfg_off = cli.build_render_config_from_payload({}, "mix_rule", [], None, 5.4, args)
+        self.assertEqual(cfg_off.video_loop, "off")
+        self.assertEqual(cfg_off.video_loop_audio, "dip")
 
-        # Tạo video nền đổi màu rõ rệt theo thời gian: 0..2s màu xanh dương, 2..6s màu đỏ tươi
+        cfg_clean = cli.build_render_config_from_payload({"video_loop": True}, "mix_rule", [], None, 5.4, args)
+        self.assertEqual(cfg_clean.video_loop, "clean")
+        self.assertAlmostEqual(cfg_clean.bgm_fade_in_sec, 0.35)
+        self.assertAlmostEqual(cfg_clean.bgm_fade_out_sec, 0.65)
+
+        cfg_inf = cli.build_render_config_from_payload(
+            {"seamless_loop": "infinite", "video_loop_audio": "crossfade"},
+            "mix_rule",
+            [],
+            None,
+            5.4,
+            args,
+        )
+        self.assertEqual(cfg_inf.video_loop, "infinite")
+        self.assertEqual(cfg_inf.video_loop_audio, "crossfade")
+
+        # Kiểm tra pixel-perfect khớp đầu-cuối cho cả 2 chế độ loop card_stack ('clean' và 'infinite')
+        c0 = self.root / "loop_c0.png"
+        c1 = self.root / "loop_c1.png"
+        c2 = self.root / "loop_c2.png"
+        Image.new("RGBA", (860, 260), (240, 240, 245, 255)).save(c0)
+        Image.new("RGBA", (860, 260), (80, 180, 240, 255)).save(c1)
+        Image.new("RGBA", (860, 260), (240, 160, 70, 255)).save(c2)
+
+        for mode in ("clean", "infinite"):
+            tmp_m = self.root / f"loop_stack_{mode}"
+            tmp_m.mkdir()
+            segs = build_card_stack_segments(
+                [(c0, 0.0, 1.5), (c1, 1.5, 3.0), (c2, 3.0, 4.5)],
+                tmp_m,
+                preferred_screen_y=460,
+                transition_dur=0.42,
+                exit_last_card=True,
+                max_end_t=5.18,
+                loop_mode=mode,
+            )
+            hold0 = next(s for s in segs if s.file_path.name == "stack_hold_00.png")
+            loop_in = next(s for s in segs if s.file_path.name == "stack_loop_in.mov")
+            loop_hold = next(s for s in segs if s.file_path.name == "stack_loop_hold.png")
+            self.assertEqual(hold0.start_t, 0.0)
+            self.assertAlmostEqual(loop_in.start_t, 4.5)
+            # Frame mở đầu (t=0) và frame chốt cuối vòng lặp phải trùng khớp 100% pixel!
+            self.assertEqual(hold0.file_path.read_bytes(), loop_hold.file_path.read_bytes())
+
+            # Chế độ 'clean': phía trên OP ở t=0 hoàn toàn trong suốt; chế độ 'infinite': có thẻ cũ lấp ló
+            with Image.open(hold0.file_path) as h0_im:
+                top_alpha = h0_im.convert("RGBA").getpixel((540, 220))[3]
+            if mode == "clean":
+                self.assertEqual(top_alpha, 0)
+            else:
+                self.assertGreater(top_alpha, 200)
+
+        # Kiểm tra audio loop crossfade: không hạ tiếng về 0 ở đầu và cuối (equal-power liên tục)
+        tone = self.root / "loop_tone.wav"
+        _write_constant_tone_wav(tone, duration_sec=10.0, amplitude=18000, freq=330.0)
+        xf_wav = self.root / "bgm_xf.wav"
+        ok_xf = _extract_standard_wav(
+            tone,
+            xf_wav,
+            bgm_total_dur=5.0,
+            bgm_loop_crossfade_sec=0.90,
+        )
+        self.assertTrue(ok_xf)
+        xf_samples = _read_wav_samples(xf_wav)
+        rms_xf_start = _rms_slice(xf_samples, 0.0, 0.30)
+        rms_xf_mid = _rms_slice(xf_samples, 2.0, 2.5)
+        rms_xf_end = _rms_slice(xf_samples, 4.70, 5.0)
+        self.assertGreater(rms_xf_start, rms_xf_mid * 0.85)
+        self.assertGreater(rms_xf_end, rms_xf_mid * 0.80)
+
+        # Tạo video nền đổi màu rõ rệt theo thời gian: 0..1.5s xanh dương, 1.5..6s đỏ tươi
         bg_mp4 = self.root / "bg_shift.mp4"
         subprocess.run(
             [
@@ -909,9 +979,6 @@ class ThreadsBgmAndMotionTest(unittest.IsolatedAsyncioTestCase):
             ],
             check=True,
         )
-        card_png = self.root / "card_loop.png"
-        Image.new("RGBA", (600, 220), (30, 30, 36, 255)).save(card_png)
-
         out_dir = self.root / "out_loop"
         out_dir.mkdir()
 
@@ -939,9 +1006,9 @@ class ThreadsBgmAndMotionTest(unittest.IsolatedAsyncioTestCase):
                     role="main_post",
                     username="test",
                     raw_text="loop test",
-                    image_path=str(card_png),
-                    image_width=600,
-                    image_height=220,
+                    image_path=str(c0),
+                    image_width=860,
+                    image_height=260,
                     min_duration=2.2,
                 )
             ],
@@ -972,6 +1039,119 @@ class ThreadsBgmAndMotionTest(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(rgb_start[2], rgb_start[0] + 100)
         self.assertGreater(rgb_mid[0], rgb_mid[2] + 100)
         self.assertGreater(rgb_end[2], rgb_end[0] + 80)
+
+    async def test_short_image_ducking_below_2s_is_silently_skipped(self):
+        """Ducking ảnh preview < 2.0s tự bỏ qua nhẹ nhàng (không lỗi, giữ nguyên BGM), >= 2.0s vẫn duck bình thường."""
+        bg_mp4 = self.root / "bg_short_duck.mp4"
+        subprocess.run(
+            [
+                FFMPEG_BIN, "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=#101820:s=360x640:d=12:r=30",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", str(bg_mp4),
+            ],
+            check=True,
+        )
+        bgm_wav = self.root / "bgm_short_duck.wav"
+        _write_constant_tone_wav(bgm_wav, duration_sec=20.0, amplitude=20000, freq=330.0)
+        c_png = self.root / "c_sd.png"
+        p_png = self.root / "p_sd.png"
+        Image.new("RGBA", (860, 260), (40, 40, 50, 255)).save(c_png)
+        Image.new("RGBA", (700, 700), (180, 180, 200, 255)).save(p_png)
+
+        proj = StoryboardProject(
+            job_id="job_short_duck_guard",
+            source_url="https://www.threads.com/@test/post/1",
+            op_username="test",
+            cards=[
+                # Card 0: 1 ảnh ngắn 1.2s (< 2.0s) có truyền image_bgm_volume=0.02 -> phải bị bỏ qua!
+                StoryCard(
+                    card_id="c0",
+                    role="main_post",
+                    username="test",
+                    raw_text="card 0",
+                    image_path=str(c_png),
+                    image_width=860,
+                    image_height=260,
+                    min_duration=1.5,
+                    image_bgm_volume=0.02,
+                    attached_images=[
+                        AttachedImage(
+                            image_id="short_img",
+                            image_path=str(p_png),
+                            image_url="/p.png",
+                            width=700,
+                            height=700,
+                            duration=1.2,
+                        )
+                    ],
+                ),
+                # Card 1: 2 ảnh ngắn 1.2s + 1.2s liền nhau (gộp = 2.48s >= 2.0s) -> VẪN DUCK!
+                StoryCard(
+                    card_id="c1",
+                    role="comment",
+                    username="u2",
+                    raw_text="card 1",
+                    image_path=str(c_png),
+                    image_width=860,
+                    image_height=260,
+                    min_duration=1.5,
+                    image_bgm_volume=0.02,
+                    attached_images=[
+                        AttachedImage(
+                            image_id="chain_0",
+                            image_path=str(p_png),
+                            image_url="/p.png",
+                            width=700,
+                            height=700,
+                            duration=1.2,
+                        ),
+                        AttachedImage(
+                            image_id="chain_1",
+                            image_path=str(p_png),
+                            image_url="/p.png",
+                            width=700,
+                            height=700,
+                            duration=1.2,
+                        ),
+                    ],
+                ),
+            ],
+            render_config=RenderConfig(
+                voice_mode="no_tts",
+                subtitle_enabled=False,
+                transition="card_stack",
+                bgm_enabled=True,
+                bgm_volume=0.20,
+                bgm_fade_in_sec=0.0,
+                bgm_fade_out_sec=0.0,
+                sfx_volume=0.0,
+            ),
+        )
+
+        out_dir = self.root / "out_short_duck"
+        out_dir.mkdir()
+        with (
+            patch.object(renderer, "JOBS_DIR", self.root),
+            patch.object(renderer, "OUTPUTS_DIR", out_dir),
+            patch.object(renderer, "_pick_background_video", return_value=bg_mp4),
+            patch.object(renderer, "_pick_bgm_track", return_value=bgm_wav),
+        ):
+            mp4 = await render_storyboard_video(proj)
+
+        self.assertTrue(mp4.exists())
+        self.assertEqual(len(proj.skipped_short_bgm_ducks), 1)
+        self.assertAlmostEqual(proj.skipped_short_bgm_ducks[0]["duration_sec"], 1.2, delta=0.05)
+
+        master = _read_wav_samples(self.root / "job_short_duck_guard" / "render_tmp" / "master_audio.wav")
+        rms_card0 = _rms_slice(master, 0.4, 1.2)
+        short_start = proj.cards[0].end_sec + 0.04
+        rms_short_img = _rms_slice(master, short_start + 0.35, short_start + 0.85)
+        chain_start = proj.cards[1].end_sec + 0.04
+        rms_chain_img = _rms_slice(master, chain_start + 0.50, chain_start + 1.90)
+
+        # Đoạn ảnh 1.2s giữ nguyên âm lượng BGM gốc (không bị duck); chuỗi 2.48s bị duck sâu rõ rệt
+        self.assertAlmostEqual(rms_short_img, rms_card0, delta=150)
+        self.assertLess(rms_chain_img, rms_card0 * 0.25)
 
 
 if __name__ == "__main__":

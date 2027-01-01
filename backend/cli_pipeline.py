@@ -614,6 +614,20 @@ def build_render_config_from_payload(
     )
     resolved_card_mode = _normalize_card_mode(card_mode_raw) or "auto"
 
+    video_loop_raw = cfg.get("video_loop") if cfg.get("video_loop") is not None else cfg.get("seamless_loop")
+    video_loop_audio_raw = (
+        cfg.get("video_loop_audio")
+        if cfg.get("video_loop_audio") is not None
+        else cfg.get("loop_audio")
+    )
+    resolved_video_loop = RenderConfig._coerce_video_loop(video_loop_raw)
+    resolved_loop_audio = RenderConfig._coerce_video_loop_audio(video_loop_audio_raw)
+
+    bgm_fade_in_raw = cfg.get("bgm_fade_in_sec") if cfg.get("bgm_fade_in_sec") is not None else cfg.get("bgm_fade_in")
+    bgm_fade_out_raw = cfg.get("bgm_fade_out_sec") if cfg.get("bgm_fade_out_sec") is not None else cfg.get("bgm_fade_out")
+    default_fade_in = 0.35 if (resolved_video_loop != "off" and resolved_loop_audio == "dip") else 0.8
+    default_fade_out = 0.65 if (resolved_video_loop != "off" and resolved_loop_audio == "dip") else 2.0
+
     post_img_sfx = "none" if not sfx_enabled else str(cfg.get("post_image_sfx") or "none").strip()
 
     return RenderConfig(
@@ -626,10 +640,8 @@ def build_render_config_from_payload(
         transition=transition,  # type: ignore[arg-type]
         transition_duration=_clamp_float(cfg.get("transition_duration"), 0.18, 0.90, 0.42),
         card_mode=resolved_card_mode,  # type: ignore[arg-type]
-        video_loop=_opt_bool(
-            cfg.get("video_loop") if cfg.get("video_loop") is not None else cfg.get("seamless_loop"),
-            False,
-        ),
+        video_loop=resolved_video_loop,  # type: ignore[arg-type]
+        video_loop_audio=resolved_loop_audio,  # type: ignore[arg-type]
         skip_author_chain=skip_author_chain,
         voice_mode=resolved_mode,  # type: ignore[arg-type]
         allowed_voices=allowed_voices,
@@ -652,18 +664,8 @@ def build_render_config_from_payload(
             0.11,
         ),
         bgm_start_sec=_clamp_float(cfg.get("bgm_start_sec"), 0.0, 300.0, 0.0),
-        bgm_fade_in_sec=_clamp_float(
-            cfg.get("bgm_fade_in_sec") if cfg.get("bgm_fade_in_sec") is not None else cfg.get("bgm_fade_in"),
-            0.0,
-            10.0,
-            0.8,
-        ),
-        bgm_fade_out_sec=_clamp_float(
-            cfg.get("bgm_fade_out_sec") if cfg.get("bgm_fade_out_sec") is not None else cfg.get("bgm_fade_out"),
-            0.0,
-            10.0,
-            2.0,
-        ),
+        bgm_fade_in_sec=_clamp_float(bgm_fade_in_raw, 0.0, 10.0, default_fade_in),
+        bgm_fade_out_sec=_clamp_float(bgm_fade_out_raw, 0.0, 10.0, default_fade_out),
         subtitle_enabled=_opt_bool(
             cfg.get("subtitle_enabled") if cfg.get("subtitle_enabled") is not None else cfg.get("subtitles"),
             True,
@@ -1410,6 +1412,7 @@ async def _run_produce(args: argparse.Namespace, progress_cb=None) -> int:
         },
         "applied_config": render_cfg.model_dump(),
         "subtitle_palette_report": project.subtitle_palette_report,
+        "skipped_short_bgm_ducks": project.skipped_short_bgm_ducks,
         "exclude_sfx": sorted(exclude_sfx_set),
         "missing_cards": missing_usernames,
         "raw_comment_pool_count": raw_comment_pool_count,

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any, Literal, Optional
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 EmotionType = Literal[
@@ -32,6 +32,8 @@ VoiceModeType = Literal[
 ]
 
 CardCaptureMode = Literal["auto", "full", "crop"]
+VideoLoopMode = Literal["off", "clean", "infinite"]
+VideoLoopAudioMode = Literal["dip", "crossfade"]
 
 
 class MemeChoice(BaseModel):
@@ -195,7 +197,8 @@ class RenderConfig(BaseModel):
     transition: Literal["card_stack", "cut"] = "card_stack"
     transition_duration: float = Field(default=0.42, ge=0.18, le=0.90)
     card_mode: CardCaptureMode = "auto"       # auto (full trọn bài, chỉ cắt lửng trước preview) | full | crop
-    video_loop: bool = False                  # Bật nối mượt cảnh nền đầu-cuối để TikTok lặp vòng vô tận không giật khung
+    video_loop: VideoLoopMode = "off"         # off | clean (đầu 1 thẻ OP, cuối OP stack lên card cuối & thẻ cũ tan) | infinite (stack 3 lớp vô tận)
+    video_loop_audio: VideoLoopAudioMode = "dip"  # dip (tự rút fade 0.65s/0.35s chống đá beat) | crossfade (nối mượt BGM 0.9s không hạ tiếng)
     skip_author_chain: bool = False
     voice_mode: VoiceModeType = "mix_rule"
     allowed_voices: list[str] = Field(default_factory=list)
@@ -225,6 +228,32 @@ class RenderConfig(BaseModel):
     subtitle_max_words: int = Field(default=4, ge=2, le=6)
     subtitle_bounce_scale: float = Field(default=1.22, ge=1.05, le=1.35)
 
+    @field_validator("video_loop", mode="before")
+    @classmethod
+    def _coerce_video_loop(cls, v: Any) -> str:
+        if v is None or v is False:
+            return "off"
+        if v is True:
+            return "clean"
+        s = str(v).strip().lower()
+        if s in {"", "0", "false", "no", "off", "none", "tat"}:
+            return "off"
+        if s in {"infinite", "stack", "carousel", "full_stack", "3_layers"}:
+            return "infinite"
+        if s in {"1", "true", "yes", "on", "bat", "clean", "bg", "card_stack"}:
+            return "clean"
+        return "off"
+
+    @field_validator("video_loop_audio", mode="before")
+    @classmethod
+    def _coerce_video_loop_audio(cls, v: Any) -> str:
+        if v is None:
+            return "dip"
+        s = str(v).strip().lower()
+        if s in {"crossfade", "seamless", "xfade", "blend", "continuous"}:
+            return "crossfade"
+        return "dip"
+
 
 class StoryboardProject(BaseModel):
     """Dự án dựng video từ bài đăng."""
@@ -240,6 +269,7 @@ class StoryboardProject(BaseModel):
     output_video_path: Optional[str] = None
     output_video_url: Optional[str] = None
     subtitle_palette_report: Optional[dict[str, Any]] = None
+    skipped_short_bgm_ducks: list[dict[str, Any]] = Field(default_factory=list)
     created_at: str = ""
 
 

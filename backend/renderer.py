@@ -52,9 +52,13 @@ SAMPLE_RATE = 44100
 NUM_CHANNELS = 2
 IMAGE_DUCK_FADE_IN_SEC = 0.30
 IMAGE_DUCK_FADE_OUT_SEC = 0.35
+MIN_IMAGE_DUCK_DURATION_SEC = 2.0
 VIDEO_DUCK_FADE_IN_SEC = 0.15
 VIDEO_DUCK_FADE_OUT_SEC = 0.18
 DUCK_CHAIN_MERGE_GAP_SEC = 0.15
+LOOP_BGM_CROSSFADE_SEC = 0.90
+LOOP_BGM_DIP_IN_SEC = 0.35
+LOOP_BGM_DIP_OUT_SEC = 0.65
 
 # Ưu tiên nhạc nền remix Việt Nam khi bgm_track là random/mặc định
 PREFERRED_VN_BGM_STEMS = (
@@ -138,16 +142,21 @@ def _extract_standard_wav(
     bgm_start_sec: float = 0.0,
     bgm_fade_in_sec: float = 0.8,
     bgm_fade_out_sec: float = 2.0,
+    bgm_loop_crossfade_sec: float = 0.0,
     is_sfx: bool = False,
 ) -> bool:
     """
     Chuyển file âm thanh sang WAV 44100Hz 16-bit stereo.
-    - Với BGM (bgm_total_dur > 0): phát từ đầu track (t=0, hoặc bgm_start_sec), fade-in ở đầu và fade-out mượt ở cuối theo số giây cấu hình.
+    - Với BGM (bgm_total_dur > 0):
+      + Nếu bgm_loop_crossfade_sec > 0: nối mượt equal-power crossfade (qsin) đuôi BGM vào đầu BGM
+        để TikTok lặp vòng liên tục không hạ tiếng về 0.
+      + Ngược lại: phát từ đầu track (t=0, hoặc bgm_start_sec), fade-in ở đầu và fade-out mượt ở cuối theo số giây cấu hình.
     - Với SFX (is_sfx=True): áp bộ Equalizer + Compressor + cắt khoảng lặng thừa + loudnorm -16 LUFS
       để âm lượng SFX meme chuẩn hóa ngang bằng 1:1 với tiếng dub TTS (không quá bé cũng không chói gắt).
     """
     cmd = [FFMPEG_BIN, "-y"]
     af_parts: list[str] = []
+    use_bgm_xfade = bool(bgm_total_dur and bgm_total_dur >= 1.8 and bgm_loop_crossfade_sec and bgm_loop_crossfade_sec > 0.05)
 
     if bgm_total_dur and bgm_total_dur > 0:
         src_info = probe_media_info(src_path)
@@ -155,27 +164,41 @@ def _extract_standard_wav(
         start_s = max(0.0, float(bgm_start_sec or 0.0))
         if src_dur > 0 and start_s >= src_dur - 1.0:
             start_s = 0.0
+        xf = min(float(bgm_loop_crossfade_sec), max(0.30, bgm_total_dur * 0.14)) if use_bgm_xfade else 0.0
+        need_dur = bgm_total_dur + xf
         avail_dur = max(0.0, src_dur - start_s) if src_dur > 0 else 0.0
-        if avail_dur > 0 and bgm_total_dur > avail_dur - 0.1:
-            cmd.extend(["-stream_loop", "-1", "-ss", f"{start_s:.3f}", "-i", str(src_path), "-t", f"{bgm_total_dur:.3f}", "-vn"])
+        if avail_dur > 0 and need_dur > avail_dur - 0.1:
+            cmd.extend(["-stream_loop", "-1", "-ss", f"{start_s:.3f}", "-i", str(src_path), "-t", f"{need_dur:.3f}", "-vn"])
         else:
-            cmd.extend(["-ss", f"{start_s:.3f}", "-i", str(src_path), "-t", f"{bgm_total_dur:.3f}", "-vn"])
+            cmd.extend(["-ss", f"{start_s:.3f}", "-i", str(src_path), "-t", f"{need_dur:.3f}", "-vn"])
 
-        fade_in_d = max(0.0, float(bgm_fade_in_sec)) if bgm_fade_in_sec is not None else 0.8
-        fade_out_d = max(0.0, float(bgm_fade_out_sec)) if bgm_fade_out_sec is not None else 2.0
-        if fade_in_d + fade_out_d > bgm_total_dur and (fade_in_d + fade_out_d) > 0:
-            ratio = bgm_total_dur / (fade_in_d + fade_out_d)
-            fade_in_d *= ratio
-            fade_out_d *= ratio
+        if use_bgm_xfade and xf > 0.05:
+            delay_ms = max(0, int(round((bgm_total_dur - xf) * 1000.0)))
+            fc = (
+                f"[0:a]aformat=sample_rates={SAMPLE_RATE}:channel_layouts=stereo,asplit=2[ab_src][ah_src];"
+                f"[ab_src]atrim=start={xf:.4f}:end={bgm_total_dur + xf:.4f},asetpts=PTS-STARTPTS,"
+                f"afade=t=out:st={bgm_total_dur - xf:.4f}:d={xf:.4f}:curve=qsin[ab];"
+                f"[ah_src]atrim=start=0:end={xf:.4f},asetpts=PTS-STARTPTS,"
+                f"afade=t=in:st=0:d={xf:.4f}:curve=qsin,adelay={delay_ms}:all=1[ah];"
+                f"[ab][ah]amix=inputs=2:duration=first:normalize=0,atrim=duration={bgm_total_dur:.4f}[aout]"
+            )
+            cmd.extend(["-filter_complex", fc, "-map", "[aout]"])
+        else:
+            fade_in_d = max(0.0, float(bgm_fade_in_sec)) if bgm_fade_in_sec is not None else 0.8
+            fade_out_d = max(0.0, float(bgm_fade_out_sec)) if bgm_fade_out_sec is not None else 2.0
+            if fade_in_d + fade_out_d > bgm_total_dur and (fade_in_d + fade_out_d) > 0:
+                ratio = bgm_total_dur / (fade_in_d + fade_out_d)
+                fade_in_d *= ratio
+                fade_out_d *= ratio
 
-        bgm_fades: list[str] = []
-        if fade_in_d > 0.01:
-            bgm_fades.append(f"afade=t=in:st=0:d={fade_in_d:.3f}:curve=qsin")
-        if fade_out_d > 0.01:
-            fade_start = max(0.0, bgm_total_dur - fade_out_d)
-            bgm_fades.append(f"afade=t=out:st={fade_start:.3f}:d={fade_out_d:.3f}:curve=qsin")
-        if bgm_fades:
-            af_parts.append(",".join(bgm_fades))
+            bgm_fades: list[str] = []
+            if fade_in_d > 0.01:
+                bgm_fades.append(f"afade=t=in:st=0:d={fade_in_d:.3f}:curve=qsin")
+            if fade_out_d > 0.01:
+                fade_start = max(0.0, bgm_total_dur - fade_out_d)
+                bgm_fades.append(f"afade=t=out:st={fade_start:.3f}:d={fade_out_d:.3f}:curve=qsin")
+            if bgm_fades:
+                af_parts.append(",".join(bgm_fades))
     else:
         cmd.extend(["-i", str(src_path), "-vn"])
         if max_dur and max_dur > 0:
@@ -450,7 +473,7 @@ def _build_background_layer_filter(
         f"crop=1080:1920,setsar=1{dim_filter}"
     )
 
-    if cfg.video_loop and total_duration and total_duration >= 1.8:
+    if cfg.video_loop != "off" and total_duration and total_duration >= 1.8:
         xf = min(0.80, max(0.35, total_duration * 0.14))
         xf_st = total_duration - xf
         xf_fade_d = max(0.10, xf - (1.0 / 30.0))
@@ -603,7 +626,12 @@ async def render_storyboard_video(
             return out_w
         return None
 
-    cursor_t = 0.14
+    use_card_loop_start = (
+        (cfg.transition or "card_stack") == "card_stack"
+        and cfg.video_loop in {"clean", "infinite"}
+        and len(enabled_cards) >= 2
+    )
+    cursor_t = 0.0 if use_card_loop_start else 0.14
     prev_sfx_file: Optional[Path] = None
 
     def schedule_inline_sfx_cues(
@@ -858,27 +886,62 @@ async def render_storyboard_video(
                     )
             cursor_t = att_end + 0.04
 
-    total_duration = round(cursor_t + 0.85, 2)
+    tail_pad = 0.68 if (use_card_loop_start and last_visual_kind == "card") else 0.85
+    total_duration = round(cursor_t + tail_pad, 2)
+
+    # Guardrail ducking ảnh preview: bỏ qua nhẹ nhàng (không báo lỗi) nếu tổng khoảng ducking < 2.0s
+    effective_bgm_windows: list[BgmDuckWindow] = []
+    skipped_short_ducks: list[dict[str, Any]] = []
+    for win in bgm_windows:
+        win_dur = win.end_sec - win.start_sec
+        if win.kind == "image" and win_dur < MIN_IMAGE_DUCK_DURATION_SEC:
+            skipped_short_ducks.append({
+                "start_sec": round(win.start_sec, 3),
+                "end_sec": round(win.end_sec, 3),
+                "duration_sec": round(win_dur, 3),
+                "requested_volume": win.volume,
+                "min_required_sec": MIN_IMAGE_DUCK_DURATION_SEC,
+            })
+            continue
+        effective_bgm_windows.append(win)
+    project.skipped_short_bgm_ducks = skipped_short_ducks
 
     if progress_cb:
-        progress_cb(48, "Đang trộn giọng đọc, SFX biểu cảm & Nhạc nền Việt (fade out cuối)...")
+        progress_cb(48, "Đang trộn giọng đọc, SFX biểu cảm & Nhạc nền Việt...")
 
-    # Pha 2: Trộn âm thanh (Nhạc nền từ đầu track -> hết video + fade out cuối, Giọng TTS, SFX)
+    # Pha 2: Trộn âm thanh (Nhạc nền + tự xử lý audio loop khi bật video_loop, Giọng TTS, SFX)
     total_samples = int(round(total_duration * SAMPLE_RATE)) * NUM_CHANNELS
     master_buf = array.array("h", [0]) * total_samples
 
     bgm_track = _pick_bgm_track(cfg)
-    if bgm_track and (cfg.bgm_volume > 0.005 or bgm_windows):
+    if bgm_track and (cfg.bgm_volume > 0.005 or effective_bgm_windows):
         bgm_wav = render_tmp / "bgm_master.wav"
+        loop_on = cfg.video_loop != "off"
+        bgm_xf_sec = LOOP_BGM_CROSSFADE_SEC if (loop_on and cfg.video_loop_audio == "crossfade") else 0.0
+        eff_fade_in = cfg.bgm_fade_in_sec
+        eff_fade_out = cfg.bgm_fade_out_sec
+        if loop_on and cfg.video_loop_audio == "dip":
+            # Nếu vẫn ở mặc định gốc 0.8/2.0, tự rút gọn thành dip ngắn 0.35s/0.65s chống đá beat remix
+            if abs(eff_fade_in - 0.8) < 1e-6 and abs(eff_fade_out - 2.0) < 1e-6:
+                eff_fade_in = LOOP_BGM_DIP_IN_SEC
+                eff_fade_out = LOOP_BGM_DIP_OUT_SEC
         if _extract_standard_wav(
             bgm_track,
             bgm_wav,
             bgm_total_dur=total_duration,
             bgm_start_sec=cfg.bgm_start_sec,
-            bgm_fade_in_sec=cfg.bgm_fade_in_sec,
-            bgm_fade_out_sec=cfg.bgm_fade_out_sec,
+            bgm_fade_in_sec=eff_fade_in,
+            bgm_fade_out_sec=eff_fade_out,
+            bgm_loop_crossfade_sec=bgm_xf_sec,
         ):
-            _mix_wav_into_buffer(master_buf, bgm_wav, 0.0, volume=cfg.bgm_volume, max_dur=total_duration, windows=bgm_windows)
+            _mix_wav_into_buffer(
+                master_buf,
+                bgm_wav,
+                0.0,
+                volume=cfg.bgm_volume,
+                max_dur=total_duration,
+                windows=effective_bgm_windows,
+            )
 
     for ev in timeline_audio_events:
         wav_p, start_s, vol, max_d = ev[0], ev[1], ev[2], ev[3]
@@ -897,7 +960,7 @@ async def render_storyboard_video(
     bg_path = _pick_background_video(cfg)
     bg_info = probe_media_info(bg_path)
     bg_src_dur = float(bg_info.get("duration") or 0.0)
-    bg_extra_loop = 0.85 if cfg.video_loop else 0.0
+    bg_extra_loop = 0.85 if cfg.video_loop != "off" else 0.0
     bg_needed_src = (total_duration + bg_extra_loop) * max(0.8, float(cfg.bg_speed or 1.0))
     bg_start_offset = 0.0
     if bg_src_dur > bg_needed_src + 0.5:
@@ -920,6 +983,7 @@ async def render_storyboard_video(
             max_card_bottom_y,
             last_visual_kind == "card",
             total_duration,
+            cfg.video_loop if (use_card_loop_start and last_visual_kind == "card") else "off",
         )
         if att_pop_entries:
             att_segs = await asyncio.to_thread(
