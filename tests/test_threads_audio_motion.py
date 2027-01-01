@@ -713,11 +713,12 @@ class ThreadsBgmAndMotionTest(unittest.IsolatedAsyncioTestCase):
                 cx = w // 2
                 return any(rgba.getpixel((cx, y))[0] > 200 and rgba.getpixel((cx, y))[1] < 90 for y in range(max(0, h - 140), h))
 
-        # Mode full (không subtitle, max_height=1420): khung giãn đúng chiều cao 1322 + 56 = 1378px, còn nguyên cụm tim/reply
+        # Mode full (không subtitle, max_height=1420): khung giãn đúng chiều cao 1322 + 2*pad, còn nguyên cụm tim/reply
+        pad2 = scraper.CARD_SHADOW_PAD * 2
         out_full = self.root / "card_full.png"
         fw, fh = scraper.polish_card_image(raw_tall, out_full, role="main_post", capture_mode="full", max_height=1420)
-        self.assertEqual(fw, 948 + 56)
-        self.assertEqual(fh, 1322 + 56)
+        self.assertEqual(fw, 948 + pad2)
+        self.assertEqual(fh, 1322 + pad2)
         self.assertTrue(has_red_footer(out_full))
 
         # Mode full với bài siêu dài vượt vùng an toàn (max_height=1176): co tỷ lệ đồng đều, KHÔNG cắt cụt cụm tim/reply
@@ -727,15 +728,15 @@ class ThreadsBgmAndMotionTest(unittest.IsolatedAsyncioTestCase):
         im_u.save(raw_ultra)
         out_ultra = self.root / "card_ultra_full.png"
         uw, uh = scraper.polish_card_image(raw_ultra, out_ultra, role="main_post", capture_mode="full", max_height=1176)
-        self.assertEqual(uh, 1176 + 56)
-        self.assertLess(uw, 948 + 56)
+        self.assertEqual(uh, 1176 + pad2)
+        self.assertLess(uw, 948 + pad2)
         self.assertTrue(has_red_footer(out_ultra))
 
-        # Mode crop (trước preview): cắt lửng tại 1060 + 56 = 1116px
+        # Mode crop (trước preview): cắt lửng tại 1060 + 2*pad
         out_crop = self.root / "card_crop.png"
         cw, ch = scraper.polish_card_image(raw_tall, out_crop, role="main_post", capture_mode="crop", max_height=1420)
-        self.assertEqual(cw, 948 + 56)
-        self.assertEqual(ch, 1060 + 56)
+        self.assertEqual(cw, 948 + pad2)
+        self.assertEqual(ch, 1060 + pad2)
         self.assertFalse(has_red_footer(out_crop))
 
         # 4. card_animator hiển thị trọn thẻ full cao 1378px ngay cả khi có phụ đề (max_bottom_screen_y=1415),
@@ -875,7 +876,7 @@ class ThreadsBgmAndMotionTest(unittest.IsolatedAsyncioTestCase):
         b_img_exit = center_bright(img_end - 0.11)
         b_img_done = center_bright(img_end + 0.02)
         self.assertGreater(b_img_hold, 220)
-        self.assertGreater(b_img_exit, 30)
+        self.assertGreater(b_img_exit, 25)
         self.assertLess(b_img_exit, b_img_hold - 35)
         self.assertLess(b_img_done, 25)
 
@@ -883,12 +884,94 @@ class ThreadsBgmAndMotionTest(unittest.IsolatedAsyncioTestCase):
         vid_start = att_video.start_sec
         vid_end = att_video.end_sec
         b_vid_hold = center_bright(vid_start + 0.80)
-        b_vid_exit = center_bright(vid_end - 0.14)
+        b_vid_exit = center_bright(vid_end - 0.09)
         b_vid_done = center_bright(vid_end + 0.02)
         self.assertGreater(b_vid_hold, 220)
-        self.assertGreater(b_vid_exit, 30)
+        self.assertGreater(b_vid_exit, 25)
         self.assertLess(b_vid_exit, b_vid_hold - 35)
         self.assertLess(b_vid_done, 25)
+
+    async def test_video_loop_toggle_creates_seamless_background_loop(self):
+        """video_loop=True nối mượt khung nền cuối về trùng khớp khung nền đầu (t=0); video_loop=False thì không."""
+        args = cli.build_parser().parse_args([])
+        self.assertFalse(cli.build_render_config_from_payload({}, "mix_rule", [], None, 5.4, args).video_loop)
+        self.assertTrue(cli.build_render_config_from_payload({"video_loop": True}, "mix_rule", [], None, 5.4, args).video_loop)
+        self.assertTrue(cli.build_render_config_from_payload({"seamless_loop": True}, "mix_rule", [], None, 5.4, args).video_loop)
+
+        # Tạo video nền đổi màu rõ rệt theo thời gian: 0..2s màu xanh dương, 2..6s màu đỏ tươi
+        bg_mp4 = self.root / "bg_shift.mp4"
+        subprocess.run(
+            [
+                FFMPEG_BIN, "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=blue:s=360x640:d=6:r=30",
+                "-vf", "drawbox=color=red:t=fill:enable='gte(t,1.5)'",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", str(bg_mp4),
+            ],
+            check=True,
+        )
+        card_png = self.root / "card_loop.png"
+        Image.new("RGBA", (600, 220), (30, 30, 36, 255)).save(card_png)
+
+        out_dir = self.root / "out_loop"
+        out_dir.mkdir()
+
+        def sample_corner_rgb(mp4: Path, t_sec: float) -> tuple[float, float, float]:
+            raw = subprocess.check_output(
+                [
+                    FFMPEG_BIN, "-loglevel", "error", "-ss", f"{t_sec:.3f}", "-i", str(mp4),
+                    "-frames:v", "1", "-vf", "crop=40:40:20:20", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
+                ]
+            )
+            n = len(raw) // 3
+            return (
+                sum(raw[0::3]) / n,
+                sum(raw[1::3]) / n,
+                sum(raw[2::3]) / n,
+            )
+
+        proj_loop = StoryboardProject(
+            job_id="job_loop_on",
+            source_url="https://www.threads.com/@test/post/1",
+            op_username="test",
+            cards=[
+                StoryCard(
+                    card_id="op",
+                    role="main_post",
+                    username="test",
+                    raw_text="loop test",
+                    image_path=str(card_png),
+                    image_width=600,
+                    image_height=220,
+                    min_duration=2.2,
+                )
+            ],
+            render_config=RenderConfig(
+                voice_mode="no_tts",
+                subtitle_enabled=False,
+                transition="card_stack",
+                bg_dim=0.0,
+                video_loop=True,
+                bgm_enabled=False,
+                sfx_volume=0.0,
+            ),
+        )
+        with (
+            patch.object(renderer, "JOBS_DIR", self.root),
+            patch.object(renderer, "OUTPUTS_DIR", out_dir),
+            patch.object(renderer, "_pick_background_video", return_value=bg_mp4),
+            patch.object(renderer.random, "uniform", return_value=0.0),
+        ):
+            mp4_loop = await render_storyboard_video(proj_loop)
+
+        dur_loop = proj_loop.cards[0].end_sec + 0.85
+        rgb_start = sample_corner_rgb(mp4_loop, 0.03)
+        rgb_mid = sample_corner_rgb(mp4_loop, dur_loop * 0.55)
+        rgb_end = sample_corner_rgb(mp4_loop, dur_loop - 0.05)
+
+        # Mở đầu xanh dương (B >> R), giữa video đỏ (R >> B), cuối video crossfade về lại xanh dương trùng đầu!
+        self.assertGreater(rgb_start[2], rgb_start[0] + 100)
+        self.assertGreater(rgb_mid[0], rgb_mid[2] + 100)
+        self.assertGreater(rgb_end[2], rgb_end[0] + 80)
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ from pathlib import Path
 import subprocess
 from typing import Optional
 
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from .config import FFMPEG_BIN
 
@@ -26,20 +26,20 @@ STACK_CANVAS_H = 1520
 STACK_CANVAS_Y = 160  # Vùng an toàn 9:16 (tránh thanh trạng thái trên & cụm nút TikTok dưới)
 
 TRANSITION_DUR = 0.42
-IMAGE_POP_DUR = 0.30
-IMAGE_EXIT_DUR = 0.28
+IMAGE_POP_DUR = 0.22
+IMAGE_EXIT_DUR = 0.18
 MAX_VISIBLE_BEHIND = 2  # Tổng 3 thẻ cùng lúc: 1 thẻ chính sáng phía trước + 2 thẻ cũ xếp hàng sau
 
-# Cấu hình hình học từng bậc chiều sâu trong hàng đợi
-# slot 0: thẻ chính sáng nổi bật ở trước
-# slot 1: thẻ ngay trước bị đẩy lùi ra sau & phủ tối
-# slot 2: thẻ cũ hơn ở phía sau nữa & phủ tối sâu hơn
-# slot 3: trạng thái trượt thoát khỏi hàng
+# Cấu hình hình học & chiều sâu kiểu Apple/Sonner Soft Depth:
+# - slot 0: thẻ chính sắc nét ở trước
+# - slot 1, 2: GIỮ NGUYÊN alpha=1.00 (đặc hoàn toàn, không xuyên thấu nền video phía sau),
+#              chỉ phủ tối mượt bằng lớp scrim than chì + làm dịu biên quang học (depth blur nhẹ)
+# - slot 3: trạng thái trượt thoát hẳn khỏi hàng (mới mờ dần alpha -> 0)
 SLOT_CONFIGS = [
-    {"dy": 0.0, "scale": 1.00, "dim": 0.00, "alpha": 1.00},
-    {"dy": -96.0, "scale": 0.93, "dim": 0.34, "alpha": 0.96},
-    {"dy": -176.0, "scale": 0.86, "dim": 0.56, "alpha": 0.84},
-    {"dy": -236.0, "scale": 0.79, "dim": 0.74, "alpha": 0.00},
+    {"dy": 0.0, "scale": 1.00, "dim": 0.00, "blur": 0.00, "alpha": 1.00},
+    {"dy": -92.0, "scale": 0.94, "dim": 0.32, "blur": 0.55, "alpha": 1.00},
+    {"dy": -172.0, "scale": 0.88, "dim": 0.54, "blur": 1.15, "alpha": 1.00},
+    {"dy": -232.0, "scale": 0.82, "dim": 0.68, "blur": 1.80, "alpha": 0.00},
 ]
 
 
@@ -94,9 +94,25 @@ def _ease_out_cubic(u: float) -> float:
     return 1.0 - (1.0 - u) ** 3
 
 
+def _ease_out_quart(u: float) -> float:
+    u = max(0.0, min(1.0, u))
+    return 1.0 - (1.0 - u) ** 4
+
+
+def _ease_in_cubic(u: float) -> float:
+    u = max(0.0, min(1.0, u))
+    return u ** 3
+
+
 def _ease_in_quad(u: float) -> float:
     u = max(0.0, min(1.0, u))
     return u * u
+
+
+def _smoothstep(u: float) -> float:
+    """Đường cong S-curve đạo hàm 0 ở 2 đầu cho chuyển đổi shade/blur/shadow mượt không khựng."""
+    u = max(0.0, min(1.0, u))
+    return u * u * (3.0 - 2.0 * u)
 
 
 def _lerp(a: float, b: float, t: float) -> float:
@@ -108,8 +124,12 @@ def _transform_card_rgba(
     scale: float,
     dim: float,
     alpha: float,
+    blur: float = 0.0,
 ) -> Optional[Image.Image]:
-    """Scale, phủ tối mượt trên nền thẻ (giữ nguyên viền trong suốt) và áp opacity."""
+    """
+    Scale sắc nét (BICUBIC), phủ tối mượt kiểu Apple/Sonner bằng lớp scrim than chì (#08090D)
+    chỉ áp trên thân thẻ (giữ sạch quầng bóng ngoài), tùy chọn depth-blur quang học nhẹ và áp opacity.
+    """
     if alpha <= 0.01 or scale <= 0.1:
         return None
 
@@ -118,17 +138,25 @@ def _transform_card_rgba(
     new_h = max(8, int(round(orig_h * scale)))
 
     if new_w != orig_w or new_h != orig_h:
-        im = card_img.resize((new_w, new_h), Image.Resampling.BILINEAR)
+        im = card_img.resize((new_w, new_h), Image.Resampling.BICUBIC)
     else:
         im = card_img.copy()
 
-    if dim > 0.01:
-        r, g, b, a = im.split()
-        rgb = Image.merge("RGB", (r, g, b))
-        # Giảm độ sáng vùng thẻ phía sau để tạo chiều sâu rõ rệt và làm nổi thẻ chính phía trước
-        dark_rgb = ImageEnhance.Brightness(rgb).enhance(max(0.12, 1.0 - dim))
-        dr, dg, db = dark_rgb.split()
-        im = Image.merge("RGBA", (dr, dg, db, a))
+    if dim > 0.005:
+        scrim_a = max(0, min(235, int(round(dim * 255))))
+        # Chỉ phủ scrim tối lên phần thân thẻ đặc (alpha > 200), không làm đục quầng bóng mềm bên ngoài
+        orig_a = im.getchannel("A")
+        body_mask = orig_a.point(lambda px: scrim_a if px >= 220 else int(px * scrim_a / 220) if px >= 160 else 0)
+        scrim = Image.new("RGBA", im.size, (8, 9, 13, 0))
+        scrim.putalpha(body_mask)
+        im = Image.alpha_composite(im, scrim)
+
+    if blur > 0.15:
+        # Chỉ làm dịu nhẹ nội dung RGB bên trong, GIỮ NGUYÊN kênh alpha sắc nét để viền thẻ không bị nhòe
+        r, g, b, a_sharp = im.split()
+        rgb_soft = Image.merge("RGB", (r, g, b)).filter(ImageFilter.GaussianBlur(radius=min(3.0, float(blur))))
+        sr, sg, sb = rgb_soft.split()
+        im = Image.merge("RGBA", (sr, sg, sb, a_sharp))
 
     if alpha < 0.995:
         r, g, b, a = im.split()
@@ -152,29 +180,33 @@ def _paste_centered(
     y = int(round(y_top))
     bottom_limit = min(canvas.height, int(max_canvas_bottom)) if max_canvas_bottom is not None else canvas.height
     if add_elevation_shadow and shadow_alpha > 0.02:
-        # Bóng đổ tách tầng phía sau thẻ chính để thẻ cũ phía sau lấp ló rõ chiều sâu 3D
-        pad = 28
-        sw = layer.width + pad * 2
-        sh = layer.height + pad * 2
-        shadow = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
-        sd = ImageDraw.Draw(shadow)
-        sd.rounded_rectangle(
-            [pad, pad - 6, pad + layer.width, pad + layer.height + 10],
-            radius=28,
-            fill=(0, 0, 0, int(round(150 * max(0.0, min(1.0, shadow_alpha))))),
-        )
-        shadow = shadow.filter(ImageFilter.GaussianBlur(radius=14))
-        sx = x - pad
-        sy = y - pad
-        # Cắt an toàn nếu vượt biên canvas
-        src_x0 = max(0, -sx)
-        src_y0 = max(0, -sy)
-        dst_x = max(0, sx)
-        dst_y = max(0, sy)
-        src_x1 = min(sw, canvas.width - sx)
-        src_y1 = min(sh, bottom_limit - sy)
-        if src_x1 > src_x0 and src_y1 > src_y0:
-            canvas.alpha_composite(shadow, dest=(dst_x, dst_y), source=(src_x0, src_y0, src_x1, src_y1))
+        # Bóng tách tầng mềm kiểu Apple chỉ bám theo đúng thân thẻ đặc (KHÔNG vẽ tràn ra vùng pad ngoài!)
+        core_bbox = layer.getchannel("A").point(lambda px: 255 if px >= 220 else 0).getbbox()
+        if core_bbox:
+            cx0, cy0, cx1, cy1 = core_bbox
+            cw = max(8, cx1 - cx0)
+            ch = max(8, cy1 - cy0)
+            sh_pad = 44
+            sw = cw + sh_pad * 2
+            sh = ch + sh_pad * 2
+            shadow = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+            sd = ImageDraw.Draw(shadow)
+            sd.rounded_rectangle(
+                [sh_pad, sh_pad + 8, sh_pad + cw, sh_pad + ch + 10],
+                radius=28,
+                fill=(0, 0, 0, int(round(88 * max(0.0, min(1.0, shadow_alpha))))),
+            )
+            shadow = shadow.filter(ImageFilter.GaussianBlur(radius=24))
+            sx = x + cx0 - sh_pad
+            sy = y + cy0 - sh_pad
+            src_x0 = max(0, -sx)
+            src_y0 = max(0, -sy)
+            dst_x = max(0, sx)
+            dst_y = max(0, sy)
+            src_x1 = min(sw, canvas.width - sx)
+            src_y1 = min(sh, bottom_limit - sy)
+            if src_x1 > src_x0 and src_y1 > src_y0:
+                canvas.alpha_composite(shadow, dest=(dst_x, dst_y), source=(src_x0, src_y0, src_x1, src_y1))
 
     src_x0 = max(0, -x)
     src_y0 = max(0, -y)
@@ -244,40 +276,43 @@ def _render_stack_frame(
 
     # Vẽ từ xa tới gần (Painter's Algorithm): slot 2->3, slot 1->2, slot 0->1, rồi thẻ mới vào slot 0
     max_hist = min(len(history_imgs), MAX_VISIBLE_BEHIND + 1)
+    shade_u = _smoothstep(u)
     for depth in range(max_hist - 1, -1, -1):
         img = history_imgs[depth]
         src_cfg = SLOT_CONFIGS[depth]
         dst_cfg = SLOT_CONFIGS[min(depth + 1, len(SLOT_CONFIGS) - 1)]
 
         if depth >= MAX_VISIBLE_BEHIND:
-            # Thẻ ở cuối hàng thoát nhanh hơn (70% thời gian vào)
-            eu = min(1.0, u / 0.70)
-            p_move = _ease_out_cubic(eu)
-            p_alpha = 1.0 - _ease_in_quad(eu)
+            # Thẻ ở cuối hàng thoát êm (chỉ lúc thoát mới giảm alpha -> 0)
+            eu = min(1.0, u / 0.72)
+            p_move = _smoothstep(eu)
+            p_alpha = 1.0 - _smoothstep(eu)
             dy = _lerp(src_cfg["dy"], dst_cfg["dy"], p_move)
             sc = _lerp(src_cfg["scale"], dst_cfg["scale"], p_move)
             dm = _lerp(src_cfg["dim"], dst_cfg["dim"], p_move)
+            bl = _lerp(src_cfg["blur"], dst_cfg["blur"], p_move)
             al = src_cfg["alpha"] * p_alpha
         else:
             dy = _lerp(src_cfg["dy"], dst_cfg["dy"], sp_back)
             sc = _lerp(src_cfg["scale"], dst_cfg["scale"], sp_back)
-            dm = _lerp(src_cfg["dim"], dst_cfg["dim"], _ease_out_cubic(u))
-            al = _lerp(src_cfg["alpha"], dst_cfg["alpha"], _ease_out_cubic(u))
+            dm = _lerp(src_cfg["dim"], dst_cfg["dim"], shade_u)
+            bl = _lerp(src_cfg["blur"], dst_cfg["blur"], shade_u)
+            al = _lerp(src_cfg["alpha"], dst_cfg["alpha"], shade_u)
 
-        layer = _transform_card_rgba(img, scale=sc, dim=dm, alpha=al)
+        layer = _transform_card_rgba(img, scale=sc, dim=dm, alpha=al, blur=bl)
         _paste_centered(canvas, layer, active_y_local + dy, max_canvas_bottom=back_bottom_limit)
 
-    # Thẻ mới ở phía trước: trồi lên từ dưới + scale 0.91 -> 1.00 (overshoot nhẹ) + sáng nổi bật
-    front_dy = 128.0 * (1.0 - sp_front)
-    front_scale = 0.91 + 0.09 * sp_front
-    front_alpha = _ease_out_cubic(min(1.0, u / 0.42))
-    front_layer = _transform_card_rgba(new_img, scale=front_scale, dim=0.0, alpha=front_alpha)
+    # Thẻ mới ở phía trước: trồi lên từ dưới + scale 0.92 -> 1.00 (overshoot nhẹ) + bóng tách tầng mượt theo smoothstep
+    front_dy = 118.0 * (1.0 - sp_front)
+    front_scale = 0.92 + 0.08 * sp_front
+    front_alpha = _smoothstep(min(1.0, u / 0.44))
+    front_layer = _transform_card_rgba(new_img, scale=front_scale, dim=0.0, alpha=front_alpha, blur=0.0)
     _paste_centered(
         canvas,
         front_layer,
         active_y_local + front_dy,
         add_elevation_shadow=bool(history_imgs),
-        shadow_alpha=front_alpha,
+        shadow_alpha=_smoothstep(u),
     )
 
     return canvas
@@ -291,19 +326,17 @@ def _render_stack_exit_frame(
 ) -> Image.Image:
     """
     Vẽ 1 khung hình motion-out mượt cho cụm thẻ cuối video tại tiến độ u in [0, 1].
-    Đồng bộ ngôn ngữ chuyển động card_stack: trượt nhẹ lên sâu vào nền, thu nhỏ tinh tế
-    (không bao giờ về scale 0), tăng nhẹ độ tối chiều sâu và mờ dần không overshoot.
-    Thẻ phía sau lùi thoát sớm hơn một nhịp để thẻ chính phía trước rời mắt cuối cùng.
+    Đồng bộ ngôn ngữ chuyển động card_stack kiểu Apple/Sonner: trượt nhẹ lên sâu vào nền, thu nhỏ tinh tế
+    (không bao giờ về scale 0), tăng nhẹ độ tối + depth blur và mờ dần êm không overshoot.
     """
     canvas = Image.new("RGBA", (FRAME_W, STACK_CANVAS_H), (0, 0, 0, 0))
     u = max(0.0, min(1.0, u))
     visible = stack_imgs[: MAX_VISIBLE_BEHIND + 1]
 
-    # Cấu hình đích thoát cho từng tầng chiều sâu (slot 0 -> 2), đồng nhịp với SLOT_CONFIGS
     exit_targets = [
-        {"dy": -90.0, "scale": 0.92, "dim": 0.24, "finish_u": 1.00},
-        {"dy": -176.0, "scale": 0.86, "dim": 0.56, "finish_u": 0.86},
-        {"dy": -236.0, "scale": 0.79, "dim": 0.74, "finish_u": 0.72},
+        {"dy": -88.0, "scale": 0.93, "dim": 0.24, "blur": 1.0, "finish_u": 1.00},
+        {"dy": -172.0, "scale": 0.88, "dim": 0.52, "blur": 1.9, "finish_u": 0.86},
+        {"dy": -232.0, "scale": 0.82, "dim": 0.68, "blur": 2.6, "finish_u": 0.72},
     ]
 
     for depth in range(len(visible) - 1, -1, -1):
@@ -312,14 +345,16 @@ def _render_stack_exit_frame(
         dst_cfg = exit_targets[min(depth, len(exit_targets) - 1)]
         du = min(1.0, u / dst_cfg["finish_u"])
         p_move = _ease_in_quad(du)
+        p_shade = _smoothstep(du)
         p_alpha = 1.0 - (0.35 * du + 0.65 * _ease_in_quad(du))
 
         dy = _lerp(src_cfg["dy"], dst_cfg["dy"], p_move)
         sc = _lerp(src_cfg["scale"], dst_cfg["scale"], p_move)
-        dm = _lerp(src_cfg["dim"], dst_cfg["dim"], p_move)
+        dm = _lerp(src_cfg["dim"], dst_cfg["dim"], p_shade)
+        bl = _lerp(src_cfg["blur"], dst_cfg["blur"], p_shade)
         al = src_cfg["alpha"] * p_alpha
 
-        layer = _transform_card_rgba(img, scale=sc, dim=dm, alpha=al)
+        layer = _transform_card_rgba(img, scale=sc, dim=dm, alpha=al, blur=bl)
         _paste_centered(
             canvas,
             layer,
@@ -522,18 +557,19 @@ def build_attachment_pop_segments(
             )
 
         dur = end_t - start_t
-        pop_dur = min(IMAGE_POP_DUR, max(0.16, dur * 0.35))
+        pop_dur = min(IMAGE_POP_DUR, max(0.14, dur * 0.30))
         n_frames = max(5, int(round(pop_dur * FPS)))
         actual_pop = n_frames / float(FPS)
         target_y = (STACK_CANVAS_H - im.height) / 2.0
 
+        # Motion vào dứt khoát kiểu Apple/Linear: không nảy overshoot rườm rà, nâng nhẹ +20px và scale 0.965 -> 1.00
         frames: list[Image.Image] = []
         for f_idx in range(n_frames):
             u = f_idx / float(max(1, n_frames - 1))
-            sp = _spring_underdamped(u, stiffness=260.0, damping=19.5)
-            sc = 0.92 + 0.08 * sp
-            dy = 56.0 * (1.0 - sp)
-            al = _ease_out_cubic(min(1.0, u / 0.45))
+            p = _ease_out_quart(u)
+            sc = 0.965 + 0.035 * p
+            dy = 20.0 * (1.0 - p)
+            al = _ease_out_cubic(min(1.0, u / 0.55))
             canvas = Image.new("RGBA", (FRAME_W, STACK_CANVAS_H), (0, 0, 0, 0))
             layer = _transform_card_rgba(im, scale=sc, dim=0.0, alpha=al)
             _paste_centered(canvas, layer, target_y + dy)
@@ -554,24 +590,23 @@ def build_attachment_pop_segments(
         else:
             hold_start = start_t
 
-        # Tính vùng motion-out mượt: ảnh cuối video thoát vào khoảng tail sau end_t;
-        # ảnh giữa video thoát gọn trong phần cuối của [hold_start, end_t] để KHÔNG làm delay timeline.
+        # Motion ra gọn gàng, dứt khoát: ảnh cuối thoát trong tail sau end_t; ảnh giữa thoát trong 0.18s cuối
         is_last = idx == len(valid_entries) - 1
         out_start: Optional[float] = None
         out_dur = 0.0
         hold_end = end_t
         if is_last and exit_last_attachment:
-            out_dur = 0.34
+            out_dur = 0.24
             if max_end_t is not None:
                 avail_tail = max(0.0, float(max_end_t) - end_t - 0.05)
-                out_dur = min(out_dur, avail_tail) if avail_tail >= 0.16 else 0.0
-            if out_dur >= 0.16:
+                out_dur = min(out_dur, avail_tail) if avail_tail >= 0.14 else 0.0
+            if out_dur >= 0.14:
                 out_start = end_t
         else:
             rem_dur = max(0.0, end_t - hold_start)
-            cand_out = min(IMAGE_EXIT_DUR, rem_dur * 0.45)
-            if cand_out >= 0.14:
-                n_out_tmp = max(5, int(round(cand_out * FPS)))
+            cand_out = min(IMAGE_EXIT_DUR, rem_dur * 0.40)
+            if cand_out >= 0.12:
+                n_out_tmp = max(4, int(round(cand_out * FPS)))
                 actual_out_tmp = n_out_tmp / float(FPS)
                 if end_t - actual_out_tmp >= hold_start:
                     out_dur = actual_out_tmp
@@ -591,16 +626,16 @@ def build_attachment_pop_segments(
                 )
             )
 
-        if out_start is not None and out_dur >= 0.14:
-            n_out = max(5, int(round(out_dur * FPS)))
+        if out_start is not None and out_dur >= 0.12:
+            n_out = max(4, int(round(out_dur * FPS)))
             actual_out = n_out / float(FPS)
             out_frames: list[Image.Image] = []
             for f_idx in range(n_out):
                 u = (f_idx + 1) / float(n_out)
-                p_move = _ease_in_quad(u)
-                sc = _lerp(1.0, 0.93, p_move)
-                dy = _lerp(0.0, -56.0, p_move)
-                al = 1.0 - (0.35 * u + 0.65 * p_move)
+                p_move = _ease_in_cubic(u)
+                sc = _lerp(1.0, 0.97, p_move)
+                dy = _lerp(0.0, -14.0, p_move)
+                al = 1.0 - _smoothstep(u)
                 canvas = Image.new("RGBA", (FRAME_W, STACK_CANVAS_H), (0, 0, 0, 0))
                 layer = _transform_card_rgba(im, scale=sc, dim=0.0, alpha=al)
                 _paste_centered(canvas, layer, target_y + dy)

@@ -156,12 +156,12 @@ def _normalize_card_mode(raw: Any) -> Optional[str]:
 def _compute_max_full_card_height(cfg: Optional[RenderConfig]) -> int:
     """Tính chiều cao nội dung tối đa của thẻ chế độ full để vừa gọn khung 9:16 và không đè phụ đề."""
     if cfg is None:
-        return 1420
+        return 1400
     if cfg.subtitle_enabled:
         bottom_limit = max(600, int(cfg.subtitle_y) - 105)
         max_canvas_h = max(480, bottom_limit - 184)
-        return max(420, (max_canvas_h - 56) // 2 * 2)
-    return 1420
+        return max(420, (max_canvas_h - 80) // 2 * 2)
+    return 1400
 
 
 def _raw_to_story_card(raw: Any) -> StoryCard:
@@ -626,6 +626,10 @@ def build_render_config_from_payload(
         transition=transition,  # type: ignore[arg-type]
         transition_duration=_clamp_float(cfg.get("transition_duration"), 0.18, 0.90, 0.42),
         card_mode=resolved_card_mode,  # type: ignore[arg-type]
+        video_loop=_opt_bool(
+            cfg.get("video_loop") if cfg.get("video_loop") is not None else cfg.get("seamless_loop"),
+            False,
+        ),
         skip_author_chain=skip_author_chain,
         voice_mode=resolved_mode,  # type: ignore[arg-type]
         allowed_voices=allowed_voices,

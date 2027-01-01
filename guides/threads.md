@@ -65,8 +65,9 @@ Quét bằng [threads_scrape.json](../examples/threads_scrape.json), chọn th�
   - `"full"`: luôn cắt trọn bài (đủ cụm tim/reply, khung giãn theo nội dung và tự co tỷ lệ vừa vùng an toàn nếu bài siêu dài — không bao giờ cắt cụt), kể cả khi thẻ có preview.
   - `"crop"`: ép cắt lửng (chỉ nên dùng trước preview).
 
-### Motion-out mượt cho thẻ cuối & media preview
-- Ở chế độ mặc định `card_stack`, thẻ cuối video và **mọi media preview (cả ảnh lẫn video clip)** đều tự động trượt nhẹ & mờ dần mượt khi kết thúc thay vì hard cut đột ngột (video clip vẫn cho phép ép `"transition": "cut"` nếu muốn cắt thẳng).
+### Motion-out mượt cho thẻ cuối, media preview & chế độ Video Loop
+- Ở chế độ mặc định `card_stack`, thẻ cuối video có motion-out mượt kiểu Apple/Sonner (thẻ phía sau phủ tối đặc 100% không xuyên nền); **mọi media preview (ảnh và video clip)** dùng chung bóng 2 tầng + viền bắt sáng đồng bộ thẻ Threads với motion vào/ra gọn, dứt khoát (`~0.20s`, không nảy rườm rà; video clip vẫn hỗ trợ `"transition": "cut"`).
+- **Chế độ Video Loop (`video_loop`: `true` | `false`, mặc định `false`, alias `seamless_loop`):** khi bật `"video_loop": true`, tool tự crossfade mượt `~0.80s` cuối cảnh nền video về đúng khung hình mở đầu (`t = 0`) để khi TikTok tự phát lặp lại không bị giật/nhảy cảnh (kết hợp sẵn với motion-out thẻ cuối & BGM fade-in/fade-out). Clip đính kèm bật `loop: true` cũng tự động fade nhẹ đầu/cuối tiếng gốc để không bị cụt âm thanh.
 
 ## Đọc bài rồi phát video / ảnh preview
 

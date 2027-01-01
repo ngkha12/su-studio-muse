@@ -215,6 +215,8 @@ def _mix_wav_into_buffer(
     volume: float = 1.0,
     max_dur: Optional[float] = None,
     windows=(),
+    fade_in_sec: float = 0.0,
+    fade_out_sec: float = 0.0,
 ) -> None:
     """Trộn mẫu âm thanh WAV stereo 16-bit vào mảng PCM tổng."""
     if not wav_path.exists() or (volume <= 0 and not windows):
@@ -289,6 +291,22 @@ def _mix_wav_into_buffer(
         else:
             parsed_windows.append((float(w[0]), float(w[1]), float(w[2]), 0.0, 0.0))
     parsed_windows.sort(key=lambda item: item[0])
+
+    if not parsed_windows and (fade_in_sec > 0.0 or fade_out_sec > 0.0):
+        fi_f = min(int(round(max(0.0, fade_in_sec) * SAMPLE_RATE)), int(total_frames * 0.35))
+        fo_f = min(int(round(max(0.0, fade_out_sec) * SAMPLE_RATE)), int(total_frames * 0.35))
+        if fi_f + fo_f > total_frames:
+            fi_f = total_frames // 2
+            fo_f = total_frames - fi_f
+        hold_start = fi_f
+        hold_end = total_frames - fo_f
+        if fi_f > 0:
+            mix_ramp(0, hold_start, 0.0, volume)
+        if hold_end > hold_start:
+            mix_const(hold_start, hold_end, volume)
+        if fo_f > 0:
+            mix_ramp(hold_end, total_frames, volume, 0.0)
+        return
 
     cursor_f = 0
     for begin, end, gain, fade_in, fade_out in parsed_windows:
@@ -406,11 +424,16 @@ def _pick_bgm_track(cfg: RenderConfig, *, include_social: bool = True) -> Option
     return random.SystemRandom().choice(pool)
 
 
-def _build_background_layer_filter(cfg: RenderConfig) -> list[str]:
+def _build_background_layer_filter(
+    cfg: RenderConfig,
+    total_duration: Optional[float] = None,
+) -> list[str]:
     """
     Dựng lớp nền khung cảnh Việt Nam 9:16 SẮC NÉT, TUYỆT ĐỐI KHÔNG LÀM MỜ (zero blur):
     - Full khung hình dọc 1080x1920 bằng Lanczos scale + center crop.
     - Chỉ phủ tối nhẹ (mặc định bg_dim=0.24) để chữ trên thẻ sáng nổi bật dễ đọc.
+    - Khi cfg.video_loop=True: crossfade mượt ~0.80s cuối nền video về đúng khung hình đầu (t=0)
+      để khi TikTok/Reels phát lặp lại không bị giật/nhảy cảnh.
     """
     zoom = max(1.0, min(1.6, float(cfg.bg_zoom if cfg.bg_zoom is not None else 1.0)))
     dim_alpha = max(0.0, min(0.85, float(cfg.bg_dim if cfg.bg_dim is not None else 0.24)))
@@ -421,13 +444,30 @@ def _build_background_layer_filter(cfg: RenderConfig) -> list[str]:
     speed = max(0.8, min(2.0, float(cfg.bg_speed if cfg.bg_speed is not None else 1.0)))
     pts_part = f"setpts=PTS/{speed:.3f}," if abs(speed - 1.0) > 0.01 else ""
 
-    return [
-        (
-            f"[0:v]{pts_part}fps=30,"
-            f"scale={scaled_w}:{scaled_h}:force_original_aspect_ratio=increase:flags=lanczos,"
-            f"crop=1080:1920,setsar=1{dim_filter},format=yuv420p[bg_base]"
-        )
-    ]
+    base_chain = (
+        f"[0:v]{pts_part}fps=30,"
+        f"scale={scaled_w}:{scaled_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+        f"crop=1080:1920,setsar=1{dim_filter}"
+    )
+
+    if cfg.video_loop and total_duration and total_duration >= 1.8:
+        xf = min(0.80, max(0.35, total_duration * 0.14))
+        xf_st = total_duration - xf
+        xf_fade_d = max(0.10, xf - (1.0 / 30.0))
+        return [
+            f"{base_chain},split=2[bg_main_src][bg_head_src]",
+            f"[bg_main_src]trim=start={xf:.4f}:end={total_duration + xf:.4f},setpts=PTS-STARTPTS[bg_body]",
+            (
+                f"[bg_head_src]trim=start=0:end={xf:.4f},setpts=PTS-STARTPTS,format=rgba,"
+                f"fade=in:st=0:d={xf_fade_d:.4f}:alpha=1,setpts=PTS+{xf_st:.4f}/TB[bg_head]"
+            ),
+            (
+                f"[bg_body][bg_head]overlay=x=0:y=0:eof_action=repeat:"
+                f"enable='gte(t,{xf_st:.4f})*lt(t,{total_duration + 0.05:.4f})',format=yuv420p[bg_base]"
+            ),
+        ]
+
+    return [f"{base_chain},format=yuv420p[bg_base]"]
 
 
 def _attachments(card, cfg):
@@ -541,7 +581,7 @@ async def render_storyboard_video(
                     tts_tasks.append(_prep_att_tts(c, att_item))
         await asyncio.gather(*tts_tasks)
 
-    timeline_audio_events: list[tuple[Path, float, float, Optional[float]]] = []
+    timeline_audio_events: list[tuple[Any, ...]] = []
     card_stack_entries: list[tuple[Path, float, float]] = []
     card_sub_specs: list[dict[str, Any]] = []
     att_pop_entries: list[tuple[Path, float, float]] = []
@@ -777,8 +817,13 @@ async def render_storyboard_video(
                 if clip_audio:
                     offset = 0.0
                     while offset < att_dur:
+                        chunk_d = min(period, att_dur - offset)
+                        is_first_chunk = offset <= 1e-4
+                        is_last_chunk = (not att.loop) or (offset + period >= att_dur - 1e-4)
+                        fi = min(0.07 if is_first_chunk else 0.02, chunk_d * 0.25)
+                        fo = min(0.20 if is_last_chunk else 0.02, chunk_d * 0.30)
                         timeline_audio_events.append((clip_audio, att_start + offset,
-                                                      att.original_volume, min(period, att_dur-offset)))
+                                                      att.original_volume, chunk_d, fi, fo))
                         if not att.loop:
                             break
                         offset += period
@@ -835,8 +880,11 @@ async def render_storyboard_video(
         ):
             _mix_wav_into_buffer(master_buf, bgm_wav, 0.0, volume=cfg.bgm_volume, max_dur=total_duration, windows=bgm_windows)
 
-    for wav_p, start_s, vol, max_d in timeline_audio_events:
-        _mix_wav_into_buffer(master_buf, wav_p, start_s, volume=vol, max_dur=max_d)
+    for ev in timeline_audio_events:
+        wav_p, start_s, vol, max_d = ev[0], ev[1], ev[2], ev[3]
+        fi = float(ev[4]) if len(ev) > 4 else 0.0
+        fo = float(ev[5]) if len(ev) > 5 else 0.0
+        _mix_wav_into_buffer(master_buf, wav_p, start_s, volume=vol, max_dur=max_d, fade_in_sec=fi, fade_out_sec=fo)
 
     master_wav_path = render_tmp / "master_audio.wav"
     with wave.open(str(master_wav_path), "wb") as wf:
@@ -849,7 +897,8 @@ async def render_storyboard_video(
     bg_path = _pick_background_video(cfg)
     bg_info = probe_media_info(bg_path)
     bg_src_dur = float(bg_info.get("duration") or 0.0)
-    bg_needed_src = total_duration * max(0.8, float(cfg.bg_speed or 1.0))
+    bg_extra_loop = 0.85 if cfg.video_loop else 0.0
+    bg_needed_src = (total_duration + bg_extra_loop) * max(0.8, float(cfg.bg_speed or 1.0))
     bg_start_offset = 0.0
     if bg_src_dur > bg_needed_src + 0.5:
         max_offset = max(0.0, bg_src_dur - bg_needed_src - 0.5)
@@ -926,7 +975,7 @@ async def render_storyboard_video(
     # Input 1 luôn là master_audio.wav
     ffmpeg_inputs.extend(["-i", str(master_wav_path)])
 
-    filter_parts: list[str] = _build_background_layer_filter(cfg)
+    filter_parts: list[str] = _build_background_layer_filter(cfg, total_duration=total_duration)
     cur_label = "bg_base"
     next_input_idx = 2
 
@@ -1015,9 +1064,9 @@ async def render_storyboard_video(
         smooth_video_trans = (att.transition == "fade") or (att.transition == "auto" and use_stack)
         y_overlay = y
         if smooth_video_trans and length >= 0.20:
-            fade_in = min(0.24, length * 0.25)
-            fade_out = min(0.32, length * 0.30)
-            # Kết thúc fade-out sớm hơn 1 frame để frame cuối đạt alpha=0 hoàn toàn trước khi tắt overlay
+            # Motion vào/ra dứt khoát đồng bộ 100% với ảnh preview: gọn 0.20s, trượt dọc rất nhẹ (+18px / -14px)
+            fade_in = min(0.20, length * 0.22)
+            fade_out = min(0.20, length * 0.25)
             fade_out_st = max(0.0, length - fade_out)
             fade_out_dur = max(0.06, fade_out - (1.0 / 30.0))
             prep += f",fade=in:st=0:d={fade_in:.4f}:alpha=1,fade=out:st={fade_out_st:.4f}:d={fade_out_dur:.4f}:alpha=1"
@@ -1026,8 +1075,8 @@ async def render_storyboard_video(
                 out_start = end - fade_out
                 y_overlay = (
                     f"({y})"
-                    f"+if(lt(t,{in_end:.4f}),42*pow(1-max(0,(t-{start:.4f})/{fade_in:.4f}),3),0)"
-                    f"-if(gt(t,{out_start:.4f}),48*pow(min(1,(t-{out_start:.4f})/{fade_out:.4f}),2),0)"
+                    f"+if(lt(t,{in_end:.4f}),18*pow(1-max(0,(t-{start:.4f})/{fade_in:.4f}),4),0)"
+                    f"-if(gt(t,{out_start:.4f}),14*pow(min(1,(t-{out_start:.4f})/{fade_out:.4f}),3),0)"
                 )
         filter_parts.append(prep + f",setpts=PTS+{start:.6f}/TB[clip{idx}]")
         filter_parts.append(

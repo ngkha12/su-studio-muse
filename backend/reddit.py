@@ -422,7 +422,7 @@ def _paint_translation(img, card, op):
 
 
 def _snapshot(img, path, spec, max_height):
-    width = min(940, int((max_height - 56) * img.width / img.height))
+    width = min(940, int((max_height - 80) * img.width / img.height))
     if width < 610:
         raise ValueError("Thẻ Reddit quá cao. Hãy tách thẻ hoặc rút ngắn bản dịch.")
     raw = path.with_suffix(".raw.png")

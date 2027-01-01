@@ -12,7 +12,7 @@ from urllib.parse import urlparse, urlunparse
 import uuid
 
 import httpx
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 from playwright.async_api import async_playwright
 
 from .attachment_style import MAX_CONTENT, RADIUS, frame_image
@@ -234,6 +234,7 @@ def comment_identity_key(username: str, permalink: str, text: str) -> str:
 
 DEFAULT_CROP_CARD_HEIGHT = 1060
 DEFAULT_FULL_MAX_HEIGHT = 1480
+CARD_SHADOW_PAD = 40
 
 
 def resolve_effective_card_mode(
@@ -317,32 +318,61 @@ def polish_card_image(
         rounded_card = Image.new("RGBA", (target_w, target_h), (0, 0, 0, 0))
         rounded_card.paste(im, (0, 0), mask)
 
-        # Viền sáng hairline giúp phân tầng rõ ràng giữa thẻ sáng ở trước & thẻ phủ tối xếp phía sau
-        edge = Image.new("RGBA", rounded_card.size)
+        # Viền sáng hairline tinh tế kiểu Apple/iOS: mảnh đều quanh thẻ + bắt sáng nhẹ ở cạnh trên
+        edge = Image.new("RGBA", rounded_card.size, (0, 0, 0, 0))
         rim = ImageDraw.Draw(edge)
         rim.rounded_rectangle(
             [(1, 1), (target_w - 2, target_h - 2)],
             radius=radius,
-            outline=(255, 255, 255, 36),
+            outline=(255, 255, 255, 26),
             width=2,
         )
-
+        top_hl = Image.new("RGBA", rounded_card.size, (0, 0, 0, 0))
+        ImageDraw.Draw(top_hl).rounded_rectangle(
+            [(1, 1), (target_w - 2, target_h - 2)],
+            radius=radius,
+            outline=(255, 255, 255, 58),
+            width=2,
+        )
+        # Chỉ giữ dải bắt sáng cạnh trên (mờ dần trong 36px đầu) để ánh sáng rơi tự nhiên
+        fade_h = min(36, target_h)
+        grad_a = Image.new("L", (1, target_h), 0)
+        for gy in range(fade_h):
+            val = int(round(255 * ((1.0 - gy / float(max(1, fade_h))) ** 1.8)))
+            grad_a.putpixel((0, gy), val)
+        grad_mask = grad_a.resize((target_w, target_h), Image.Resampling.BILINEAR)
+        tr, tg, tb, ta = top_hl.split()
+        ta = ImageChops.multiply(ta, grad_mask)
+        top_hl = Image.merge("RGBA", (tr, tg, tb, ta))
         rounded_card.alpha_composite(edge)
+        rounded_card.alpha_composite(top_hl)
 
-        pad = 28
+        pad = CARD_SHADOW_PAD
         canvas_w = (target_w + pad * 2) // 2 * 2
         canvas_h = (target_h + pad * 2) // 2 * 2
 
         canvas = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
-        shadow = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
-        shadow_draw = ImageDraw.Draw(shadow)
-        shadow_draw.rounded_rectangle(
-            [(pad, pad + 10), (pad + target_w, pad + target_h + 10)],
+        # Bóng đổ mềm 2 tầng kiểu Apple/Sonner:
+        # 1) Ambient shadow tản rộng, dịu mắt (không bị cắt cụt mép blur)
+        ambient = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+        ImageDraw.Draw(ambient).rounded_rectangle(
+            [(pad, pad + 12), (pad + target_w, pad + target_h + 12)],
             radius=radius,
-            fill=(0, 0, 0, 225),
+            fill=(0, 0, 0, 86),
         )
-        shadow = shadow.filter(ImageFilter.GaussianBlur(radius=20))
-        canvas.alpha_composite(shadow)
+        ambient = ambient.filter(ImageFilter.GaussianBlur(radius=22))
+        canvas.alpha_composite(ambient)
+
+        # 2) Contact shadow sát đáy thẻ giúp thẻ neo chắc vào khung hình
+        contact = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+        ImageDraw.Draw(contact).rounded_rectangle(
+            [(pad + 2, pad + 4), (pad + target_w - 2, pad + target_h + 5)],
+            radius=radius,
+            fill=(0, 0, 0, 94),
+        )
+        contact = contact.filter(ImageFilter.GaussianBlur(radius=7))
+        canvas.alpha_composite(contact)
+
         canvas.paste(rounded_card, (pad, pad), rounded_card)
 
         out_png_path.parent.mkdir(parents=True, exist_ok=True)

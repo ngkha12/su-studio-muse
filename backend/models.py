@@ -195,6 +195,7 @@ class RenderConfig(BaseModel):
     transition: Literal["card_stack", "cut"] = "card_stack"
     transition_duration: float = Field(default=0.42, ge=0.18, le=0.90)
     card_mode: CardCaptureMode = "auto"       # auto (full trọn bài, chỉ cắt lửng trước preview) | full | crop
+    video_loop: bool = False                  # Bật nối mượt cảnh nền đầu-cuối để TikTok lặp vòng vô tận không giật khung
     skip_author_chain: bool = False
     voice_mode: VoiceModeType = "mix_rule"
     allowed_voices: list[str] = Field(default_factory=list)
