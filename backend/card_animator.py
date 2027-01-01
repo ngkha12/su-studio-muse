@@ -27,6 +27,7 @@ STACK_CANVAS_Y = 160  # Vùng an toàn 9:16 (tránh thanh trạng thái trên & 
 
 TRANSITION_DUR = 0.42
 IMAGE_POP_DUR = 0.30
+IMAGE_EXIT_DUR = 0.28
 MAX_VISIBLE_BEHIND = 2  # Tổng 3 thẻ cùng lúc: 1 thẻ chính sáng phía trước + 2 thẻ cũ xếp hàng sau
 
 # Cấu hình hình học từng bậc chiều sâu trong hàng đợi
@@ -502,7 +503,7 @@ def build_attachment_pop_segments(
     exit_last_attachment: bool = False,
     max_end_t: Optional[float] = None,
 ) -> list[StackClipSegment]:
-    """Tạo hiệu ứng pop-in lò xo mượt cho ảnh đính kèm của bài viết/comment (và motion-out nếu kết thúc ở ảnh)."""
+    """Tạo hiệu ứng pop-in lò xo và motion-out mượt cho mọi ảnh đính kèm (cả giữa video lẫn ảnh cuối)."""
     segments: list[StackClipSegment] = []
     valid_entries = [
         (img_path, start_t, end_t)
@@ -553,49 +554,67 @@ def build_attachment_pop_segments(
         else:
             hold_start = start_t
 
-        if hold_start < end_t - 0.01:
-            hold_png = render_tmp / f"att_hold_{idx:02d}.png"
-            frames[-1].save(hold_png, "PNG")
-            segments.append(
-                StackClipSegment(
-                    file_path=hold_png,
-                    start_t=hold_start,
-                    end_t=end_t,
-                    is_animated_video=False,
-                    y_pos=STACK_CANVAS_Y,
-                )
-            )
-
+        # Tính vùng motion-out mượt: ảnh cuối video thoát vào khoảng tail sau end_t;
+        # ảnh giữa video thoát gọn trong phần cuối của [hold_start, end_t] để KHÔNG làm delay timeline.
         is_last = idx == len(valid_entries) - 1
+        out_start: Optional[float] = None
+        out_dur = 0.0
+        hold_end = end_t
         if is_last and exit_last_attachment:
             out_dur = 0.34
             if max_end_t is not None:
                 avail_tail = max(0.0, float(max_end_t) - end_t - 0.05)
                 out_dur = min(out_dur, avail_tail) if avail_tail >= 0.16 else 0.0
             if out_dur >= 0.16:
-                n_out = max(6, int(round(out_dur * FPS)))
-                actual_out = n_out / float(FPS)
-                out_frames: list[Image.Image] = []
-                for f_idx in range(n_out):
-                    u = (f_idx + 1) / float(n_out)
-                    p_move = _ease_in_quad(u)
-                    sc = _lerp(1.0, 0.93, p_move)
-                    dy = _lerp(0.0, -64.0, p_move)
-                    al = 1.0 - (0.35 * u + 0.65 * p_move)
-                    canvas = Image.new("RGBA", (FRAME_W, STACK_CANVAS_H), (0, 0, 0, 0))
-                    layer = _transform_card_rgba(im, scale=sc, dim=0.0, alpha=al)
-                    _paste_centered(canvas, layer, target_y + dy)
-                    out_frames.append(canvas)
-                out_mov = render_tmp / f"att_out_{idx:02d}.mov"
-                if _encode_frames_to_rgba_mov(out_frames, out_mov, fps=FPS):
-                    segments.append(
-                        StackClipSegment(
-                            file_path=out_mov,
-                            start_t=end_t,
-                            end_t=end_t + actual_out,
-                            is_animated_video=True,
-                            y_pos=STACK_CANVAS_Y,
-                        )
+                out_start = end_t
+        else:
+            rem_dur = max(0.0, end_t - hold_start)
+            cand_out = min(IMAGE_EXIT_DUR, rem_dur * 0.45)
+            if cand_out >= 0.14:
+                n_out_tmp = max(5, int(round(cand_out * FPS)))
+                actual_out_tmp = n_out_tmp / float(FPS)
+                if end_t - actual_out_tmp >= hold_start:
+                    out_dur = actual_out_tmp
+                    out_start = end_t - actual_out_tmp
+                    hold_end = out_start
+
+        if hold_start < hold_end - 0.01:
+            hold_png = render_tmp / f"att_hold_{idx:02d}.png"
+            frames[-1].save(hold_png, "PNG")
+            segments.append(
+                StackClipSegment(
+                    file_path=hold_png,
+                    start_t=hold_start,
+                    end_t=hold_end,
+                    is_animated_video=False,
+                    y_pos=STACK_CANVAS_Y,
+                )
+            )
+
+        if out_start is not None and out_dur >= 0.14:
+            n_out = max(5, int(round(out_dur * FPS)))
+            actual_out = n_out / float(FPS)
+            out_frames: list[Image.Image] = []
+            for f_idx in range(n_out):
+                u = (f_idx + 1) / float(n_out)
+                p_move = _ease_in_quad(u)
+                sc = _lerp(1.0, 0.93, p_move)
+                dy = _lerp(0.0, -56.0, p_move)
+                al = 1.0 - (0.35 * u + 0.65 * p_move)
+                canvas = Image.new("RGBA", (FRAME_W, STACK_CANVAS_H), (0, 0, 0, 0))
+                layer = _transform_card_rgba(im, scale=sc, dim=0.0, alpha=al)
+                _paste_centered(canvas, layer, target_y + dy)
+                out_frames.append(canvas)
+            out_mov = render_tmp / f"att_out_{idx:02d}.mov"
+            if _encode_frames_to_rgba_mov(out_frames, out_mov, fps=FPS):
+                segments.append(
+                    StackClipSegment(
+                        file_path=out_mov,
+                        start_t=out_start,
+                        end_t=out_start + actual_out,
+                        is_animated_video=True,
+                        y_pos=STACK_CANVAS_Y,
                     )
+                )
 
     return segments

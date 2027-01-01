@@ -65,8 +65,8 @@ Quét bằng [threads_scrape.json](../examples/threads_scrape.json), chọn th�
   - `"full"`: luôn cắt trọn bài (đủ cụm tim/reply, khung giãn theo nội dung và tự co tỷ lệ vừa vùng an toàn nếu bài siêu dài — không bao giờ cắt cụt), kể cả khi thẻ có preview.
   - `"crop"`: ép cắt lửng (chỉ nên dùng trước preview).
 
-### Motion-out mượt cho thẻ cuối video
-- Ở chế độ mặc định `card_stack`, thẻ cuối (hoặc ảnh preview cuối nếu video kết thúc ở ảnh) tự động trượt lùi & mờ dần mượt trong khoảng tail cuối video thay vì hard cut đột ngột.
+### Motion-out mượt cho thẻ cuối & media preview
+- Ở chế độ mặc định `card_stack`, thẻ cuối video và **mọi media preview (cả ảnh lẫn video clip)** đều tự động trượt nhẹ & mờ dần mượt khi kết thúc thay vì hard cut đột ngột (video clip vẫn cho phép ép `"transition": "cut"` nếu muốn cắt thẳng).
 
 ## Đọc bài rồi phát video / ảnh preview
 

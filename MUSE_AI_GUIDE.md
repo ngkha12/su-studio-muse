@@ -121,7 +121,7 @@ Ví dụ một thẻ có ảnh đầu tiên và video đầu tiên. Đoạn 12,5
 | `original_volume`, `bgm_volume` | Tiếng gốc 0–1, mặc định 0.85 (video). Nhạc nền riêng của mục media 0–0.45 (cả video và ảnh), bỏ trống để dùng mức chung (hoặc `image_bgm_volume` của thẻ cha với ảnh). Đặt 0 để tắt. |
 | `fit`, `scale` | `contain` giữ trọn khung, `cover` cắt giữa cho đầy màn hình dọc, `original` giữ kích thước gốc trong khung an toàn. `scale` 0.1–2, mặc định 1. |
 | `loop`, `duration` | `loop: true` lặp phần đã chọn trong `duration` giây, mặc định hai lượt. Ảnh dùng `duration` trực tiếp, tối thiểu 0.4 giây. |
-| `transition` | Video dùng `cut` hoặc `fade`. Chuyển thẻ vẫn dùng `transition` cấp video. |
+| `transition` | Video dùng `auto` (mặc định: vào/ra mượt đồng bộ `card_stack`), `fade` hoặc `cut`. Chuyển thẻ vẫn dùng `transition` cấp video. |
 | `tts_text`, `voice`, `voice_speed`, `subtitle_text`, `sfx` | Dub, phụ đề và âm thanh riêng cho media. Bật TTS và phụ đề ở cấp video. Có thể chèn `[dừng Xs]` và `[sfx: tên_sfx]` (tùy chọn `, vol=...`, `, wait`, vd `bích phương [sfx: vine_boom] [dừng 1s] khá bảnh`) ngay trong `tts_text`. Nếu dub dài hơn clip, giữ khung cuối cho hết câu hoặc lặp khi bật loop. |
 
 Video dạng thẻ dùng cùng góc bo, viền và bóng với ảnh. Để phủ kín màn hình, dùng `fit: "cover"` với `scale: 1`.

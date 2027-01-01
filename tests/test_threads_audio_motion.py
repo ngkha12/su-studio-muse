@@ -20,7 +20,7 @@ from backend.card_animator import (
     build_card_stack_segments,
 )
 from backend.config import FFMPEG_BIN, JOBS_DIR, OUTPUTS_DIR
-from backend.models import AttachedImage, MediaSpec, RenderConfig, StoryCard, StoryboardProject
+from backend.models import AttachedImage, AttachedVideo, MediaSpec, RenderConfig, StoryCard, StoryboardProject
 from backend.renderer import (
     NUM_CHANNELS,
     SAMPLE_RATE,
@@ -759,6 +759,136 @@ class ThreadsBgmAndMotionTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(red_ys, "Cụm tim/reply bị mất trong stack_hold của thẻ full!")
             # Phải nằm gọn phía trên vùng phụ đề (1415 - STACK_CANVAS_Y(160) = 1255)
             self.assertLessEqual(max(red_ys), 1255)
+
+    async def test_image_and_video_previews_fade_out_smoothly_mid_video(self):
+        """Mọi ảnh preview và video preview giữa video đều phải biến mất mượt (không hard cut)."""
+        bg_mp4 = self.root / "bg_dark_exit.mp4"
+        clip_mp4 = self.root / "clip_white.mp4"
+        subprocess.run(
+            [
+                FFMPEG_BIN, "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=black:s=360x640:d=12:r=30",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", str(bg_mp4),
+            ],
+            check=True,
+        )
+        subprocess.run(
+            [
+                FFMPEG_BIN, "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=white:s=320x320:d=2:r=30",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", str(clip_mp4),
+            ],
+            check=True,
+        )
+        card1_png = self.root / "c1_ex.png"
+        card2_png = self.root / "c2_ex.png"
+        att_img = self.root / "att_white.png"
+        Image.new("RGBA", (860, 260), (40, 40, 50, 255)).save(card1_png)
+        Image.new("RGBA", (860, 260), (40, 40, 50, 255)).save(card2_png)
+        Image.new("RGBA", (700, 700), (255, 255, 255, 255)).save(att_img)
+
+        att_video = AttachedVideo(
+            media_id="v0",
+            path=str(clip_mp4.relative_to(Path.cwd())),
+            width=320,
+            height=320,
+            has_audio=False,
+            source_duration=2.0,
+            start_time=0.0,
+            end_time=1.8,
+            duration=1.8,
+            playback_speed=1.0,
+            original_volume=0.0,
+            fit="contain",
+            scale=1.0,
+            loop=False,
+            transition="auto",
+        )
+        proj = StoryboardProject(
+            job_id="job_smooth_media_exit",
+            source_url="https://www.threads.com/@test/post/1",
+            op_username="test",
+            cards=[
+                StoryCard(
+                    card_id="op",
+                    role="main_post",
+                    username="test",
+                    raw_text="card one",
+                    image_path=str(card1_png),
+                    image_width=860,
+                    image_height=260,
+                    min_duration=1.0,
+                    media=[
+                        AttachedImage(
+                            image_id="i0",
+                            image_path=str(att_img),
+                            image_url="/i0.png",
+                            width=700,
+                            height=700,
+                            duration=1.6,
+                        ),
+                        att_video,
+                    ],
+                ),
+                StoryCard(
+                    card_id="cmt",
+                    role="comment",
+                    username="u2",
+                    raw_text="card two",
+                    image_path=str(card2_png),
+                    image_width=860,
+                    image_height=260,
+                    min_duration=1.2,
+                ),
+            ],
+            render_config=RenderConfig(
+                voice_mode="no_tts",
+                subtitle_enabled=False,
+                transition="card_stack",
+                bgm_enabled=False,
+                sfx_volume=0.0,
+            ),
+        )
+
+        out_dir = self.root / "out_smooth_media"
+        out_dir.mkdir()
+        with (
+            patch.object(renderer, "JOBS_DIR", self.root),
+            patch.object(renderer, "OUTPUTS_DIR", out_dir),
+            patch.object(renderer, "_pick_background_video", return_value=bg_mp4),
+        ):
+            mp4 = await render_storyboard_video(proj)
+
+        def center_bright(t_sec: float) -> float:
+            raw = subprocess.check_output(
+                [
+                    FFMPEG_BIN, "-loglevel", "error", "-ss", f"{t_sec:.3f}", "-i", str(mp4),
+                    "-frames:v", "1", "-vf", "crop=40:40:520:900", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
+                ]
+            )
+            return sum(raw) / max(1, len(raw))
+
+        # 1. Ảnh preview giữa video: giữa hold sáng rõ (>220), giai đoạn exit mờ dần trung gian, vừa hết là đen (<20)
+        img_start = proj.cards[0].end_sec + 0.04
+        img_end = img_start + 1.6
+        b_img_hold = center_bright(img_start + 0.80)
+        b_img_exit = center_bright(img_end - 0.11)
+        b_img_done = center_bright(img_end + 0.02)
+        self.assertGreater(b_img_hold, 220)
+        self.assertGreater(b_img_exit, 30)
+        self.assertLess(b_img_exit, b_img_hold - 35)
+        self.assertLess(b_img_done, 25)
+
+        # 2. Video preview giữa video (transition='auto'): cũng mờ dần mượt trước khi kết thúc
+        vid_start = att_video.start_sec
+        vid_end = att_video.end_sec
+        b_vid_hold = center_bright(vid_start + 0.80)
+        b_vid_exit = center_bright(vid_end - 0.14)
+        b_vid_done = center_bright(vid_end + 0.02)
+        self.assertGreater(b_vid_hold, 220)
+        self.assertGreater(b_vid_exit, 30)
+        self.assertLess(b_vid_exit, b_vid_hold - 35)
+        self.assertLess(b_vid_done, 25)
 
 
 if __name__ == "__main__":

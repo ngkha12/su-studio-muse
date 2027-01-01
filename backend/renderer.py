@@ -995,7 +995,8 @@ async def render_storyboard_video(
         next_input_idx += 1
         # Keep an actual full-screen cover edge-to-edge. Smaller covers are cards.
         y = "(H-h)/2"
-        if att.fit != "cover" or att.scale < 1:
+        is_card_video = att.fit != "cover" or att.scale < 1
+        if is_card_video:
             size = await asyncio.to_thread(probe, file)
             mask, frame = await asyncio.to_thread(video_frame_files, render_tmp, size["width"], size["height"])
             ffmpeg_inputs.extend(["-i", str(mask), "-i", str(frame)])
@@ -1010,13 +1011,28 @@ async def render_storyboard_video(
                 box_height = size["height"] + 2 * PAD
                 if box_height <= 1920:
                     y = str(max(0, min(1920 - box_height, center - box_height // 2)))
-        if att.transition == "fade":
-            fade = min(.18, length / 3)
-            prep += f",fade=in:d={fade}:alpha=1,fade=out:st={length-fade}:d={fade}:alpha=1"
+
+        smooth_video_trans = (att.transition == "fade") or (att.transition == "auto" and use_stack)
+        y_overlay = y
+        if smooth_video_trans and length >= 0.20:
+            fade_in = min(0.24, length * 0.25)
+            fade_out = min(0.32, length * 0.30)
+            # Kết thúc fade-out sớm hơn 1 frame để frame cuối đạt alpha=0 hoàn toàn trước khi tắt overlay
+            fade_out_st = max(0.0, length - fade_out)
+            fade_out_dur = max(0.06, fade_out - (1.0 / 30.0))
+            prep += f",fade=in:st=0:d={fade_in:.4f}:alpha=1,fade=out:st={fade_out_st:.4f}:d={fade_out_dur:.4f}:alpha=1"
+            if is_card_video:
+                in_end = start + fade_in
+                out_start = end - fade_out
+                y_overlay = (
+                    f"({y})"
+                    f"+if(lt(t,{in_end:.4f}),42*pow(1-max(0,(t-{start:.4f})/{fade_in:.4f}),3),0)"
+                    f"-if(gt(t,{out_start:.4f}),48*pow(min(1,(t-{out_start:.4f})/{fade_out:.4f}),2),0)"
+                )
         filter_parts.append(prep + f",setpts=PTS+{start:.6f}/TB[clip{idx}]")
         filter_parts.append(
-            f"[{cur_label}][clip{idx}]overlay=x=(W-w)/2:y={y}:eof_action=pass:"
-            f"enable='between(t,{start:.6f},{end:.6f})'[withclip{idx}]")
+            f"[{cur_label}][clip{idx}]overlay=x=(W-w)/2:y='{y_overlay}':eval=frame:eof_action=repeat:"
+            f"enable='gte(t,{start:.6f})*lt(t,{end:.6f})'[withclip{idx}]")
         cur_label = f"withclip{idx}"
 
     # Lớp trên cùng: Phụ đề động 1 hàng nhảy bounce & đổi màu theo từng từ tiếng dub

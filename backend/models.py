@@ -81,7 +81,7 @@ class MediaSpec(BaseModel):
     scale: float = Field(1, ge=0.1, le=2)
     loop: bool = False
     duration: float | None = Field(None, ge=0.1)
-    transition: Literal["cut", "fade"] = "cut"
+    transition: Literal["auto", "cut", "fade"] = "auto"
     tts_text: str | None = None
     subtitle_text: str | None = None
     voice: str | None = None
@@ -123,7 +123,7 @@ class AttachedVideo(BaseModel):
     fit: Literal["contain", "cover", "original"]
     scale: float = Field(ge=0.1, le=2)
     loop: bool
-    transition: Literal["cut", "fade"]
+    transition: Literal["auto", "cut", "fade"]
     tts_text: str | None = None
     subtitle_text: str | None = None
     voice_id: str | None = None
