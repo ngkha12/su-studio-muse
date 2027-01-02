@@ -658,10 +658,10 @@ def build_render_config_from_payload(
         bgm_enabled=bgm_enabled,
         bgm_file=bgm_file,
         bgm_volume=_clamp_float(
-            cfg.get("bgm_volume") if cfg.get("bgm_volume") is not None else getattr(fallback_args, "bgm_volume", 0.11),
+            cfg.get("bgm_volume") if cfg.get("bgm_volume") is not None else getattr(fallback_args, "bgm_volume", 0.1),
             0.0,
             0.45,
-            0.11,
+            0.1,
         ),
         bgm_start_sec=_clamp_float(cfg.get("bgm_start_sec"), 0.0, 300.0, 0.0),
         bgm_fade_in_sec=_clamp_float(bgm_fade_in_raw, 0.0, 10.0, default_fade_in),
@@ -1549,7 +1549,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--op-voice", default="")
     parser.add_argument("--voice-speed", default="1.2x")
     parser.add_argument("--speech-sps", default="")
-    parser.add_argument("--bgm-volume", type=float, default=0.11)
+    parser.add_argument("--bgm-volume", type=float, default=0.1)
     parser.add_argument("--out-dir", default="ci_output")
     parser.add_argument("--send-telegram", default="true")
     parser.add_argument("--release-url", default="")

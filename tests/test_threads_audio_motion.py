@@ -1153,6 +1153,40 @@ class ThreadsBgmAndMotionTest(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(rms_short_img, rms_card0, delta=150)
         self.assertLess(rms_chain_img, rms_card0 * 0.25)
 
+    def test_default_bgm_volume_and_two_pass_normalizer(self):
+        from backend.asset_manager import measure_audio_loudness, normalize_bgm_file
+
+        self.assertAlmostEqual(RenderConfig().bgm_volume, 0.1, places=4)
+        args = cli.build_parser().parse_args([])
+        self.assertAlmostEqual(args.bgm_volume, 0.1, places=4)
+        cfg = cli.build_render_config_from_payload({"mode": "storyboard"}, "mix_rule", [], None, 5.4, args)
+        self.assertAlmostEqual(cfg.bgm_volume, 0.1, places=4)
+
+        card = StoryCard(
+            card_id="c_boost",
+            role="main_post",
+            username="u",
+            raw_text="hello",
+            attached_images=[AttachedImage(image_id="img_0", image_path="/tmp/a.png", image_url="/a.png", duration=2.5)],
+        )
+        cli._apply_single_override(card, {"image_bgm_volume": 0.35})
+        self.assertAlmostEqual(card.image_bgm_volume, 0.35, places=4)
+        self.assertAlmostEqual(card.attached_images[0].bgm_volume, 0.35, places=4)
+
+        quiet_wav = self.root / "quiet_bgm.wav"
+        loud_wav = self.root / "loud_bgm.wav"
+        norm_q = self.root / "norm_q.mp3"
+        norm_l = self.root / "norm_l.mp3"
+        _write_constant_tone_wav(quiet_wav, 3.0, amplitude=1200, freq=220.0)
+        _write_constant_tone_wav(loud_wav, 3.0, amplitude=26000, freq=220.0)
+        normalize_bgm_file(quiet_wav, norm_q)
+        normalize_bgm_file(loud_wav, norm_l)
+        st_q = measure_audio_loudness(norm_q)
+        st_l = measure_audio_loudness(norm_l)
+        self.assertAlmostEqual(st_q["input_i"], st_l["input_i"], delta=0.6)
+        self.assertLessEqual(st_q["input_tp"], -1.0)
+        self.assertLessEqual(st_l["input_tp"], -1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

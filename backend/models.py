@@ -214,7 +214,7 @@ class RenderConfig(BaseModel):
     tts_volume: float = Field(default=1.0, ge=0.0, le=1.5)
     bgm_enabled: bool = True
     bgm_file: Optional[str] = None
-    bgm_volume: float = Field(default=0.11, ge=0.0, le=0.45)
+    bgm_volume: float = Field(default=0.1, ge=0.0, le=0.45)
     bgm_start_sec: float = Field(default=0.0, ge=0.0, le=300.0)
     bgm_fade_in_sec: float = Field(default=0.8, ge=0.0, le=10.0)
     bgm_fade_out_sec: float = Field(default=2.0, ge=0.0, le=10.0)

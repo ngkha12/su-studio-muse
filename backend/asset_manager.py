@@ -426,12 +426,79 @@ def delete_asset_by_rel_path(rel_path: str) -> None:
         target.unlink()
 
 
+BGM_TARGET_LUFS = -16.0
+BGM_TARGET_TP = -1.5
+BGM_TARGET_LRA = 11.0
+
+
+def measure_audio_loudness(src_path: Path, max_dur: Optional[float] = None) -> dict[str, float]:
+    """Đo thông số loudness EBU R128 (pass 1) bằng FFmpeg loudnorm."""
+    cmd = [FFMPEG_BIN, "-hide_banner", "-nostats"]
+    if max_dur and max_dur > 0:
+        cmd.extend(["-t", f"{max_dur:.3f}"])
+    cmd.extend([
+        "-i", str(src_path),
+        "-vn",
+        "-af", f"loudnorm=I={BGM_TARGET_LUFS}:TP={BGM_TARGET_TP}:LRA={BGM_TARGET_LRA}:print_format=json",
+        "-f", "null", "-",
+    ])
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    match = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", res.stderr or "", re.S)
+    if not match:
+        raise RuntimeError(f"Không đo được loudness cho {src_path.name}: {(res.stderr or '')[-250:]}")
+    raw = json.loads(match.group(0))
+    return {
+        "input_i": float(raw["input_i"]),
+        "input_tp": float(raw["input_tp"]),
+        "input_lra": float(raw["input_lra"]),
+        "input_thresh": float(raw["input_thresh"]),
+        "target_offset": float(raw["target_offset"]),
+    }
+
+
+def normalize_bgm_file(
+    src_path: Path,
+    dst_path: Path,
+    *,
+    target_i: float = BGM_TARGET_LUFS,
+    target_tp: float = BGM_TARGET_TP,
+    target_lra: float = BGM_TARGET_LRA,
+    bitrate: str = "128k",
+    max_dur: Optional[float] = None,
+) -> dict[str, float]:
+    """Chuẩn hóa nhạc nền 2-pass loudnorm (EBU R128) về đúng mức chuẩn thư viện (-16 LUFS, TP <= -1.5 dBTP)."""
+    stats = measure_audio_loudness(src_path, max_dur=max_dur)
+    af = (
+        f"loudnorm=I={target_i}:TP={target_tp}:LRA={target_lra}"
+        f":measured_I={stats['input_i']:.2f}"
+        f":measured_TP={stats['input_tp']:.2f}"
+        f":measured_LRA={stats['input_lra']:.2f}"
+        f":measured_thresh={stats['input_thresh']:.2f}"
+        f":offset={stats['target_offset']:.2f}"
+        ":linear=true"
+    )
+    cmd = [FFMPEG_BIN, "-y", "-i", str(src_path), "-vn", "-map", "0:a:0"]
+    if max_dur and max_dur > 0:
+        cmd.extend(["-t", f"{max_dur:.3f}"])
+    cmd.extend([
+        "-af", af,
+        "-ar", "44100", "-ac", "2",
+        "-c:a", "libmp3lame", "-b:a", bitrate,
+        str(dst_path),
+    ])
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    if res.returncode != 0 or not dst_path.exists() or dst_path.stat().st_size < 10000:
+        dst_path.unlink(missing_ok=True)
+        raise RuntimeError(f"Lỗi chuẩn hóa nhạc nền {src_path.name}: {(res.stderr or '')[-250:]}")
+    return stats
+
+
 def download_bgm_from_youtube(
     query_or_url: str,
     title_hint: Optional[str] = None,
     max_dur: float = 300.0,
 ) -> Path:
-    """Tìm hoặc tải 1 bản nhạc nền từ YouTube/TikTok và chuẩn hóa âm lượng về MP3 trong assets/bgm/."""
+    """Tìm hoặc tải 1 bản nhạc nền từ YouTube/TikTok và chuẩn hóa 2-pass -16 LUFS về MP3 trong assets/bgm/."""
     ensure_directories()
     tmp_dir = BGM_DIR / f"_tmp_bgm_{uuid.uuid4().hex[:6]}"
     tmp_dir.mkdir(parents=True, exist_ok=True)
@@ -466,17 +533,7 @@ def download_bgm_from_youtube(
         if out_path.exists():
             out_path = BGM_DIR / f"{stem}_{uuid.uuid4().hex[:4]}.mp3"
 
-        norm_cmd = [
-            FFMPEG_BIN, "-y", "-i", str(src_file),
-            "-vn", "-map", "0:a:0", "-t", f"{max_dur:.2f}",
-            "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
-            "-ar", "44100", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "128k",
-            str(out_path),
-        ]
-        norm_res = subprocess.run(norm_cmd, capture_output=True, text=True, timeout=120)
-        if norm_res.returncode != 0 or not out_path.exists() or out_path.stat().st_size < 10000:
-            out_path.unlink(missing_ok=True)
-            raise RuntimeError(f"Lỗi chuyển đổi nhạc nền: {norm_res.stderr[-250:]}")
+        normalize_bgm_file(src_file, out_path, bitrate="128k", max_dur=max_dur)
         return out_path
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)

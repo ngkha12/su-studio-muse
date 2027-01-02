@@ -9,7 +9,7 @@
   "bg_dim": 0.28,
   "card_y_offset": 650,
   "bgm_track": "sneaky_snitch",
-  "bgm_volume": 0.11,
+  "bgm_volume": 0.1,
   "send_telegram": false,
   "custom_caption": "Bạn mở mấy tab một lúc? Bản dịch từ r/AskReddit.",
   "cards": [

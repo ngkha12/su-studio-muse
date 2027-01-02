@@ -43,7 +43,7 @@ Xem [examples/quiz.json](../examples/quiz.json). Video dọc 1080 × 1920, 30 FP
 | `think_seconds` | float | `5.0` | `1..30` giây cho 1 chu kỳ đồng hồ 360° mặc định mỗi câu |
 | `reveal_seconds` | float | `3.0` | `0.4..30` giây hiện đáp án & lời giải mặc định mỗi câu |
 | `theme_mode` | enum | `"dark"` | `"dark"` (than ấm `#171614` + vàng đồng `#E0A443`) \| `"light"` (giấy trắng `#F6F5F2` + mực đen `#181715` + đồng `#B5781E`) |
-| `bgm_track`, `bgm_volume`, `bgm_start_sec`, `bgm_fade_out_sec` | tên bài, âm lượng, giây bắt đầu, giây nhỏ dần | `"trivia"`, `0.11` | Mặc định chọn ngẫu nhiên 3 bài nhóm `trivia` (`lobby_time`, `cipher`, `funkorama`); tắt bằng `"none"` hoặc `0` |
+| `bgm_track`, `bgm_volume`, `bgm_start_sec`, `bgm_fade_out_sec` | tên bài, âm lượng, giây bắt đầu, giây nhỏ dần | `"trivia"`, `0.1` | Mặc định chọn ngẫu nhiên 3 bài nhóm `trivia` (`lobby_time`, `cipher`, `funkorama`); toàn bộ kho nhạc đã equalize `-16.0 LUFS`; tắt bằng `"none"` hoặc `0` |
 | `sfx_volume` | float | `0.45` | `0.0..1.0` (tiếng tick 3 giây cuối + chuông hiện đáp án) |
 | `custom_caption`, `source_url`, `send_telegram`, `publish_note` | chuỗi, riêng `send_telegram` là boolean | — | Metadata & Telegram |
 

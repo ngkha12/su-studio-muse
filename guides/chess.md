@@ -121,7 +121,7 @@ Xem [examples/chess_replay.json](../examples/chess_replay.json) (khai cuộc) v�
 | `dark_square` | `#RRGGBB` \| `null` | theo `style_preset` | Ghi đè màu ô tối bàn cờ (để `null` để dùng đúng màu của `style_preset`). |
 | `accent` | `#RRGGBB` \| `null` | theo `style_preset` | Ghi đè màu nhấn (để `null` để dùng đúng màu của `style_preset`). |
 | `bgm_track` | string | tự khớp `style_preset` | Để trống để tự chọn đúng nhóm nhạc theo `style_preset` (`chess`, `chess_pop`, `chess_8bit`, `chess_avant`), hoặc truyền trực tiếp tên nhóm/tên bài (xem bảng ghép nhạc ở trên), hoặc `"none"` tắt nhạc. |
-| `bgm_volume` | float | `0.11` | `0.0..0.45` (đặt `0` hoặc `bgm_track: "none"` để tắt nhạc). |
+| `bgm_volume` | float | `0.1` | `0.0..0.45` (đặt `0` hoặc `bgm_track: "none"` để tắt nhạc; toàn bộ kho nhạc đã equalize đồng đều `-16.0 LUFS`). |
 | `bgm_start_sec` | float | `0.0` | `0.0..300.0` giây bắt đầu trích đoạn nhạc. |
 | `bgm_fade_out_sec` | float | `2.0` | `0.2..6.0` giây nhỏ dần cuối video. |
 | `sfx_volume` | float | `0.45` | `0.0..1.0` (tiếng đặt/ăn quân gỗ + tiếng tick đếm ngược & chime mở lời giải; đặt `0` để tắt SFX). |

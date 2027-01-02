@@ -142,7 +142,7 @@ Xem [examples/browser_story.json](../examples/browser_story.json) (mẫu `modern
 | `transition_fraction` | float | `1.0` | `0.15..1.0` (`1.0` chạy liên tục không dừng snapshot giữa các mốc) |
 | `hold_end` | float | `1.0` | `0..15` giây giữ khung hình cuối |
 | `theme` | `Theme` | lấy theo `style_preset` | Object màu phẳng ghi đè riêng từng section (`extra="forbid"`) |
-| `bgm_track`, `bgm_volume`, `bgm_start_sec`, `bgm_fade_out_sec` | tên bài, âm lượng, giây bắt đầu, giây nhỏ dần | `"cinematic"`, `0.11` | Nhạc nền |
+| `bgm_track`, `bgm_volume`, `bgm_start_sec`, `bgm_fade_out_sec` | tên bài, âm lượng, giây bắt đầu, giây nhỏ dần | `"cinematic"`, `0.1` | Nhạc nền (toàn bộ kho nhạc đã equalize `-16.0 LUFS`) |
 | `custom_caption`, `send_telegram`, `publish_note` | chuỗi, riêng `send_telegram` là boolean | — | Metadata & Telegram |
 
 **Cấu trúc `Series` (`extra="forbid"`):**

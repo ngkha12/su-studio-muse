@@ -48,7 +48,7 @@ Biên tập **chỉ cần truyền đúng nội dung & các sự kiện muốn c
       "permalink": "/@user/post/ABC",
       "tts_text": "Lời đọc bài gốc [dừng 0.8s] chốt câu.",
       "include_scraped_images": true,
-      "image_bgm_volume": 0.04,
+      "image_bgm_volume": 0.35,
       "image_tts_texts": [
         "bích phương [sfx: vine_boom] [dừng 1s] khá bảnh",
         ""
@@ -80,7 +80,7 @@ Mọi thông số dưới đây **được bật chuẩn TikTok mặc định** 
 | Nền Việt Nam | `bg_category: "random"`, `bg_dim: 0.24`, `use_bg_audio: false` | Full 9:16 sắc nét (zero blur), phủ tối nhẹ để nổi chữ |
 | Phụ đề động | `subtitle_enabled: true`, `subtitle_palette: "auto"` | 1 hàng nhảy bounce theo từng từ (`74px`, `y = 1520`, tối đa `4` từ/dòng), tự đo màu nền WCAG + Hue |
 | Giọng đọc | `voice_mode: "mix_rule"`, `voice_speed: "1.2x"` (`5.4` âm tiết/s), `tts_volume: 1.0` | Mix 6 giọng theo quy luật (OP nhất quán, 2 thẻ liền nhau không trùng giọng, ưu tiên giọng theo `emotion`) |
-| Nhạc nền | `bgm_enabled: true`, `bgm_volume: 0.11`, `bgm_start_sec: 0`, `bgm_fade_in_sec: 0.8`, `bgm_fade_out_sec: 2.0` | Ưu tiên kho remix Việt & `social/`; khi bật `video_loop` tool **tự xử lý âm thanh vòng lặp** |
+| Nhạc nền | `bgm_enabled: true`, `bgm_volume: 0.1`, `bgm_start_sec: 0`, `bgm_fade_in_sec: 0.8`, `bgm_fade_out_sec: 2.0` | Toàn bộ kho nhạc đã chuẩn hóa đồng đều `-16.0 LUFS` theo chuẩn *Em Đã Biết* (không cần chỉnh volume từng bài); ưu tiên kho remix Việt & `social/`; khi bật `video_loop` tool **tự xử lý âm thanh vòng lặp** |
 | SFX & Ducking | `sfx_enabled: true`, `sfx_volume: 1.0`, `post_image_sfx: "none"` | Chuẩn hóa `-16 LUFS` ngang giọng dub; ducking chuỗi ảnh `< 2.0s` tự động bỏ qua không lỗi |
 
 ---
@@ -115,7 +115,7 @@ Mọi thông số dưới đây **được bật chuẩn TikTok mặc định** 
 ### 3.2. Ducking BGM thủ công theo sự kiện & Guardrail `< 2.0s`
 
 - **Truyền 1 lệnh duy nhất cho cả chuỗi preview ảnh của thẻ:** đặt `image_bgm_volume` (alias `preview_bgm_volume`, phạm vi `0.0–0.45`) trên thẻ trong `cards[]` (hoặc `op_override` / `comment_overrides`).
-- Có truyền là có ducking về đúng mức đó (`0` = tắt hẳn nhạc trong đoạn preview); bỏ qua không truyền thì giữ nguyên `bgm_volume` chung.
+- Có truyền là tool tự điều chỉnh BGM về đúng mức đó (mức khuyến nghị: **`0.35`** cho chuỗi preview ảnh nổi bật không dub, **`0.04`** để hạ sâu, **`0`** để tắt hẳn nhạc); bỏ qua không truyền thì giữ nguyên `bgm_volume` mặc định **`0.1`**. Do toàn bộ thư viện nhạc đã equalize đồng đều `-16.0 LUFS` theo chuẩn *Em Đã Biết*, cặp mức `0.1` (nền mặc định) và `0.35` (preview) nghe đồng nhất trên mọi bài.
 - Nếu dùng `cards[].media[]`, có thể đặt `bgm_volume` riêng từng mục ảnh/video, hoặc bỏ trống ở mục ảnh để tự kế thừa `image_bgm_volume` của thẻ cha.
 
 **Logic & thuật toán xử lý (`renderer.py`):**
@@ -202,7 +202,7 @@ Mọi thông số dưới đây **được bật chuẩn TikTok mặc định** 
 
 ## 4. Kho nhạc riêng cho Threads & Reddit (`assets/bgm/social/`)
 
-Tất cả đã chuẩn hóa `-16 LUFS`, `44.1kHz`, stereo `128k` (có thể truyền tên có `_` hoặc có dấu cách):
+Toàn bộ thư viện nhạc trong `assets/bgm/` (gồm cả `social/` và các kho nền khác) đã được **equalize 2-pass EBU R128 về cùng loudness `-16.0 LUFS`, `TP <= -1.5 dBTP`, `44.1kHz`, stereo** lấy `em_da_biet_x_khong_sao_ma_em_day_roi_remix` làm chuẩn — biên tập chỉ cần giữ `bgm_volume` mặc định **`0.1`** (và **`0.35`** khi đẩy nhạc đoạn preview ảnh), không cần cân lại âm lượng từng bài (có thể truyền tên có `_` hoặc có dấu cách):
 
 | Mã `bgm_track` | Thời lượng | Nguồn / Đoạn cắt |
 |---|---|---|
@@ -233,7 +233,7 @@ Tất cả đã chuẩn hóa `-16 LUFS`, `44.1kHz`, stereo `128k` (có thể tru
 - **Nền:** `bg_category` (`random`, `saigon_street`, `hanoi_street`, `vn_nature`), `bg_file` (tên tệp bỏ `.mp4`), `bg_dim` (`0–0.85`), `bg_zoom` (`1–1.6`), `bg_speed` (`0.8–2`), `use_bg_audio` (`false`).
 - **Thẻ & Loop:** `transition` (`card_stack` | `cut`), `transition_duration` (`0.18–0.90`), `card_y_offset` (`160–780`), `card_mode` (`auto` | `full` | `crop`), `video_loop` (`false` | `true`/`clean` | `infinite`), `video_loop_audio` (`dip` | `crossfade`), `skip_author_chain` (`false`).
 - **Giọng đọc:** `voice_mode` (`mix_rule`, `no_tts`, hoặc 1 trong 6 mã giọng `nam_hong_bien`, `nu_ke_chuyen`, `chi_google_speed`, `ba_hang_xom`, `khua_tau_hai`, `ong_chu_tram_cam`), `voices` (giới hạn tập giọng), `op_voice`, `op_gender` (`male` | `female` | `neutral`), `voice_speed` (`0.6x–2.5x` hoặc `natural`), `speech_sps` (`2.7–11`), `tts_volume` (`0–1.5`).
-- **Nhạc nền:** `bgm_enabled`, `bgm_track` (tên bài, `random`, `none`), `bgm_volume` (`0–0.45`), `bgm_start_sec` (`0–300`), `bgm_fade_in_sec` (`0–10`, mặc định `0.8`, đặt `0` để tắt), `bgm_fade_out_sec` (`0–10`, mặc định `2.0`, đặt `0` để tắt).
+- **Nhạc nền:** `bgm_enabled`, `bgm_track` (tên bài, `random`, `none`), `bgm_volume` (`0–0.45`, mặc định `0.1`), `bgm_start_sec` (`0–300`), `bgm_fade_in_sec` (`0–10`, mặc định `0.8`, đặt `0` để tắt), `bgm_fade_out_sec` (`0–10`, mặc định `2.0`, đặt `0` để tắt).
 - **SFX:** `sfx_enabled`, `sfx` (áp toàn video), `op_sfx`, `sfx_volume` (`0–1.5`), `exclude_sfx` (loại bỏ tên SFX không muốn dùng).
 - **Phụ đề:** `subtitle_enabled`, `subtitle_palette` (`auto` hoặc tên preset trong `catalog.subtitle_palettes`), `subtitle_base_color`, `subtitle_active_color`, `subtitle_stroke_color` (`#RRGGBB`), `subtitle_font_size` (`46–104`), `subtitle_y` (`1220–1720`), `subtitle_max_words` (`2–6`), `subtitle_bounce_scale` (`1.05–1.35`).
 - **Ảnh mặc định:** `show_post_images`, `post_image_duration` (`0.5–15`), `post_image_long_duration` (`1–20`), `post_image_sfx`.
